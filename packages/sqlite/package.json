@@ -33,6 +33,7 @@
   "devDependencies": {
     "@datatap/core": "workspace:*",
     "@types/node": "catalog:",
+    "drizzle-orm": "catalog:",
     "vite-plus": "catalog:"
   },
   "peerDependencies": {

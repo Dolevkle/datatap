@@ -26,6 +26,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./codegen": "./src/codegen.ts",
     "./postgres": "./src/postgres.ts",
     "./rest": "./src/rest.ts",
     "./sqlite": "./src/sqlite.ts",
@@ -34,6 +35,7 @@
   "publishConfig": {
     "exports": {
       ".": "./dist/index.mjs",
+      "./codegen": "./dist/codegen.mjs",
       "./postgres": "./dist/postgres.mjs",
       "./rest": "./dist/rest.mjs",
       "./sqlite": "./dist/sqlite.mjs",
@@ -48,6 +50,7 @@
     "test": "vp test"
   },
   "dependencies": {
+    "@datatap/codegen": "workspace:^",
     "@datatap/core": "workspace:^",
     "@datatap/postgres": "workspace:^",
     "@datatap/rest": "workspace:^",

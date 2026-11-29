@@ -39,7 +39,7 @@ export default defineConfig({
   },
 
   fmt: {
-    ignorePatterns,
+    ignorePatterns: [...ignorePatterns, "examples/generated/**"],
     sortPackageJson: true,
   },
 

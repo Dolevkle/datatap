@@ -1,0 +1,43 @@
+{
+  "name": "@datatap/codegen",
+  "version": "0.0.0",
+  "description": "Generate TypeScript row types and Drizzle tables from a datatap schema.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dolevkle/datatap.git",
+    "directory": "packages/codegen"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.js",
+      "./package.json": "./package.json"
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test"
+  },
+  "devDependencies": {
+    "@datatap/core": "workspace:*",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "@datatap/core": "workspace:^"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

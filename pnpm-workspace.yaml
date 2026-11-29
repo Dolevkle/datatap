@@ -28,6 +28,7 @@ catalog:
   pg: 8.23.1
   "@testcontainers/postgresql": 12.2.2
   "@types/pg": 8.23.1
+  drizzle-orm: 0.45.4
 
 overrides:
   vite@*: "catalog:"

@@ -38,6 +38,7 @@
     "@testcontainers/postgresql": "catalog:",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
+    "drizzle-orm": "catalog:",
     "vite-plus": "catalog:"
   },
   "peerDependencies": {

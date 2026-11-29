@@ -7,6 +7,7 @@
   "type": "module",
   "dependencies": {
     "datatap": "workspace:*",
+    "drizzle-orm": "catalog:",
     "pg": "catalog:"
   },
   "devDependencies": {
