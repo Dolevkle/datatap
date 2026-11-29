@@ -51,6 +51,19 @@ The linters enforce most of these, and each error message says what to do instea
 
 This repository uses Effect v4. Before writing any Effect code, read `packages/core/node_modules/effect/AGENTS.md` completely and follow its links when needed. For APIs the guide does not cover, search the source in `packages/core/node_modules/effect/src`. Do not rely on memory of Effect v2 or v3 APIs.
 
+### Effect conventions
+
+`packages/core/src/engine` is the reference. Follow it:
+
+- **Dependencies are services.** Model anything the engine talks to as a `Context.Service` class with a static `layer`, as in `engine/client.ts`. Engine code gets it with `yield* Service`. Only the public facade (`pipeline.ts`) provides layers and calls `Effect.runPromise`.
+- **Functions that return an Effect use `Effect.fn("Name")`** when a tracing span helps (one per pipeline step), or `Effect.fnUntraced` in hot paths and helpers. Never write a function that only wraps and returns `Effect.gen`.
+- **Errors are `Schema.TaggedError` classes with a brand**, defined in `errors.ts`. Fail with `return yield* new SomeError({...})`. Map foreign errors once, at the boundary where they enter (`Effect.tryPromise({ try, catch })`), never deep inside the logic.
+- **Parse at boundaries.** Use `Schema` to decode anything from outside the process (stored state, API responses), and `Predicate` for runtime checks. Do not hand-write `isRecord` helpers.
+- **Use `Clock`, `Random` and `DateTime`** in Effect code instead of `Date.now()` and `Math.random()`, so tests can control them.
+- **Manage resources with `Effect.acquireRelease` or `Effect.acquireUseRelease`.** Never swallow a failure silently. A best-effort cleanup uses `Effect.ignore({ log: "Warn", message })`.
+- **Keep Effect out of public signatures.** Public functions take and return plain values, Promises and async iterables. The tagged error classes are the one exception.
+- **Plain functions stay plain.** Pure, synchronous logic (naming, fingerprinting, cursor comparison) stays as ordinary TypeScript, not wrapped in Effect.
+
 The Effect diagnostics (floating effects, missing error or context channels, deprecated APIs) run inside `vp check` through a patched Oxlint. The patch runs in the root `prepare` script. If lint fails with `Unknown plugin: 'effecttsgo'`, run `vp run prepare`.
 
 <!--VITE PLUS START-->

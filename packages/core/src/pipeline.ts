@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 
 import type { Destination } from "./destination.ts";
+import { DestinationClient } from "./engine/client.ts";
 import { runPipeline } from "./engine/run.ts";
 import type { LoadResult } from "./engine/run.ts";
 import type { Resource } from "./resource.ts";
@@ -52,11 +53,15 @@ export const createPipeline = (options: PipelineOptions): Pipeline => {
     throw new TypeError(`batchSize must be a positive integer, got ${String(batchSize)}.`);
   }
 
-  const config = { pipeline: options.name, destination: options.destination, batchSize };
+  const config = { pipeline: options.name, batchSize };
+  const destination = DestinationClient.layer(options.destination);
 
   return {
     name: options.name,
     run: (target, runOptions) =>
-      Effect.runPromise(runPipeline(config, resourcesOf(target)), { signal: runOptions?.signal }),
+      Effect.runPromise(
+        runPipeline(config, resourcesOf(target)).pipe(Effect.provide(destination)),
+        { signal: runOptions?.signal },
+      ),
   };
 };

@@ -1,9 +1,8 @@
 import { Effect, Predicate, Stream } from "effect";
 
-import { DataError, ExtractError } from "../errors.ts";
+import { DataError, ExtractError, describeCause } from "../errors.ts";
 import type { CursorValue, Resource, ResourceItems } from "../resource.ts";
 import type { DataRecord } from "../schema/types.ts";
-import { describeCause } from "./attempt.ts";
 import type { CursorTracker } from "./incremental.ts";
 
 const isPage = (item: unknown): item is ReadonlyArray<unknown> => Array.isArray(item);

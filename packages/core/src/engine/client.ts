@@ -1,0 +1,100 @@
+import { Context, Effect, Exit, Layer } from "effect";
+
+import type { Destination, DestinationTransaction, Row, SchemaChange } from "../destination.ts";
+import { DestinationError, describeCause } from "../errors.ts";
+import type { TableSchema } from "../schema/types.ts";
+
+const callDestination = <A>(destination: Destination, operation: string, run: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: run,
+    catch: (cause) =>
+      new DestinationError({
+        destination: destination.name,
+        operation,
+        message: `${destination.name} failed to ${operation}: ${describeCause(cause)}`,
+        cause,
+      }),
+  }).pipe(Effect.withSpan(`DestinationClient.${operation}`));
+
+export interface TransactionClient {
+  readonly applySchemaChanges: (
+    changes: ReadonlyArray<SchemaChange>,
+  ) => Effect.Effect<void, DestinationError>;
+  readonly truncate: (table: TableSchema) => Effect.Effect<void, DestinationError>;
+  readonly insert: (
+    table: TableSchema,
+    rows: ReadonlyArray<Row>,
+  ) => Effect.Effect<void, DestinationError>;
+  readonly upsert: (
+    table: TableSchema,
+    rows: ReadonlyArray<Row>,
+  ) => Effect.Effect<void, DestinationError>;
+  readonly writeState: (pipeline: string, state: string) => Effect.Effect<void, DestinationError>;
+}
+
+export class DestinationClient extends Context.Service<
+  DestinationClient,
+  {
+    readonly readState: (pipeline: string) => Effect.Effect<string | undefined, DestinationError>;
+    readonly transaction: <A, E, R>(
+      work: (transaction: TransactionClient) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | DestinationError, R>;
+  }
+>()("@datatap/core/engine/DestinationClient") {
+  static readonly layer = (destination: Destination) =>
+    Layer.effect(
+      DestinationClient,
+      Effect.gen(function* () {
+        const connection = yield* Effect.acquireRelease(
+          callDestination(destination, "connect", () => destination.connect()),
+          (open) =>
+            callDestination(destination, "close", () => open.close()).pipe(
+              Effect.ignore({ log: "Warn", message: "Closing the destination failed" }),
+            ),
+        );
+
+        const wrap = (transaction: DestinationTransaction): TransactionClient => ({
+          applySchemaChanges: (changes) =>
+            callDestination(destination, "apply schema changes", () =>
+              transaction.applySchemaChanges(changes),
+            ),
+          truncate: (table) =>
+            callDestination(destination, "truncate a table", () => transaction.truncate(table)),
+          insert: (table, rows) =>
+            callDestination(destination, "insert rows", () => transaction.insert(table, rows)),
+          upsert: (table, rows) =>
+            callDestination(destination, "upsert rows", () => transaction.upsert(table, rows)),
+          writeState: (pipeline, state) =>
+            callDestination(destination, "write state", () =>
+              transaction.writeState(pipeline, state),
+            ),
+        });
+
+        const transaction = <A, E, R>(
+          work: (client: TransactionClient) => Effect.Effect<A, E, R>,
+        ) =>
+          Effect.acquireUseRelease(
+            callDestination(destination, "begin a transaction", () => connection.begin()),
+            (open) =>
+              work(wrap(open)).pipe(
+                Effect.tap(() => callDestination(destination, "commit", () => open.commit())),
+              ),
+            (open, exit) =>
+              Exit.isSuccess(exit)
+                ? Effect.void
+                : callDestination(destination, "roll back", () => open.rollback()).pipe(
+                    Effect.ignore({
+                      log: "Warn",
+                      message: "Rolling back the transaction failed",
+                    }),
+                  ),
+          );
+
+        return DestinationClient.of({
+          readState: (pipeline) =>
+            callDestination(destination, "read state", () => connection.readState(pipeline)),
+          transaction,
+        });
+      }),
+    );
+}

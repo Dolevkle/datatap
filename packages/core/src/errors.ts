@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 
 /** A resource's `load` function threw or its iterator failed. */
 export class ExtractError extends Schema.TaggedError<
@@ -42,3 +42,6 @@ export class StateError extends Schema.TaggedError<StateError, { readonly brand:
 
 /** Every error a pipeline run can reject with. Switch on `_tag` to tell them apart. */
 export type PipelineError = ExtractError | DataError | DestinationError | StateError;
+
+export const describeCause = (cause: unknown) =>
+  Predicate.isError(cause) ? cause.message : String(cause);

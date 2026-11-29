@@ -1,17 +1,15 @@
 import { Clock, Effect, Random, Schema } from "effect";
 
-import type { Destination } from "../destination.ts";
 import { StateError } from "../errors.ts";
 import type { Resource } from "../resource.ts";
 import type { StoredState } from "../schema/types.ts";
 import { StateJson } from "../state.ts";
-import { attempt } from "./attempt.ts";
+import { DestinationClient } from "./client.ts";
 import { loadResource } from "./load.ts";
 import type { ResourceLoad } from "./load.ts";
 
 export interface RunConfig {
   readonly pipeline: string;
-  readonly destination: Destination;
   readonly batchSize: number;
 }
 
@@ -48,16 +46,12 @@ export const runPipeline = Effect.fn("runPipeline")(function* (
   config: RunConfig,
   resources: ReadonlyArray<Resource>,
 ) {
-  const { destination } = config;
-  const connection = yield* Effect.acquireRelease(
-    attempt(destination, "connect", () => destination.connect()),
-    (open) => attempt(destination, "close", () => open.close()).pipe(Effect.ignore),
-  );
-  const stored = yield* attempt(destination, "read state", () =>
-    connection.readState(config.pipeline),
-  );
+  yield* Effect.annotateCurrentSpan({ pipeline: config.pipeline });
+
+  const client = yield* DestinationClient;
+  const stored = yield* client.readState(config.pipeline);
   const loadId = yield* makeLoadId;
-  const context = { ...config, connection, loadId };
+  const context = { ...config, loadId };
   const loads: Array<ResourceLoad> = [];
   let state = yield* decodeState(config.pipeline, stored);
 
@@ -71,4 +65,4 @@ export const runPipeline = Effect.fn("runPipeline")(function* (
   const result: LoadResult = { pipeline: config.pipeline, loadId, resources: loads };
 
   return result;
-}, Effect.scoped);
+});

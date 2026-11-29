@@ -40,7 +40,7 @@ Non-goals for now: data-warehouse destinations, transformations (dbt-style), a h
               @datatap/sqlite, @datatap/postgres, memory()
 ```
 
-Effect runs the engine internally and never appears in the signatures you call. Errors are the exception: thrown errors are tagged classes (`ExtractError`, `DataError`, `DestinationError`, `StateError`) with a `_tag` field, which callers can inspect without knowing Effect.
+Effect runs the engine internally and never appears in the signatures you call. Inside the engine, the destination is wrapped in a `DestinationClient` service (`Context.Service` plus a `Layer`) that owns the connection's lifetime, turns every destination call into a typed `DestinationError` with a tracing span, and runs each resource's work in a transaction that commits on success and rolls back on any failure or interruption. Errors are the exception: thrown errors are tagged classes (`ExtractError`, `DataError`, `DestinationError`, `StateError`) with a `_tag` field, which callers can inspect without knowing Effect.
 
 ## One run, step by step
 
