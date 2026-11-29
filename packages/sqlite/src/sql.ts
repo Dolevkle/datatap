@@ -1,6 +1,8 @@
 import type { ColumnSchema, ColumnType, Row, TableSchema } from "@datatap/core";
 import type { SQLInputValue } from "node:sqlite";
 
+import { toUtcTimestamp } from "./timestamp.ts";
+
 const SQLITE_TYPES = {
   text: "TEXT",
   bigint: "INTEGER",
@@ -50,11 +52,15 @@ export const writeRowsSql = (table: TableSchema, mode: "insert" | "upsert") => {
 };
 
 export const toSqlValues = (table: TableSchema, row: Row): Array<SQLInputValue> =>
-  table.columns.map(({ name }) => {
+  table.columns.map(({ name, type }) => {
     const value = row[name] ?? null;
 
     if (typeof value === "boolean") {
       return value ? 1 : 0;
+    }
+
+    if (type === "timestamp" && typeof value === "string") {
+      return toUtcTimestamp(value);
     }
 
     return value;
