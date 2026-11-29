@@ -34,6 +34,7 @@
     "pg": "catalog:"
   },
   "devDependencies": {
+    "@datatap/codegen": "workspace:*",
     "@datatap/core": "workspace:*",
     "@testcontainers/postgresql": "catalog:",
     "@types/node": "catalog:",

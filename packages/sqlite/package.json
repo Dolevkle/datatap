@@ -31,6 +31,7 @@
     "test": "vp test"
   },
   "devDependencies": {
+    "@datatap/codegen": "workspace:*",
     "@datatap/core": "workspace:*",
     "@types/node": "catalog:",
     "drizzle-orm": "catalog:",
