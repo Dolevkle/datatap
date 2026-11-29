@@ -16,7 +16,7 @@ export const Table = Schema.Struct({
   columns: Schema.Array(Column),
 });
 
-const CursorValue = Schema.Union([Schema.String, Schema.Finite]);
+const IncrementalValue = Schema.Union([Schema.String, Schema.Finite]);
 
 export const PipelineState = Schema.Struct({
   version: Schema.Literal(1),
@@ -27,7 +27,7 @@ export const PipelineState = Schema.Struct({
       incremental: Schema.optionalKey(
         Schema.Struct({
           cursor: Schema.String,
-          lastValue: CursorValue,
+          lastValue: IncrementalValue,
           boundary: Schema.Array(Schema.String),
         }),
       ),

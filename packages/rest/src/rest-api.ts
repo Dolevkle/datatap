@@ -1,5 +1,5 @@
 import { defineResource, defineSource } from "@datatap/core";
-import type { CursorValue, Resource, Source, WriteOptions } from "@datatap/core";
+import type { IncrementalValue, Resource, Source, WriteOptions } from "@datatap/core";
 import { Ref, Stream } from "effect";
 
 import { RestClient } from "./client.ts";
@@ -8,7 +8,6 @@ import type { ResolvedEndpoint } from "./records.ts";
 import type {
   ClientOptions,
   EndpointOptions,
-  IncrementalParam,
   RestApiOptions,
   RestResourceOptions,
 } from "./types.ts";
@@ -49,12 +48,12 @@ const endpointOf = (resource: RestResourceOptions): EndpointOptions => {
 const resolveEndpoint = (
   client: ClientOptions,
   resource: RestResourceOptions,
-  lastValue: CursorValue | undefined,
+  lastValue: IncrementalValue | undefined,
 ): ResolvedEndpoint => {
   const endpoint = endpointOf(resource);
   const base = client.baseUrl.endsWith("/") ? client.baseUrl : `${client.baseUrl}/`;
   const url = new URL(endpoint.path.replace(LEADING_SLASHES, ""), base);
-  const incremental: IncrementalParam | undefined = resource.incremental;
+  const { incremental } = resource;
 
   for (const [name, value] of Object.entries(endpoint.params ?? {})) {
     url.searchParams.set(name, String(value));
@@ -81,10 +80,6 @@ const writeOptionsOf = (resource: RestResourceOptions): WriteOptions =>
     ? { write: "merge", primaryKey: resource.primaryKey }
     : { write: resource.write, primaryKey: resource.primaryKey };
 
-/**
- * Defines a source from a REST API description. Each resource pages through its endpoint, retries
- * transient failures, and, when `incremental` is set, sends the last loaded value of `field` as a query parameter.
- */
 export const restApi = (options: RestApiOptions): Source => {
   validateClient(options.client);
 

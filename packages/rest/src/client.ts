@@ -54,8 +54,12 @@ export class RestClient extends Context.Service<
     Layer.sync(RestClient, () => {
       const fetchImpl = options.fetch ?? globalThis.fetch;
       const origin = new URL(options.baseUrl).origin;
-      const retry = { ...DEFAULT_RETRY, ...options.retry };
-      const maxDelay = Duration.millis(retry.maxDelayMs ?? DEFAULT_RETRY.maxDelayMs);
+      const retry = {
+        maxRetries: options.retry?.maxRetries ?? DEFAULT_RETRY.maxRetries,
+        baseDelayMs: options.retry?.baseDelayMs ?? DEFAULT_RETRY.baseDelayMs,
+        maxDelayMs: options.retry?.maxDelayMs ?? DEFAULT_RETRY.maxDelayMs,
+      };
+      const maxDelay = Duration.millis(retry.maxDelayMs);
       const interval =
         options.requestsPerSecond === undefined ? undefined : 1000 / options.requestsPerSecond;
 
@@ -76,9 +80,7 @@ export class RestClient extends Context.Service<
         }
       });
 
-      const schedule = Schedule.exponential(
-        Duration.millis(retry.baseDelayMs ?? DEFAULT_RETRY.baseDelayMs),
-      ).pipe(
+      const schedule = Schedule.exponential(Duration.millis(retry.baseDelayMs)).pipe(
         Schedule.jittered,
         Schedule.setInputType<FetchError>(),
         Schedule.modifyDelay(({ input, duration }) => {

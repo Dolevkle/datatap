@@ -2,7 +2,6 @@ import { Context, Effect, Layer } from "effect";
 
 import { describeCause } from "../errors.ts";
 
-/** What `onProgress` receives while a run loads data. Row counts are per resource. */
 export type ProgressEvent =
   | { readonly kind: "resource-started"; readonly resource: string }
   | {

@@ -82,6 +82,21 @@ describe("retries", () => {
     expect(calls()).toBe(3);
   });
 
+  it("keeps the default retry limit when maxRetries is explicitly undefined", async () => {
+    const calls = respondInOrder([() => new HttpResponse(null, { status: 503 })]);
+
+    await expect(
+      createPipeline({ name: "client", destination: memory() }).run(
+        restApi({
+          name: "api",
+          client: { baseUrl: API, retry: { baseDelayMs: 0, maxRetries: undefined } },
+          resources: ["things"],
+        }),
+      ),
+    ).rejects.toMatchObject({ _tag: "ExtractError" });
+    expect(calls()).toBe(6);
+  });
+
   it("retries network failures", async () => {
     const calls = respondInOrder([
       () => HttpResponse.error(),

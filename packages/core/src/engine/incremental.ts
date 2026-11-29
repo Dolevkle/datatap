@@ -1,12 +1,12 @@
 import { Predicate } from "effect";
 
-import type { CursorValue, Resource } from "../resource.ts";
+import type { IncrementalValue, Resource } from "../resource.ts";
 import type { DataRecord } from "../schema/types.ts";
 import { canonicalJson, fingerprint } from "./fingerprint.ts";
 
 export interface IncrementalState {
   readonly cursor: string;
-  readonly lastValue: CursorValue;
+  readonly lastValue: IncrementalValue;
   readonly boundary: ReadonlyArray<string>;
 }
 
@@ -16,13 +16,13 @@ type Admission =
   | { readonly kind: "invalid"; readonly message: string };
 
 export interface CursorTracker {
-  readonly lastValue: CursorValue | undefined;
+  readonly lastValue: IncrementalValue | undefined;
   readonly admit: (record: DataRecord) => Admission;
   readonly state: () => IncrementalState | undefined;
 }
 
 interface Boundary {
-  readonly value: CursorValue;
+  readonly value: IncrementalValue;
   readonly keys: Set<string>;
 }
 
@@ -38,7 +38,7 @@ const readPath = (record: DataRecord, path: string) => {
   );
 };
 
-const toCursorValue = (value: unknown): CursorValue | undefined => {
+const toIncrementalValue = (value: unknown): IncrementalValue | undefined => {
   if (Predicate.isString(value)) {
     return value;
   }
@@ -54,7 +54,7 @@ const toCursorValue = (value: unknown): CursorValue | undefined => {
   return undefined;
 };
 
-const compare = (left: CursorValue, right: CursorValue) => {
+const compare = (left: IncrementalValue, right: IncrementalValue) => {
   if (typeof left !== typeof right) {
     return undefined;
   }
@@ -97,13 +97,13 @@ export const makeCursorTracker = (
       ? canonicalJson(resource.primaryKey.map((key) => readPath(record, key)))
       : fingerprint(record);
 
-  const mismatch = (value: CursorValue, other: CursorValue): Admission => ({
+  const mismatch = (value: IncrementalValue, other: IncrementalValue): Admission => ({
     kind: "invalid",
     message: `Incremental field "${incremental.field}" mixes ${typeof value} and ${typeof other} values.`,
   });
 
   const admit = (record: DataRecord): Admission => {
-    const value = toCursorValue(readPath(record, incremental.field));
+    const value = toIncrementalValue(readPath(record, incremental.field));
 
     if (value === undefined) {
       return {

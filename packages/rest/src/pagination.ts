@@ -1,10 +1,6 @@
 import { readPath } from "./json.ts";
 import type { JsonValue } from "./json.ts";
 
-/**
- * How to find the next page. `auto` (the default) follows a `Link: <…>; rel="next"` header, then a
- * next-page URL at `next`, `links.next` or `next_page_url` in the body, and otherwise stops.
- */
 export type Paginator =
   | { readonly type: "auto" }
   | { readonly type: "single-page" }

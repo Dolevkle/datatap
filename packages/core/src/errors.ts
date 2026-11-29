@@ -1,6 +1,5 @@
 import { Predicate, Schema } from "effect";
 
-/** A resource's `load` function threw or its iterator failed. */
 export class ExtractError extends Schema.TaggedError<
   ExtractError,
   { readonly brand: unique symbol }
@@ -10,7 +9,6 @@ export class ExtractError extends Schema.TaggedError<
   cause: Schema.Defect(),
 }) {}
 
-/** A resource yielded data that cannot be loaded, such as a record without its primary key. */
 export class DataError extends Schema.TaggedError<DataError, { readonly brand: unique symbol }>()(
   "DataError",
   {
@@ -19,7 +17,6 @@ export class DataError extends Schema.TaggedError<DataError, { readonly brand: u
   },
 ) {}
 
-/** The destination failed to connect, write or commit. */
 export class DestinationError extends Schema.TaggedError<
   DestinationError,
   { readonly brand: unique symbol }
@@ -30,7 +27,6 @@ export class DestinationError extends Schema.TaggedError<
   cause: Schema.Defect(),
 }) {}
 
-/** The stored pipeline state could not be read. */
 export class StateError extends Schema.TaggedError<StateError, { readonly brand: unique symbol }>()(
   "StateError",
   {
@@ -40,7 +36,6 @@ export class StateError extends Schema.TaggedError<StateError, { readonly brand:
   },
 ) {}
 
-/** Every error a pipeline run can reject with. Switch on `_tag` to tell them apart. */
 export type PipelineError = ExtractError | DataError | DestinationError | StateError;
 
 export const describeCause = (cause: unknown) =>

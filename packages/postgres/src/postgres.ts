@@ -5,11 +5,6 @@ import type { PoolClient } from "pg";
 import { quote } from "./identifiers.ts";
 import { addColumnsSql, batches, createTableSql, rowValues, writeRowsSql } from "./sql.ts";
 
-/**
- * Where the Postgres destination writes: a connection string, or a `pg` `Pool` you already
- * created. Tables and the `_datatap_state` table go in `schema`, which defaults to `public` and is
- * created if it does not exist.
- */
 export type PostgresOptions =
   | { readonly connectionString: string; readonly schema?: string | undefined }
   | { readonly pool: Pool; readonly schema?: string | undefined };
@@ -63,12 +58,6 @@ const transaction = (
   },
 });
 
-/**
- * A Postgres destination for Supabase, Neon, RDS or any Postgres 13+. Columns get native types
- * (`bigint`, `double precision`, `boolean`, `timestamptz`, `jsonb`, `text`), schema changes run
- * inside the load transaction, and names longer than 63 characters are shortened with a stable hash.
- * When you pass `pool`, the pool stays yours to end.
- */
 export const postgres = (options: PostgresOptions): Destination => ({
   name: "postgres",
   connect: async () => {

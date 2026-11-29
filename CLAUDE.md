@@ -42,7 +42,7 @@ Two required skills live in `.agents/skills`, which Codex and other agents read.
 The linters enforce most of these, and each error message says what to do instead. Fix the code; do not silence the rule.
 
 - Never add `oxlint-disable`, `@ts-expect-error`, `any`, or `as` casts to get past a check. If a rule seems wrong for a case, stop and ask.
-- No prose comments. TSDoc is allowed on exported public API in `packages/*/src`, and a single-line `// WARNING:` is allowed for a dangerous footgun. Rationale belongs in the PR description.
+- No comments in code: no prose, no TSDoc, no `// WARNING:`, no `@ts-` directives. Lint rejects all of them. Make the code say it with names and types; put rationale in the PR description and user-facing explanations in `README.md`, `docs/` and `examples/`.
 - Tests sit next to their subject as `*.test.ts`. Shared setup goes in `*.fixture.ts` or `*.test-utils.ts`.
 - No test doubles: no `vi.mock`, no `vi.fn(impl)`, no stubbed globals. Use the real implementation, provide test services through Effect `Layer`s, and use MSW for HTTP.
 - No fixed sleeps, retries or raised timeouts in tests. Await the actual signal, or use `TestClock` in Effect tests.

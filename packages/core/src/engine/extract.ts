@@ -1,7 +1,7 @@
 import { Effect, Predicate, Stream } from "effect";
 
 import { DataError, ExtractError, describeCause } from "../errors.ts";
-import type { CursorValue, Resource, ResourceItems } from "../resource.ts";
+import type { IncrementalValue, Resource, ResourceItems } from "../resource.ts";
 import type { DataRecord } from "../schema/types.ts";
 import type { CursorTracker } from "./incremental.ts";
 
@@ -21,7 +21,7 @@ const extractError = (resource: Resource, cause: unknown) =>
     cause,
   });
 
-export const extractItems = (resource: Resource, lastValue: CursorValue | undefined) =>
+export const extractItems = (resource: Resource, lastValue: IncrementalValue | undefined) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const controller = yield* Effect.acquireRelease(

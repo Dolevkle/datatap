@@ -3,7 +3,6 @@ import { DatabaseSync } from "node:sqlite";
 
 import { addColumnSql, createTableSql, quote, toSqlValues, writeRowsSql } from "./sql.ts";
 
-/** Where the SQLite destination writes: a database file path, or a `DatabaseSync` you already opened. */
 export type SqliteOptions = { readonly path: string } | { readonly database: DatabaseSync };
 
 const STATE_TABLE = quote("_datatap_state");
@@ -59,11 +58,6 @@ const transaction = (database: DatabaseSync): DestinationTransaction => ({
   },
 });
 
-/**
- * A SQLite destination built on `node:sqlite`, with no native dependencies. Pipeline state lives in
- * a `_datatap_state` table next to your data. When you pass `path`, each run opens and closes its own
- * connection; when you pass `database`, the connection stays yours to close.
- */
 export const sqlite = (options: SqliteOptions): Destination => ({
   name: "sqlite",
   connect: async () => {

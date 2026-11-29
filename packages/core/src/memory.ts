@@ -1,5 +1,5 @@
 import type { Destination, DestinationTransaction, Row, SchemaChange } from "./destination.ts";
-import { canonicalJson } from "./engine/fingerprint.ts";
+import { primaryKeyOf } from "./engine/fingerprint.ts";
 import type { TableSchema } from "./schema/types.ts";
 
 interface StoredTable {
@@ -12,14 +12,10 @@ interface Snapshot {
   readonly states: ReadonlyMap<string, string>;
 }
 
-/** An in-memory destination with real transactions. Useful in tests and for trying datatap out. */
 export interface MemoryDestination extends Destination {
   readonly tables: () => ReadonlyArray<TableSchema>;
   readonly rows: (table: string) => ReadonlyArray<Row>;
 }
-
-const keyOf = (schema: TableSchema, row: Row) =>
-  canonicalJson(schema.columns.filter((column) => column.primaryKey).map(({ name }) => row[name]));
 
 const applyChange = (tables: Map<string, StoredTable>, change: SchemaChange) => {
   if (change.kind === "create-table" && tables.has(change.table.name)) {
@@ -41,7 +37,6 @@ const requireTable = (tables: ReadonlyMap<string, StoredTable>, name: string) =>
   return table;
 };
 
-/** Creates an in-memory destination. Data lives as long as the returned object. */
 export const memory = (): MemoryDestination => {
   let committed: Snapshot = { tables: new Map(), states: new Map() };
   let open = false;
@@ -62,7 +57,11 @@ export const memory = (): MemoryDestination => {
     const write = (schema: TableSchema, rows: ReadonlyArray<Row>, upsert: boolean) => {
       const existing = requireTable(tables, schema.name).rows;
       const merged = upsert
-        ? [...new Map([...existing, ...rows].map((row) => [keyOf(schema, row), row])).values()]
+        ? [
+            ...new Map(
+              [...existing, ...rows].map((row) => [primaryKeyOf(schema, row), row]),
+            ).values(),
+          ]
         : [...existing, ...rows];
 
       tables.set(schema.name, { schema, rows: merged });

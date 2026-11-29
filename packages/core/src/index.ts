@@ -19,7 +19,7 @@ export { defineSource } from "./source.ts";
 export type { PrimaryKey, WriteOptions } from "./writes.ts";
 export type { Source } from "./source.ts";
 export type {
-  CursorValue,
+  IncrementalValue,
   Resource,
   ResourceContext,
   ResourceItems,

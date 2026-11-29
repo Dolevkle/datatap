@@ -9,7 +9,7 @@ import { StateJson } from "../state.ts";
 import { DestinationClient } from "./client.ts";
 import type { TransactionClient } from "./client.ts";
 import { admitBatch, extractItems } from "./extract.ts";
-import { canonicalJson } from "./fingerprint.ts";
+import { primaryKeyOf } from "./fingerprint.ts";
 import { makeCursorTracker } from "./incremental.ts";
 import type { IncrementalState } from "./incremental.ts";
 import { Progress } from "./progress.ts";
@@ -28,18 +28,15 @@ export interface LoadContext {
   readonly fullRefresh: boolean;
 }
 
-interface LoadProgress {
+interface LoadTotals {
   readonly table: TableSchema | undefined;
   readonly rowCount: number;
   readonly schemaChanges: ReadonlyArray<SchemaChange>;
 }
 
-const lastRowPerKey = (rows: ReadonlyArray<Row>, table: TableSchema) => {
-  const keyColumns = table.columns.filter((column) => column.primaryKey).map(({ name }) => name);
-  const byKey = new Map(rows.map((row) => [canonicalJson(keyColumns.map((key) => row[key])), row]));
-
-  return [...byKey.values()];
-};
+const lastRowPerKey = (rows: ReadonlyArray<Row>, table: TableSchema) => [
+  ...new Map(rows.map((row) => [primaryKeyOf(table, row), row])).values(),
+];
 
 const nextState = (
   state: StoredState,
@@ -75,7 +72,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
   yield* Effect.annotateCurrentSpan({ resource: resource.name, table: resource.tableName });
 
   const client = yield* DestinationClient;
-  const progressReporter = yield* Progress;
+  const progress = yield* Progress;
   const previousTable = state.tables[resource.tableName];
   const storedIncremental = context.fullRefresh
     ? undefined
@@ -85,16 +82,16 @@ export const loadResource = Effect.fn("loadResource")(function* (
 
   const writeBatch = Effect.fnUntraced(function* (
     transaction: TransactionClient,
-    progress: LoadProgress,
+    totals: LoadTotals,
     batch: ReadonlyArray<unknown>,
   ) {
     const records = yield* admitBatch(resource, tracker, batch);
 
     if (records.length === 0) {
-      return progress;
+      return totals;
     }
 
-    const evolution = yield* evolveTable(progress.table, resource, records, context.loadId);
+    const evolution = yield* evolveTable(totals.table, resource, records, context.loadId);
 
     if (evolution.changes.length > 0) {
       yield* transaction.applySchemaChanges(evolution.changes);
@@ -104,13 +101,13 @@ export const loadResource = Effect.fn("loadResource")(function* (
       ? transaction.upsert(evolution.table, lastRowPerKey(evolution.rows, evolution.table))
       : transaction.insert(evolution.table, evolution.rows);
 
-    const next: LoadProgress = {
+    const next: LoadTotals = {
       table: evolution.table,
-      rowCount: progress.rowCount + evolution.rows.length,
-      schemaChanges: [...progress.schemaChanges, ...evolution.changes],
+      rowCount: totals.rowCount + evolution.rows.length,
+      schemaChanges: [...totals.schemaChanges, ...evolution.changes],
     };
 
-    yield* progressReporter.report({
+    yield* progress.report({
       kind: "batch-loaded",
       resource: resource.name,
       rows: evolution.rows.length,
@@ -125,14 +122,14 @@ export const loadResource = Effect.fn("loadResource")(function* (
       yield* transaction.truncate(previousTable);
     }
 
-    const progress = yield* extractItems(resource, tracker?.lastValue).pipe(
+    const totals = yield* extractItems(resource, tracker?.lastValue).pipe(
       Stream.grouped(context.batchSize),
       Stream.runFoldEffect(
-        (): LoadProgress => ({ table: previousTable, rowCount: 0, schemaChanges: [] }),
+        (): LoadTotals => ({ table: previousTable, rowCount: 0, schemaChanges: [] }),
         (current, batch) => writeBatch(transaction, current, batch),
       ),
     );
-    const updated = nextState(state, resource, progress.table, tracker?.state());
+    const updated = nextState(state, resource, totals.table, tracker?.state());
 
     yield* transaction.writeState(
       context.pipeline,
@@ -142,18 +139,18 @@ export const loadResource = Effect.fn("loadResource")(function* (
     const load: ResourceLoad = {
       resource: resource.name,
       table: resource.tableName,
-      rowCount: progress.rowCount,
-      schemaChanges: progress.schemaChanges,
+      rowCount: totals.rowCount,
+      schemaChanges: totals.schemaChanges,
     };
 
     return { state: updated, load };
   });
 
-  yield* progressReporter.report({ kind: "resource-started", resource: resource.name });
+  yield* progress.report({ kind: "resource-started", resource: resource.name });
 
   const outcome = yield* client.transaction(loadInTransaction);
 
-  yield* progressReporter.report({
+  yield* progress.report({
     kind: "resource-finished",
     resource: resource.name,
     totalRows: outcome.load.rowCount,

@@ -77,6 +77,16 @@ The first run creates an `issues` table with columns inferred from the data. Eac
 | `write: "merge"`                | Insert new records and update existing ones by `primaryKey`.                   |
 | `incremental: { field, start }` | Load only records whose `field` grew since the last run, beginning at `start`. |
 
+## Guarantees and limits
+
+- **All or nothing per resource.** A resource's rows, schema changes and incremental value commit in one transaction. If a run fails or is cancelled, that resource's changes are rolled back and the next run starts from the last committed value. Resources that finished earlier in the run stay committed.
+- **No duplicates, no gaps** for records whose incremental `field` only grows. Records that sit exactly on the last loaded value are remembered, so an API that resends them on the next run (an inclusive `since=`) does not create duplicates.
+- **Bounded memory.** Records are pulled from `load` one batch at a time (`batchSize`, 1,000 by default), so a large source does not have to fit in memory.
+- **Long transactions.** A resource's transaction stays open while its data is extracted. On SQLite that holds the write lock for the whole run; on Postgres it is one long transaction.
+- **Deletes are not detected.** A record deleted at the source stays in your table with `append` and `merge`. Use `write: "replace"` or `fullRefresh` for sources where deletions matter.
+- **One resource at a time.** Resources in a run load one after another.
+- **Nested arrays stay JSON.** They are stored as `json` or `jsonb` columns, not as child tables.
+
 See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON and a local CSV file, and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
 
 ## Development

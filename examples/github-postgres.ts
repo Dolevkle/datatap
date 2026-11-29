@@ -52,11 +52,9 @@ const pipeline = createPipeline({
   destination: postgres({ pool, schema: "github" }),
 });
 
-for (const attempt of ["first run", "second run"]) {
-  const result = await pipeline.run(github);
+const result = await pipeline.run(github);
 
-  console.log(`${attempt}: ${result.resources[0]?.rowCount ?? 0} rows into "github.issues"`);
-}
+console.log(`${result.resources[0]?.rowCount ?? 0} rows into "github.issues"`);
 
 const columns = await pool.query(
   "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'github' AND table_name = 'issues' ORDER BY ordinal_position",
