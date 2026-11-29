@@ -8,7 +8,7 @@ datatap is a TypeScript library that moves data from sources (APIs, databases, f
 2. **Correct incremental sync.** A run either commits its data and its sync state together, or commits neither.
 3. **Automatic schemas.** Tables and columns are inferred from the data and evolve without breaking existing rows.
 4. **Library, not platform.** It runs in your process and stores its state in your database. There is no service to deploy.
-5. **Runs anywhere.** `@datatap/core` has no Node.js imports. Runtime-specific code lives in destination and source packages. Users install one package, `datatap`, and import `datatap`, `datatap/rest`, `datatap/sqlite` or `datatap/postgres`.
+5. **Runs anywhere.** `@datatap/core` has no Node.js imports. Runtime-specific code lives in destination and source packages. Users install one package, `datatap`, and import `datatap`, `datatap/rest`, `datatap/sqlite`, `datatap/postgres` or `datatap/codegen`.
 6. **Easy to extend.** Connectors are plain async generators, and destinations implement a small Promise interface. Neither needs Effect, so humans and AI agents can write them.
 
 Non-goals for now: data-warehouse destinations, transformations (dbt-style), a hosted UI, and OAuth flows for end users.
@@ -91,6 +91,14 @@ Each destination keeps a `_datatap_state` table with one row per pipeline. The r
 
 The engine computes everything: schema diffs, normalized rows, and when to truncate. A destination only has to execute those operations inside a transaction. That keeps new destinations easy to write, and keeps the logic that has to be correct in one well-tested place.
 
+### Destinations describe their schema, generators render it
+
+Apps want types for the tables datatap creates, and not every app uses an ORM. So the work splits on two axes instead of one generator per destination and client pair. A destination knows its physical schema: the dialect, the Postgres schema, the shortened names, and the SQL type of each column. The optional `describe(tables)` method on `Destination` turns the stored `TableSchema` list into a `DatabaseSchema` (`dialect`, `namespace`, tables of columns with `sqlType`, `driverType` and `primaryKey`). SQLite and Postgres build it from the same per-`ColumnType` table in `sql.ts` that `CREATE TABLE` reads, so the generated types cannot drift from the real DDL. `driverType` is what the driver returns by default (`pg` returns `bigint` as a string and `timestamptz` as a `Date`, `node:sqlite` returns every integer and boolean as a number).
+
+`pipeline.schema()` connects, reads and decodes the committed state with the engine's own state path, closes, and returns `destination.describe(tables)` with the tables sorted by name. With no state yet it describes no tables. A destination without `describe` rejects with a `DestinationError`.
+
+`@datatap/codegen` renders a `DatabaseSchema` into source text. It is plain synchronous TypeScript with no Effect and no runtime dependencies, because it only formats strings. `rowTypes` writes one interface per table typed by `driverType`. `drizzleSchema` writes one Drizzle table per table, looked up in a table keyed by dialect and then column type, so a new `ColumnType` or dialect is a compile error until it is mapped. Generated names are deterministic and collision-free: tables are sorted by name before names are assigned, and a table, row type, schema variable or imported builder never shares a name with another. The output puts each column on its own line, has no comments, and leaves line wrapping to your formatter. Adding Kysely or Prisma output means one more renderer, and adding a destination means one more `describe`.
+
 ### The REST source describes an API instead of coding it
 
 `@datatap/rest` turns a description of an API into a source. A resource names an endpoint. The client handles everything around it:
@@ -108,9 +116,10 @@ Inside the package, `RestClient` is a `Context.Service` that owns `fetch`, auth,
 
 | Package             | Contents                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `datatap`           | The package users install. Re-exports `@datatap/core`, with `datatap/rest`, `datatap/sqlite` and `datatap/postgres` as subpaths. All packages are versioned together (Changesets `fixed` group).                                                                                                                                                                              |
+| `datatap`           | The package users install. Re-exports `@datatap/core`, with `datatap/rest`, `datatap/sqlite`, `datatap/postgres` and `datatap/codegen` as subpaths. All packages are versioned together (Changesets `fixed` group).                                                                                                                                                           |
 | `@datatap/core`     | Public API, the Effect engine, the destination interface, and `memory()`, an in-memory destination for tests.                                                                                                                                                                                                                                                                 |
 | `@datatap/sqlite`   | SQLite destination built on `node:sqlite` (Node 22.18+), with no native dependencies.                                                                                                                                                                                                                                                                                         |
+| `@datatap/codegen`  | `rowTypes` and `drizzleSchema`: plain TypeScript row types and Drizzle tables from a `DatabaseSchema`. No dependencies.                                                                                                                                                                                                                                                       |
 | `@datatap/rest`     | Declarative REST source: pagination, auth, retries, rate limiting and incremental parameters. Uses only `fetch`.                                                                                                                                                                                                                                                              |
 | `@datatap/postgres` | Postgres destination on `pg` for Supabase, Neon, RDS or self-hosted Postgres. Native types (`bigint`, `double precision`, `boolean`, `timestamptz`, `jsonb`), a configurable schema, schema changes inside the load transaction, chunked multi-row inserts, and names over 63 characters shortened with a stable hash. Tested against a real Postgres through Testcontainers. |
 
@@ -121,6 +130,6 @@ Inside the package, `RestClient` is a `Context.Service` that owns `fetch`, auth,
 | **M1** ✓  | Core engine, `memory()` and SQLite destinations, incremental sync, schema evolution, all three write dispositions.                                |
 | **M2** ✓  | Declarative REST source: pagination styles, auth, rate limits and retries with backoff, incremental parameters.                                   |
 | M2.5      | Dependent resources (for example comments per issue, using the parent's fields in the path), POST endpoints, OAuth2 client credentials.           |
-| **M3** ◐  | Postgres destination ✓ and timestamp detection ✓. Still to do: typed schema output (TypeScript types and Drizzle tables) and DuckDB.              |
+| **M3** ◐  | Postgres destination ✓, timestamp detection ✓ and typed schema output ✓ (TypeScript row types and Drizzle tables). Still to do: DuckDB.           |
 | M4        | `npx datatap add <source>`, AI-generated connectors checked against recorded API responses, a first set of 10 sources.                            |
 | M5        | Checkpoints that resume a run inside serverless time limits, resources extracted in parallel, nested arrays as child tables, vector destinations. |

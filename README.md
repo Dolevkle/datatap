@@ -141,7 +141,7 @@ const db = drizzle(process.env.DATABASE_URL ?? "");
 const recent = await db.select().from(issues).orderBy(desc(issues.updated_at)).limit(5);
 ```
 
-The same calls work with `datatap/sqlite`. Each datatap type maps like this:
+`datatap/sqlite` works the same way, with `sqliteTable` and the `drizzle-orm/sqlite-core` builders. Drizzle 0.45 has no `node:sqlite` driver, so either use a driver such as `better-sqlite3` or `libsql` on the same file, or wrap `node:sqlite` with `drizzle-orm/sqlite-proxy` as [`examples/typed-queries.ts`](examples/typed-queries.ts) does. Each datatap type maps like this:
 
 | datatap type | Postgres column    | `pg` returns | Drizzle `pg-core`                                   | SQLite column | `node:sqlite` returns | Drizzle `sqlite-core`          |
 | ------------ | ------------------ | ------------ | --------------------------------------------------- | ------------- | --------------------- | ------------------------------ |
@@ -152,7 +152,7 @@ The same calls work with `datatap/sqlite`. Each datatap type maps like this:
 | `timestamp`  | `timestamptz`      | `Date`       | `timestamp({ withTimezone: true, mode: "string" })` | `TEXT`        | `string` (ISO 8601)   | `text`                         |
 | `json`       | `jsonb`            | `unknown`    | `jsonb`                                             | `TEXT`        | `string`              | `text({ mode: "json" })`       |
 
-The row types describe the driver's default parsing. If you change it, for example with `pg.types.setTypeParser`, the generated types follow the defaults, not your parser. Every column is nullable except the primary key of a `merge` table, because a later record may leave any field out. Keys are the database column names, so `author__login` stays `author__login`. Regenerate the files when a run reports schema changes: new fields and variant columns (`<column>__v_<type>`) appear as new columns, and existing columns never change.
+The `IssuesRow` from `rowTypes` describes what the database driver returns, and the `IssuesRow` from `drizzleSchema` describes what Drizzle returns after its own mapping (for example `bigint` as `number` and `bool` as `boolean` on SQLite), so use the one that matches the client you query with. The row types describe the driver's default parsing. If you change it, for example with `pg.types.setTypeParser`, the generated types follow the defaults, not your parser. Every column is nullable except the primary key of a `merge` table, because a later record may leave any field out. Keys are the database column names, so `author__login` stays `author__login`. Regenerate the files when a run reports schema changes: new fields and variant columns (`<column>__v_<type>`) appear as new columns, and existing columns never change.
 
 ## When a run fails
 
