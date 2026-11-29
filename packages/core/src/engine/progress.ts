@@ -1,7 +1,7 @@
 import { Context, Effect, Layer } from "effect";
 
 import { describeCause } from "../failure.ts";
-import type { PipelineError } from "../errors.ts";
+import type { PipelineError } from "../run-error.ts";
 
 export type ProgressEvent =
   | { readonly kind: "resource-started"; readonly resource: string }

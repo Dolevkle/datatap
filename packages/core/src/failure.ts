@@ -1,6 +1,13 @@
 import { Predicate, Schema } from "effect";
 
-export const FailureKind = Schema.Literals(["auth", "rate-limit", "transient", "data", "unknown"]);
+export const FailureKind = Schema.Literals([
+  "auth",
+  "rate-limit",
+  "transient",
+  "data",
+  "cancelled",
+  "unknown",
+]);
 
 export type FailureKind = typeof FailureKind.Type;
 
@@ -9,6 +16,7 @@ const RETRYABLE_KINDS: Readonly<Record<FailureKind, boolean>> = {
   "rate-limit": true,
   transient: true,
   data: false,
+  cancelled: true,
   unknown: false,
 };
 

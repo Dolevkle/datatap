@@ -107,15 +107,16 @@ try {
 }
 ```
 
-`error.resources` lists every resource in the run, in order. `loaded` resources are committed and stay loaded, with their row counts and the run's `loadId`. The `failed` resource was rolled back. `skipped` resources did not start. `error.cause` is the underlying `ExtractError`, `DataError`, `DestinationError` or `StateError`, and each of those carries the same `kind`, `retryable` and `hint`.
+`error.resources` lists every resource in the run, in order. `loaded` resources are committed and stay loaded, with their row counts and the run's `loadId`. The `failed` resource was rolled back. `skipped` resources did not start. `error.cause` is the underlying `ExtractError`, `DataError`, `DestinationError`, `StateError` or `CancelledError`, and each of those carries the same `kind`, `retryable` and `hint`. Aborting the run's `signal` also rejects with a `RunError`: the resource in progress is `failed` and rolled back.
 
-| `kind`       | Meaning                                                                                            | `retryable` |
-| ------------ | -------------------------------------------------------------------------------------------------- | ----------- |
-| `auth`       | The API rejected the credentials (401, 403).                                                       | `false`     |
-| `rate-limit` | The API kept answering 429 after every retry.                                                      | `true`      |
-| `transient`  | A network failure, a timeout or a 5xx that lasted through every retry.                             | `true`      |
-| `data`       | The data or the request is wrong: an invalid record, malformed JSON, broken pagination, other 4xx. | `false`     |
-| `unknown`    | Your `load` function or the destination threw an error datatap cannot classify.                    | `false`     |
+| `kind`       | Meaning                                                                                                                                                                                   | `retryable` |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `auth`       | The API rejected the credentials (401, 403).                                                                                                                                              | `false`     |
+| `rate-limit` | The API kept answering 429 after every retry.                                                                                                                                             | `true`      |
+| `transient`  | An API network failure, timeout or 5xx that lasted through every retry in `datatap/rest`.                                                                                                 | `true`      |
+| `cancelled`  | The run's `signal` was aborted.                                                                                                                                                           | `true`      |
+| `data`       | The data or the request is wrong: an invalid record, malformed JSON, broken pagination, other 4xx.                                                                                        | `false`     |
+| `unknown`    | Your `load` function threw an unclassified error, or the destination failed. `datatap/sqlite` and `datatap/postgres` do not classify their errors yet, so a database outage is `unknown`. | `false`     |
 
 `retryable` means a later run can succeed without a change on your side. `datatap/rest` has already retried inside the run. A custom `load` function can classify its own errors by throwing an error with a `kind` and an optional `hint`, and can report a total with `setEstimatedTotal(count)` from its context. `datatap/rest` reports one when an `offset` paginator has a `totalPath`.
 

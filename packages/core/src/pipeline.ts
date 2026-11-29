@@ -63,7 +63,7 @@ export const createPipeline = (options: PipelineOptions): Pipeline => {
           fullRefresh: runOptions?.fullRefresh ?? false,
         };
 
-        return yield* runPipeline(context, resources).pipe(
+        return yield* runPipeline(context, resources, runOptions?.signal).pipe(
           Effect.provide(services),
           Effect.mapError((error) =>
             error._tag === "RunError" ? error : runFailed(context, resources, [], error, undefined),
@@ -71,7 +71,7 @@ export const createPipeline = (options: PipelineOptions): Pipeline => {
         );
       });
 
-      return Effect.runPromise(program, { signal: runOptions?.signal });
+      return Effect.runPromise(program);
     },
   };
 };

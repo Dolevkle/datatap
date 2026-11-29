@@ -1,7 +1,6 @@
 import { Schema } from "effect";
 
 import { FailureKind, isRetryableKind } from "./failure.ts";
-import { ResourceOutcome } from "./outcomes.ts";
 
 export class ExtractError extends Schema.TaggedError<
   ExtractError,
@@ -66,32 +65,5 @@ export class StateError extends Schema.TaggedError<StateError, { readonly brand:
 
   get retryable() {
     return isRetryableKind(this.kind);
-  }
-}
-
-const PipelineError = Schema.Union([ExtractError, DataError, DestinationError, StateError]);
-
-export type PipelineError = typeof PipelineError.Type;
-
-export class RunError extends Schema.TaggedError<RunError, { readonly brand: unique symbol }>()(
-  "RunError",
-  {
-    pipeline: Schema.String,
-    loadId: Schema.String,
-    message: Schema.String,
-    resources: Schema.Array(ResourceOutcome),
-    cause: PipelineError,
-  },
-) {
-  get kind() {
-    return this.cause.kind;
-  }
-
-  get retryable() {
-    return this.cause.retryable;
-  }
-
-  get hint() {
-    return this.cause.hint;
   }
 }

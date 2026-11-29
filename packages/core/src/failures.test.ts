@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { RunError } from "./errors.ts";
 import { memory } from "./memory.ts";
 import { createPipeline } from "./pipeline.ts";
 import { defineResource } from "./resource.ts";
+import { RunError } from "./run-error.ts";
 
 const runErrorOf = async (run: Promise<unknown>) => {
   const error = await run.then(
@@ -88,6 +88,26 @@ describe("failed runs", () => {
       resource: "bad",
       error: error.cause,
     });
+  });
+
+  it("marks only the position that failed when a resource is listed twice", async () => {
+    const flaky = defineResource({
+      name: "flaky",
+      load: () => {
+        throw new Error("down");
+      },
+    });
+    const other = defineResource({ name: "other", load: () => [{ id: 1 }] });
+
+    const error = await runErrorOf(
+      createPipeline({ name: "twice", destination: memory() }).run([flaky, other, flaky]),
+    );
+
+    expect(error.resources.map(({ status }) => status)).toStrictEqual([
+      "failed",
+      "skipped",
+      "skipped",
+    ]);
   });
 
   it("classifies errors a load function throws with a kind and a hint", async () => {
@@ -184,6 +204,56 @@ describe("failed runs", () => {
 
     await expect(run).rejects.toBeDefined();
     expect(resourceSignal.aborted).toBe(true);
+  });
+});
+
+describe("cancelled runs", () => {
+  it("rejects with a RunError that keeps what loaded when the signal aborts mid-resource", async () => {
+    const controller = new AbortController();
+    const destination = memory();
+    const loaded = defineResource({ name: "loaded", load: () => [{ id: 1 }] });
+    const slow = defineResource({
+      name: "slow",
+      async *load({ signal }) {
+        yield { id: 2 };
+        controller.abort();
+        await new Promise((resolve) => {
+          signal.addEventListener("abort", resolve, { once: true });
+        });
+      },
+    });
+    const later = defineResource({ name: "later", load: () => [{ id: 3 }] });
+
+    const error = await runErrorOf(
+      createPipeline({ name: "cancel", destination, batchSize: 1 }).run([loaded, slow, later], {
+        signal: controller.signal,
+      }),
+    );
+
+    expect(error.resources.map(({ status }) => status)).toStrictEqual([
+      "loaded",
+      "failed",
+      "skipped",
+    ]);
+    expect(destination.rows("loaded")).toStrictEqual([{ id: 1, _datatap_load_id: error.loadId }]);
+    expect(destination.tables().map(({ name }) => name)).toStrictEqual(["loaded"]);
+    expect([error.kind, error.retryable]).toStrictEqual(["cancelled", true]);
+  });
+
+  it("rejects with every resource skipped when the signal is already aborted", async () => {
+    const controller = new AbortController();
+
+    controller.abort();
+
+    const error = await runErrorOf(
+      createPipeline({ name: "cancel", destination: memory() }).run(
+        defineResource({ name: "rows", load: () => [{ id: 1 }] }),
+        { signal: controller.signal },
+      ),
+    );
+
+    expect(error.resources).toStrictEqual([{ status: "skipped", resource: "rows", table: "rows" }]);
+    expect(error.kind).toBe("cancelled");
   });
 });
 
