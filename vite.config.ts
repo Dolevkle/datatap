@@ -80,7 +80,6 @@ export default defineConfig({
       "import/no-default-export": "error",
       "import/no-duplicates": "error",
       "unicorn/prefer-node-protocol": "error",
-      "unicorn/throw-new-error": "error",
       "no-param-reassign": "error",
       "no-var": "error",
       "prefer-const": "error",
@@ -104,6 +103,12 @@ export default defineConfig({
         files: ["*.config.ts", "packages/*/*.config.ts"],
         rules: {
           "import/no-default-export": "off",
+        },
+      },
+      {
+        files: ["packages/*/src/index.ts"],
+        rules: {
+          "landmines/max-exports-per-module": "off",
         },
       },
       {

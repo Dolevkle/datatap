@@ -1,0 +1,40 @@
+const ACRONYM_BOUNDARY = /([A-Z]+)([A-Z][a-z])/g;
+const CASE_BOUNDARY = /([a-z\d])([A-Z])/g;
+const INVALID_CHARACTERS = /[^a-z\d_]+/g;
+const REPEATED_UNDERSCORES = /_+/g;
+const TRAILING_UNDERSCORES = /_+$/;
+const LEADING_DIGIT = /^\d/;
+
+const NESTING_SEPARATOR = "__";
+
+export const LOAD_ID_COLUMN = "_datatap_load_id";
+
+export const normalizeIdentifier = (identifier: string) => {
+  const snake = identifier
+    .replaceAll(ACRONYM_BOUNDARY, "$1_$2")
+    .replaceAll(CASE_BOUNDARY, "$1_$2")
+    .toLowerCase()
+    .replaceAll(INVALID_CHARACTERS, "_")
+    .replaceAll(REPEATED_UNDERSCORES, "_")
+    .replace(TRAILING_UNDERSCORES, "");
+
+  if (snake === "") {
+    return "_";
+  }
+
+  return LEADING_DIGIT.test(snake) ? `_${snake}` : snake;
+};
+
+export const nestedIdentifier = (parent: string, child: string) =>
+  `${parent}${NESTING_SEPARATOR}${normalizeIdentifier(child)}`;
+
+export const variantIdentifier = (column: string, type: string) =>
+  `${column}${NESTING_SEPARATOR}v_${type}`;
+
+export const requireName = (kind: string, name: string) => {
+  if (name.trim() === "") {
+    throw new TypeError(`A ${kind} needs a non-empty name.`);
+  }
+
+  return name;
+};

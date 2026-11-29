@@ -1,4 +1,26 @@
-import { Effect } from "effect";
-
-/** The version of the datatap engine. */
-export const engineVersion = Effect.succeed("0.0.0");
+export type {
+  Destination,
+  DestinationConnection,
+  DestinationTransaction,
+  Row,
+  SchemaChange,
+} from "./destination.ts";
+export type { LoadResult } from "./engine/run.ts";
+export type { ResourceLoad } from "./engine/load.ts";
+export { DataError, DestinationError, ExtractError, StateError } from "./errors.ts";
+export type { PipelineError } from "./errors.ts";
+export { memory } from "./memory.ts";
+export type { MemoryDestination } from "./memory.ts";
+export { createPipeline } from "./pipeline.ts";
+export type { Pipeline, PipelineOptions, RunOptions, RunTarget } from "./pipeline.ts";
+export { defineResource } from "./resource.ts";
+export { defineSource } from "./source.ts";
+export type { Source } from "./source.ts";
+export type {
+  CursorValue,
+  Resource,
+  ResourceContext,
+  ResourceItems,
+  ResourceOptions,
+} from "./resource.ts";
+export type { ColumnSchema, ColumnType, TableSchema } from "./schema/types.ts";

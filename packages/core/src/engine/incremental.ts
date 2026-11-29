@@ -1,0 +1,163 @@
+import { Predicate } from "effect";
+
+import type { CursorValue, Resource } from "../resource.ts";
+import type { DataRecord } from "../schema/types.ts";
+import { canonicalJson, fingerprint } from "./fingerprint.ts";
+
+export interface IncrementalState {
+  readonly cursor: string;
+  readonly lastValue: CursorValue;
+  readonly boundary: ReadonlyArray<string>;
+}
+
+type Admission =
+  | { readonly kind: "keep" }
+  | { readonly kind: "skip" }
+  | { readonly kind: "invalid"; readonly message: string };
+
+export interface CursorTracker {
+  readonly lastValue: CursorValue | undefined;
+  readonly admit: (record: DataRecord) => Admission;
+  readonly state: () => IncrementalState | undefined;
+}
+
+interface Boundary {
+  readonly value: CursorValue;
+  readonly keys: Set<string>;
+}
+
+const KEEP: Admission = { kind: "keep" };
+const SKIP: Admission = { kind: "skip" };
+
+const readPath = (record: DataRecord, path: string) => {
+  const [field = "", ...nested] = path.split(".");
+
+  return nested.reduce<unknown>(
+    (current, segment) => (Predicate.isObject(current) ? current[segment] : undefined),
+    record.get(field),
+  );
+};
+
+const toCursorValue = (value: unknown): CursorValue | undefined => {
+  if (Predicate.isString(value)) {
+    return value;
+  }
+
+  if (Predicate.isNumber(value) && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (Predicate.isDate(value) && !Number.isNaN(value.getTime())) {
+    return value.toISOString();
+  }
+
+  return undefined;
+};
+
+const compare = (left: CursorValue, right: CursorValue) => {
+  if (typeof left !== typeof right) {
+    return undefined;
+  }
+
+  if (left === right) {
+    return 0;
+  }
+
+  return left < right ? -1 : 1;
+};
+
+const startingBoundary = (
+  incremental: NonNullable<Resource["incremental"]>,
+  stored: IncrementalState | undefined,
+): Boundary | undefined => {
+  if (stored?.cursor === incremental.cursor) {
+    return { value: stored.lastValue, keys: new Set(stored.boundary) };
+  }
+
+  return incremental.initialValue === undefined
+    ? undefined
+    : { value: incremental.initialValue, keys: new Set() };
+};
+
+export const makeCursorTracker = (
+  resource: Resource,
+  stored: IncrementalState | undefined,
+): CursorTracker | undefined => {
+  const { incremental } = resource;
+
+  if (incremental === undefined) {
+    return undefined;
+  }
+
+  const start = startingBoundary(incremental, stored);
+  let high = start === undefined ? undefined : { value: start.value, keys: new Set(start.keys) };
+
+  const keyOf = (record: DataRecord) =>
+    resource.primaryKey.length > 0
+      ? canonicalJson(resource.primaryKey.map((key) => readPath(record, key)))
+      : fingerprint(record);
+
+  const mismatch = (value: CursorValue, other: CursorValue): Admission => ({
+    kind: "invalid",
+    message: `Cursor "${incremental.cursor}" mixes ${typeof value} and ${typeof other} values.`,
+  });
+
+  const admit = (record: DataRecord): Admission => {
+    const value = toCursorValue(readPath(record, incremental.cursor));
+
+    if (value === undefined) {
+      return {
+        kind: "invalid",
+        message: `A record has no usable cursor "${incremental.cursor}". Cursors must be strings, finite numbers or valid Dates.`,
+      };
+    }
+
+    let key: string | undefined;
+    const recordKey = () => {
+      key ??= keyOf(record);
+
+      return key;
+    };
+
+    if (start !== undefined) {
+      const order = compare(value, start.value);
+
+      if (order === undefined) {
+        return mismatch(value, start.value);
+      }
+
+      if (order < 0 || (order === 0 && start.keys.has(recordKey()))) {
+        return SKIP;
+      }
+    }
+
+    if (high === undefined) {
+      high = { value, keys: new Set([recordKey()]) };
+
+      return KEEP;
+    }
+
+    const order = compare(value, high.value);
+
+    if (order === undefined) {
+      return mismatch(value, high.value);
+    }
+
+    if (order > 0) {
+      high = { value, keys: new Set([recordKey()]) };
+    } else if (order === 0) {
+      high.keys.add(recordKey());
+    }
+
+    return KEEP;
+  };
+
+  return {
+    lastValue: start?.value,
+    admit,
+    state: () =>
+      high === undefined
+        ? undefined
+        : { cursor: incremental.cursor, lastValue: high.value, boundary: [...high.keys] },
+  };
+};

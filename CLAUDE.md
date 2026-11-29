@@ -4,7 +4,10 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 
 ## Workspace
 
-- `packages/core`: the Effect engine, published as `@datatap/core`. It must stay runtime-agnostic (Node, Bun, Deno, Cloudflare Workers), so `node:*` imports are banned there by lint.
+- `packages/core`: the public API (`defineResource`, `defineSource`, `createPipeline`), the Effect engine in `src/engine`, schema inference in `src/schema`, and the `memory()` destination. Published as `@datatap/core`. It must stay runtime-agnostic (Node, Bun, Deno, Cloudflare Workers), so `node:*` imports are banned there by lint.
+- `packages/sqlite`: the SQLite destination on `node:sqlite`, published as `@datatap/sqlite`. Destinations implement the Promise-based `Destination` interface from core and contain no Effect code.
+- `docs/architecture.md`: concepts, the run lifecycle, design decisions and the roadmap. Read it before changing the engine, and update it when a decision changes.
+- Package `exports` point at `src` for workspace development. `vp pack` (tsdown `devExports`) writes the `dist` exports into `publishConfig`, so publish with pnpm.
 - New packages go in `packages/<name>` with their own `package.json`, `tsconfig.json` (extending `../../tsconfig.base.json`) and `vite.config.ts` (`pack` + `test` blocks). Copy `packages/core` as the template.
 
 ## Commands

@@ -1,0 +1,103 @@
+# datatap architecture
+
+datatap is a TypeScript library that moves data from sources (APIs, databases, files) into the app developer's own database. It borrows dlt's proven concepts and ships them as an npm package for app developers.
+
+## Goals
+
+1. **Ten minutes to first data.** One install, a few lines of code, rows in your database.
+2. **Correct incremental sync.** A run either commits its data and its sync state together, or commits neither.
+3. **Automatic schemas.** Tables and columns are inferred from the data and evolve without breaking existing rows.
+4. **Library, not platform.** It runs in your process and stores its state in your database. There is no service to deploy.
+5. **Runs anywhere.** `@datatap/core` has no Node.js imports. Runtime-specific code lives in destination and source packages.
+6. **Easy to extend.** Connectors are plain async generators, and destinations implement a small Promise interface. Neither needs Effect, so humans and AI agents can write them.
+
+Non-goals for now: data-warehouse destinations, transformations (dbt-style), a hosted UI, and OAuth flows for end users.
+
+## Concepts
+
+| Concept         | What it is                                                                                                  |
+| --------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Resource**    | A named stream of records, defined by an async generator. Becomes one table.                                |
+| **Source**      | A named group of resources, for example the `github` source with `issues` and `pulls` resources.            |
+| **Pipeline**    | A named, stateful binding of sources to a destination. Its name keys the sync state.                        |
+| **Destination** | Where data lands (SQLite, Postgres, in-memory). Applies schema changes and writes rows inside transactions. |
+| **Schema**      | Tables and columns inferred from records, stored with the pipeline state.                                   |
+| **State**       | Per-resource sync state (the incremental cursor), stored in the destination next to the data.               |
+| **Load**        | One `pipeline.run()`. Every row records the `_datatap_load_id` that wrote it.                               |
+
+## Layers
+
+```
+ Your app ──► Public API (Promises)           defineResource, defineSource, createPipeline
+                   │
+                   ▼
+              Engine (Effect, internal)        extract ─► incremental filter ─► normalize ─► load
+                   │                           typed errors, scopes, interruption, streaming
+                   ▼
+              Destination interface (Promises) begin / applySchemaChanges / insert / upsert / commit
+                   │
+                   ▼
+              @datatap/sqlite, @datatap/postgres, memory()
+```
+
+Effect runs the engine internally and never appears in the signatures you call. Errors are the exception: thrown errors are tagged classes (`ExtractError`, `DataError`, `DestinationError`, `StateError`) with a `_tag` field, which callers can inspect without knowing Effect.
+
+## One run, step by step
+
+1. **Connect** to the destination and read the pipeline's stored state (schema and cursors). The state is decoded with Effect `Schema`, because it comes from outside the process.
+2. For each resource, **in its own transaction**:
+   1. **Extract.** Call the resource's generator with the stored cursor (`lastValue`) and an `AbortSignal`. It may yield single records or arrays (pages).
+   2. **Filter incrementally.** Drop records older than the cursor, and records at exactly the cursor value that were already loaded. Then advance the cursor.
+   3. **Normalize in batches.** Flatten nested objects into `parent__child` columns, store arrays as JSON, convert names to `snake_case`, infer column types, and compute schema changes against the known schema.
+   4. **Load.** Apply schema changes (create the table, add columns), then insert or upsert the batch.
+   5. **Commit** the rows, the schema and the new cursor in the same transaction. Any failure rolls all of it back, so the next run retries from the old cursor.
+3. Return a `LoadResult` with the load ID and, per resource, the table, row count and schema changes.
+
+A failing resource stops the run. Resources that finished earlier stay committed.
+
+## Key design decisions
+
+### Incremental sync without duplicates or gaps
+
+A resource declares `incremental: { cursor: "updated_at", initialValue }`. State stores the highest cursor seen plus the keys of the records at exactly that value (the _boundary_). On the next run, a record is dropped if its cursor is lower than the stored value, or equal to it and already in the boundary. This handles APIs that return the boundary record again (`since=` is often inclusive) without losing records that share a timestamp. Boundary keys are the primary key when there is one, and otherwise a stable hash of the record.
+
+### Write dispositions
+
+| Disposition        | Behavior                                                                    |
+| ------------------ | --------------------------------------------------------------------------- |
+| `append` (default) | Insert every record.                                                        |
+| `replace`          | Empty the table, then insert, all in one transaction.                       |
+| `merge`            | Upsert by `primaryKey`. The type system requires a primary key for `merge`. |
+
+### Schema inference and evolution
+
+- Column types: `text`, `bigint`, `double`, `bool`, `timestamp` (from `Date` objects), and `json` (from arrays).
+- A field that is `null` or missing everywhere so far creates no column until a typed value shows up.
+- New fields become `add-columns` changes. Columns are never dropped or narrowed.
+- An integer value fits a `double` column. Any other type mismatch goes into a _variant column_, `<column>__v_<type>`, so no data is lost and no existing column changes type. This is dlt's rule.
+- Primary key columns cannot get variants. A mismatched or missing primary key value fails the run with a `DataError`.
+
+### State lives in your database
+
+Each destination keeps a `_datatap_state` table with one row per pipeline. The row holds the schema and cursors as JSON. Writing that row is part of each resource's transaction.
+
+### Destinations are small and dumb
+
+The engine computes everything: schema diffs, normalized rows, and when to truncate. A destination only has to execute those operations inside a transaction. That keeps new destinations easy to write, and keeps the logic that has to be correct in one well-tested place.
+
+## Packages
+
+| Package           | Contents                                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- |
+| `@datatap/core`   | Public API, the Effect engine, the destination interface, and `memory()`, an in-memory destination for tests. |
+| `@datatap/sqlite` | SQLite destination built on `node:sqlite` (Node 22.18+), with no native dependencies.                         |
+
+## Roadmap
+
+| Milestone | Scope                                                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **M1**    | Core engine, `memory()` and SQLite destinations, incremental sync, schema evolution, all three write dispositions.                                |
+| M2        | Declarative REST source: pagination styles, auth, rate limits and retries with backoff, incremental parameters.                                   |
+| M3        | Postgres destination (Supabase, Neon), typed schema output (TypeScript types and Drizzle tables), DuckDB.                                         |
+| M4        | `npx datatap add <source>`, AI-generated connectors checked against recorded API responses, a first set of 10 sources.                            |
+| M5        | Checkpoints that resume a run inside serverless time limits, resources extracted in parallel, nested arrays as child tables, vector destinations. |

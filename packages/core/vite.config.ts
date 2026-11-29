@@ -9,7 +9,7 @@ export default defineConfig({
       generator: "tsgo",
     },
     sourcemap: true,
-    exports: true,
+    exports: { devExports: true },
     publint: true,
     attw: {
       profile: "esm-only",
