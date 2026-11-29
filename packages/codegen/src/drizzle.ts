@@ -23,8 +23,7 @@ const renderPrimaryKey = (keys: ReadonlyArray<DatabaseColumn>) => {
 };
 
 const renderTable = (
-  { table, rowName }: TableNames,
-  constName: string,
+  { table, rowName, constName }: TableNames & { readonly constName: string },
   builder: string,
   dialect: DialectMapping,
 ) => {
@@ -59,8 +58,10 @@ export const drizzleSchema = (schema: DatabaseSchema) => {
     PRIMARY_KEY_BUILDER,
     ...(dialect.schema === undefined ? [] : [dialect.schema]),
   ]);
-  const tables = nameTables(schema.tables, used);
-  const constNames = tables.map(({ table }) => claim(used, identifierFor(table.name)));
+  const tables = nameTables(schema.tables, used).map((names) => ({
+    ...names,
+    constName: claim(used, identifierFor(names.table.name)),
+  }));
   const namespace =
     dialect.schema !== undefined &&
     schema.namespace !== undefined &&
@@ -87,9 +88,7 @@ export const drizzleSchema = (schema: DatabaseSchema) => {
     namespace === undefined
       ? []
       : [`const ${namespace.variable} = ${namespace.builder}(${literal(namespace.name)});`];
-  const blocks = tables.map((names, index) =>
-    renderTable(names, constNames[index] ?? names.rowName, tableBuilder, dialect),
-  );
+  const blocks = tables.map((names) => renderTable(names, tableBuilder, dialect));
 
   return `${[renderImport(dialect.module, imported), ...declaration, ...blocks].join("\n\n")}\n`;
 };
