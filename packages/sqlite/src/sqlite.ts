@@ -1,7 +1,14 @@
 import type { Destination, DestinationTransaction, Row, TableSchema } from "@datatap/core";
 import { DatabaseSync } from "node:sqlite";
 
-import { addColumnSql, createTableSql, quote, toSqlValues, writeRowsSql } from "./sql.ts";
+import {
+  addColumnSql,
+  createTableSql,
+  describeTables,
+  quote,
+  toSqlValues,
+  writeRowsSql,
+} from "./sql.ts";
 
 export type SqliteOptions = { readonly path: string } | { readonly database: DatabaseSync };
 
@@ -60,6 +67,7 @@ const transaction = (database: DatabaseSync): DestinationTransaction => ({
 
 export const sqlite = (options: SqliteOptions): Destination => ({
   name: "sqlite",
+  describe: describeTables,
   connect: async () => {
     const owned = "path" in options;
     const database = "path" in options ? new DatabaseSync(options.path) : options.database;

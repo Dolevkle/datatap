@@ -3,11 +3,20 @@ import { Pool } from "pg";
 import type { PoolClient } from "pg";
 
 import { quote } from "./identifiers.ts";
-import { addColumnsSql, batches, createTableSql, rowValues, writeRowsSql } from "./sql.ts";
+import {
+  addColumnsSql,
+  batches,
+  createTableSql,
+  describeTables,
+  rowValues,
+  writeRowsSql,
+} from "./sql.ts";
 
 export type PostgresOptions =
   | { readonly connectionString: string; readonly schema?: string | undefined }
   | { readonly pool: Pool; readonly schema?: string | undefined };
+
+const DEFAULT_SCHEMA = "public";
 
 const writeRows = async (
   client: PoolClient,
@@ -60,8 +69,9 @@ const transaction = (
 
 export const postgres = (options: PostgresOptions): Destination => ({
   name: "postgres",
+  describe: (tables) => describeTables(options.schema ?? DEFAULT_SCHEMA, tables),
   connect: async () => {
-    const schema = options.schema ?? "public";
+    const schema = options.schema ?? DEFAULT_SCHEMA;
     const stateTable = `${quote(schema)}.${quote("_datatap_state")}`;
     const owned = "connectionString" in options;
     const pool =

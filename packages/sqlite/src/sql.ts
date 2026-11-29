@@ -1,28 +1,39 @@
-import type { ColumnSchema, ColumnType, Row, TableSchema } from "@datatap/core";
+import type {
+  ColumnSchema,
+  ColumnType,
+  DatabaseSchema,
+  DriverType,
+  Row,
+  TableSchema,
+} from "@datatap/core";
 import type { SQLInputValue } from "node:sqlite";
 
 const SQLITE_TYPES = {
-  text: "TEXT",
-  bigint: "INTEGER",
-  double: "REAL",
-  bool: "INTEGER",
-  timestamp: "TEXT",
-  json: "TEXT",
-} as const satisfies Record<ColumnType, string>;
+  text: { sqlType: "TEXT", driverType: "string" },
+  bigint: { sqlType: "INTEGER", driverType: "number" },
+  double: { sqlType: "REAL", driverType: "number" },
+  bool: { sqlType: "INTEGER", driverType: "number" },
+  timestamp: { sqlType: "TEXT", driverType: "string" },
+  json: { sqlType: "TEXT", driverType: "string" },
+} as const satisfies Record<
+  ColumnType,
+  { readonly sqlType: string; readonly driverType: DriverType }
+>;
 
 export const quote = (identifier: string) => `"${identifier.replaceAll('"', '""')}"`;
 
-const definition = (column: ColumnSchema) => `${quote(column.name)} ${SQLITE_TYPES[column.type]}`;
+const definition = (column: ColumnSchema) =>
+  `${quote(column.name)} ${SQLITE_TYPES[column.type].sqlType}`;
 
 const keyColumns = (table: TableSchema) =>
   table.columns.filter((column) => column.primaryKey).map(({ name }) => quote(name));
 
+const hasPrimaryKey = (table: TableSchema) =>
+  table.writeDisposition === "merge" && table.columns.some((column) => column.primaryKey);
+
 export const createTableSql = (table: TableSchema) => {
   const keys = keyColumns(table);
-  const constraint =
-    table.writeDisposition === "merge" && keys.length > 0
-      ? [`PRIMARY KEY (${keys.join(", ")})`]
-      : [];
+  const constraint = hasPrimaryKey(table) ? [`PRIMARY KEY (${keys.join(", ")})`] : [];
   const parts = [...table.columns.map(definition), ...constraint];
 
   return `CREATE TABLE ${quote(table.name)} (${parts.join(", ")})`;
@@ -57,3 +68,17 @@ export const toSqlValues = (table: TableSchema, row: Row): Array<SQLInputValue> 
 
     return value;
   });
+
+export const describeTables = (tables: ReadonlyArray<TableSchema>): DatabaseSchema => ({
+  dialect: "sqlite",
+  namespace: undefined,
+  tables: tables.map((table) => ({
+    name: table.name,
+    columns: table.columns.map((column) => ({
+      name: column.name,
+      type: column.type,
+      ...SQLITE_TYPES[column.type],
+      primaryKey: hasPrimaryKey(table) && column.primaryKey,
+    })),
+  })),
+});

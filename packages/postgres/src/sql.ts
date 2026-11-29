@@ -1,31 +1,42 @@
-import type { ColumnSchema, ColumnType, Row, TableSchema } from "@datatap/core";
+import type {
+  ColumnSchema,
+  ColumnType,
+  DatabaseSchema,
+  DriverType,
+  Row,
+  TableSchema,
+} from "@datatap/core";
 
-import { quote } from "./identifiers.ts";
+import { identifier, quote } from "./identifiers.ts";
 
 const POSTGRES_TYPES = {
-  text: "text",
-  bigint: "bigint",
-  double: "double precision",
-  bool: "boolean",
-  timestamp: "timestamptz",
-  json: "jsonb",
-} as const satisfies Record<ColumnType, string>;
+  text: { sqlType: "text", driverType: "string" },
+  bigint: { sqlType: "bigint", driverType: "string" },
+  double: { sqlType: "double precision", driverType: "number" },
+  bool: { sqlType: "boolean", driverType: "boolean" },
+  timestamp: { sqlType: "timestamptz", driverType: "Date" },
+  json: { sqlType: "jsonb", driverType: "unknown" },
+} as const satisfies Record<
+  ColumnType,
+  { readonly sqlType: string; readonly driverType: DriverType }
+>;
 
 const MAX_PARAMETERS = 65_535;
 
 const qualified = (schema: string, table: string) => `${quote(schema)}.${quote(table)}`;
 
-const definition = (column: ColumnSchema) => `${quote(column.name)} ${POSTGRES_TYPES[column.type]}`;
+const definition = (column: ColumnSchema) =>
+  `${quote(column.name)} ${POSTGRES_TYPES[column.type].sqlType}`;
 
 const keyColumns = (table: TableSchema) =>
   table.columns.filter((column) => column.primaryKey).map(({ name }) => quote(name));
 
+const hasPrimaryKey = (table: TableSchema) =>
+  table.writeDisposition === "merge" && table.columns.some((column) => column.primaryKey);
+
 export const createTableSql = (schema: string, table: TableSchema) => {
   const keys = keyColumns(table);
-  const constraint =
-    table.writeDisposition === "merge" && keys.length > 0
-      ? [`PRIMARY KEY (${keys.join(", ")})`]
-      : [];
+  const constraint = hasPrimaryKey(table) ? [`PRIMARY KEY (${keys.join(", ")})`] : [];
   const parts = [...table.columns.map(definition), ...constraint];
 
   return `CREATE TABLE ${qualified(schema, table.name)} (${parts.join(", ")})`;
@@ -78,3 +89,20 @@ export const batches = (table: TableSchema, rows: ReadonlyArray<Row>) => {
 
 export const rowValues = (table: TableSchema, rows: ReadonlyArray<Row>) =>
   rows.flatMap((row) => table.columns.map(({ name }) => row[name] ?? null));
+
+export const describeTables = (
+  schema: string,
+  tables: ReadonlyArray<TableSchema>,
+): DatabaseSchema => ({
+  dialect: "postgres",
+  namespace: identifier(schema),
+  tables: tables.map((table) => ({
+    name: identifier(table.name),
+    columns: table.columns.map((column) => ({
+      name: identifier(column.name),
+      type: column.type,
+      ...POSTGRES_TYPES[column.type],
+      primaryKey: hasPrimaryKey(table) && column.primaryKey,
+    })),
+  })),
+});
