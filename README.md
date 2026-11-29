@@ -77,6 +77,83 @@ The first run creates an `issues` table with columns inferred from the data. Eac
 | `write: "merge"`                | Insert new records and update existing ones by `primaryKey`.                   |
 | `incremental: { field, start }` | Load only records whose `field` grew since the last run, beginning at `start`. |
 
+## Typed tables for your app
+
+datatap infers your tables from the data, so it can also write the TypeScript for them: plain row types for any client (`pg`, `node:sqlite`, Kysely, raw SQL), or a [Drizzle](https://orm.drizzle.team) schema. Generate the files after a run and commit them next to your app code:
+
+```ts
+import { writeFile } from "node:fs/promises";
+import { createPipeline } from "datatap";
+import { drizzleSchema, rowTypes } from "datatap/codegen";
+import { postgres } from "datatap/postgres";
+
+const pipeline = createPipeline({
+  name: "github",
+  destination: postgres({ connectionString: process.env.DATABASE_URL ?? "", schema: "github" }),
+});
+
+await pipeline.run(github);
+
+const schema = await pipeline.schema();
+
+await writeFile("src/db/github-types.ts", rowTypes(schema));
+await writeFile("src/db/github-drizzle.ts", drizzleSchema(schema));
+```
+
+`pipeline.schema()` describes every table that committed runs have created so far, with the exact names and column types the destination used, so it also works in a separate script. `rowTypes` writes one interface per table, typed as your database driver returns the values:
+
+```ts
+export interface IssuesRow {
+  _datatap_load_id: string | null;
+  id: string;
+  title: string | null;
+  is_pull_request: boolean | null;
+  labels: unknown;
+  updated_at: Date | null;
+}
+```
+
+`drizzleSchema` writes a Drizzle table per resource and its row type. It needs `drizzle-orm` in your app. datatap itself does not depend on it:
+
+```ts
+import { bigint, boolean, jsonb, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
+
+const github = pgSchema("github");
+
+export const issues = github.table("issues", {
+  _datatap_load_id: text("_datatap_load_id"),
+  id: bigint("id", { mode: "number" }).primaryKey(),
+  title: text("title"),
+  is_pull_request: boolean("is_pull_request"),
+  labels: jsonb("labels"),
+  updated_at: timestamp("updated_at", { withTimezone: true, mode: "string" }),
+});
+
+export type IssuesRow = typeof issues.$inferSelect;
+```
+
+```ts
+import { desc } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { issues } from "./db/github-drizzle.ts";
+
+const db = drizzle(process.env.DATABASE_URL ?? "");
+const recent = await db.select().from(issues).orderBy(desc(issues.updated_at)).limit(5);
+```
+
+The same calls work with `datatap/sqlite`. Each datatap type maps like this:
+
+| datatap type | Postgres column    | `pg` returns | Drizzle `pg-core`                                   | SQLite column | `node:sqlite` returns | Drizzle `sqlite-core`          |
+| ------------ | ------------------ | ------------ | --------------------------------------------------- | ------------- | --------------------- | ------------------------------ |
+| `text`       | `text`             | `string`     | `text`                                              | `TEXT`        | `string`              | `text`                         |
+| `bigint`     | `bigint`           | `string`     | `bigint({ mode: "number" })`                        | `INTEGER`     | `number`              | `integer({ mode: "number" })`  |
+| `double`     | `double precision` | `number`     | `doublePrecision`                                   | `REAL`        | `number`              | `real`                         |
+| `bool`       | `boolean`          | `boolean`    | `boolean`                                           | `INTEGER`     | `number` (0 or 1)     | `integer({ mode: "boolean" })` |
+| `timestamp`  | `timestamptz`      | `Date`       | `timestamp({ withTimezone: true, mode: "string" })` | `TEXT`        | `string` (ISO 8601)   | `text`                         |
+| `json`       | `jsonb`            | `unknown`    | `jsonb`                                             | `TEXT`        | `string`              | `text({ mode: "json" })`       |
+
+The row types describe the driver's default parsing. If you change it, for example with `pg.types.setTypeParser`, the generated types follow the defaults, not your parser. Every column is nullable except the primary key of a `merge` table, because a later record may leave any field out. Keys are the database column names, so `author__login` stays `author__login`. Regenerate the files when a run reports schema changes: new fields and variant columns (`<column>__v_<type>`) appear as new columns, and existing columns never change.
+
 ## When a run fails
 
 `run` rejects with a `RunError`. It says what went wrong, whether a later run can succeed, and what already loaded:
