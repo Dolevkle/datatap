@@ -20,6 +20,7 @@ const writeRows = (
   mode: "insert" | "upsert",
 ) => {
   const statement = database.prepare(writeRowsSql(table, mode));
+  statement.setReadBigInts(true);
 
   for (const row of rows) {
     statement.run(...toSqlValues(table, row));
