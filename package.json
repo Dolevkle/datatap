@@ -1,0 +1,42 @@
+{
+  "name": "datatap-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare": "vp config && effect-tsgo patch --oxlint --tsrs --typescript",
+    "knip": "knip",
+    "sherif": "sherif",
+    "changeset": "changeset"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/core": "catalog:",
+    "@changesets/changelog-github": "catalog:",
+    "@changesets/cli": "catalog:",
+    "@cloudflare/oxlint-config": "catalog:",
+    "@effect/tsgo": "catalog:",
+    "@interfere/landmines": "catalog:",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "knip": "catalog:",
+    "publint": "catalog:",
+    "sherif": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.23.0",
+      "onFail": "download"
+    },
+    "runtime": {
+      "name": "node",
+      "version": ">=26.0.0",
+      "onFail": "warn"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

@@ -1,0 +1,155 @@
+import cloudflare from "@cloudflare/oxlint-config/vite-plus";
+import { strict as effectStrict } from "@effect/tsgo/oxlint-presets";
+import landminesPedantic from "@interfere/landmines/configs/pedantic.json" with { type: "json" };
+import landminesRecommended from "@interfere/landmines/configs/recommended.json" with { type: "json" };
+import landminesRestriction from "@interfere/landmines/configs/restriction.json" with { type: "json" };
+import { defineConfig } from "vite-plus";
+import type { OxlintConfig } from "vite-plus/lint";
+
+type LandminesPreset = Pick<typeof landminesRecommended, "jsPlugins"> & {
+  rules: Record<string, string>;
+};
+
+const asErrors = (preset: LandminesPreset): OxlintConfig => ({
+  jsPlugins: preset.jsPlugins,
+  rules: Object.fromEntries(Object.keys(preset.rules).map((rule) => [rule, "error" as const])),
+});
+
+const effectVitestBlocks = [
+  "it.effect",
+  "it.live",
+  "it.layer",
+  "it.prop",
+  "it.effect.each",
+  "it.effect.prop",
+];
+
+const ignorePatterns = [
+  ...cloudflare.ignorePatterns,
+  "**/dist/**",
+  "**/coverage/**",
+  ".changeset/**",
+  ".claude/**",
+  ".agents/**",
+];
+
+export default defineConfig({
+  staged: {
+    "*": "vp check --fix",
+  },
+
+  fmt: {
+    ignorePatterns,
+    sortPackageJson: true,
+  },
+
+  lint: {
+    extends: [
+      cloudflare,
+      effectStrict,
+      asErrors(landminesRecommended),
+      asErrors(landminesRestriction),
+      asErrors(landminesPedantic),
+    ],
+    env: cloudflare.env,
+    ignorePatterns,
+    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
+    options: {
+      typeAware: true,
+      typeCheck: true,
+      reportUnusedDisableDirectives: "error",
+    },
+    rules: {
+      "vite-plus/prefer-vite-plus-imports": "error",
+
+      "typescript/no-unnecessary-condition": "error",
+      "typescript/strict-boolean-expressions": ["error", { allowNullableBoolean: true }],
+      "typescript/prefer-nullish-coalescing": "error",
+      "typescript/prefer-optional-chain": "error",
+      "typescript/restrict-template-expressions": "error",
+      "typescript/no-base-to-string": "error",
+      "typescript/prefer-promise-reject-errors": "error",
+      "typescript/no-deprecated": "error",
+      "typescript/no-unnecessary-boolean-literal-compare": "error",
+      "typescript/no-unnecessary-template-expression": "error",
+      "typescript/no-unnecessary-type-arguments": "error",
+      "typescript/no-meaningless-void-operator": "error",
+      "typescript/consistent-type-exports": "error",
+
+      "import/no-cycle": "error",
+      "import/no-default-export": "error",
+      "import/no-duplicates": "error",
+      "unicorn/prefer-node-protocol": "error",
+      "unicorn/throw-new-error": "error",
+      "no-param-reassign": "error",
+      "no-var": "error",
+      "prefer-const": "error",
+      "object-shorthand": "error",
+
+      "vitest/expect-expect": ["error", { additionalTestBlockFunctions: effectVitestBlocks }],
+      "vitest/no-disabled-tests": "error",
+      "vitest/no-identical-title": "error",
+      "vitest/no-standalone-expect": [
+        "error",
+        { additionalTestBlockFunctions: effectVitestBlocks },
+      ],
+      "vitest/valid-expect": "error",
+      "vitest/no-conditional-tests": "error",
+
+      "landmines/no-comments": ["error", { publicApi: ["/packages/[^/]+/src/"] }],
+      "landmines/package-scripts": ["error", { names: ["knip", "sherif", "changeset"] }],
+    },
+    overrides: [
+      {
+        files: ["*.config.ts", "packages/*/*.config.ts"],
+        rules: {
+          "import/no-default-export": "off",
+        },
+      },
+      {
+        files: ["**/*.test.ts"],
+        rules: {
+          "effecttsgo/unstable-api-usage": "off",
+        },
+      },
+      {
+        files: ["packages/core/src/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  regex: "^node:",
+                  message:
+                    "@datatap/core must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  },
+
+  test: {
+    projects: ["packages/*"],
+    sequence: {
+      shuffle: { files: true, tests: true },
+    },
+    coverage: {
+      provider: "v8",
+      include: ["packages/*/src/**"],
+      thresholds: {
+        lines: 80,
+        functions: 80,
+        branches: 80,
+        statements: 80,
+      },
+    },
+  },
+
+  run: {
+    cache: true,
+  },
+});

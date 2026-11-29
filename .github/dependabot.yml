@@ -1,0 +1,33 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      toolchain:
+        patterns:
+          - vite-plus
+          - vite
+          - vitest
+          - "@vitest/*"
+          - "@effect/tsgo"
+          - typescript
+      effect:
+        patterns:
+          - effect
+          - "@effect/*"
+        exclude-patterns:
+          - "@effect/tsgo"
+      dev-tools:
+        dependency-type: development
