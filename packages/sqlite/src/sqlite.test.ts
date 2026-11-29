@@ -113,6 +113,25 @@ describe("sqlite destination", () => {
     expect(plain(statement.all())).toStrictEqual([{ id: 9_007_199_254_740_993n }]);
   });
 
+  it("writes integer keys above 2^53 when the pipeline already has state", async () => {
+    const pipeline = createPipeline({ name: "ledger", destination: sqlite({ database }) });
+    const first = defineResource({ name: "first", load: () => [{ id: 1 }] });
+    const accounts = defineResource({
+      name: "accounts",
+      write: "merge",
+      primaryKey: "id",
+      load: () => [{ id: 9_007_199_254_740_993n }],
+    });
+
+    await pipeline.run(first);
+    await pipeline.run(accounts);
+
+    const statement = database.prepare("SELECT id FROM accounts");
+    statement.setReadBigInts(true);
+
+    expect(plain(statement.all())).toStrictEqual([{ id: 9_007_199_254_740_993n }]);
+  });
+
   it("adds columns and replaces rows across runs", async () => {
     const pipeline = createPipeline({ name: "plans", destination: sqlite({ database }) });
     let run = 0;
