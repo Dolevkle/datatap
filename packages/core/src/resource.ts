@@ -13,14 +13,19 @@ export interface ResourceContext {
 /** What `load` may produce: records, or pages (arrays) of records, from a sync or async iterable. */
 export type ResourceItems = AsyncIterable<object> | Iterable<object>;
 
-/** Options for {@link defineResource}. */
+/**
+ * Options for {@link defineResource}. `write` picks how records meet existing rows (see
+ * {@link WriteOptions}). `incremental.field` names the record field that grows as data changes, such
+ * as `updated_at`: each run passes its last loaded value to `load` as `lastValue`, starting from
+ * `incremental.start`, and skips records that were already loaded.
+ */
 export type ResourceOptions = WriteOptions & {
   readonly name: string;
   readonly tableName?: string | undefined;
   readonly incremental?:
     | {
-        readonly cursor: string;
-        readonly initialValue?: CursorValue | undefined;
+        readonly field: string;
+        readonly start?: CursorValue | undefined;
       }
     | undefined;
   readonly load: (context: ResourceContext) => ResourceItems;
@@ -31,10 +36,10 @@ export interface Resource {
   readonly kind: "resource";
   readonly name: string;
   readonly tableName: string;
-  readonly writeDisposition: "append" | "replace" | "merge";
+  readonly write: "append" | "replace" | "merge";
   readonly primaryKey: ReadonlyArray<string>;
   readonly incremental:
-    | { readonly cursor: string; readonly initialValue: CursorValue | undefined }
+    | { readonly field: string; readonly start: CursorValue | undefined }
     | undefined;
   readonly load: (context: ResourceContext) => ResourceItems;
 }
@@ -55,12 +60,12 @@ export const defineResource = (options: ResourceOptions): Resource => {
     kind: "resource",
     name,
     tableName: normalizeIdentifier(options.tableName ?? name),
-    writeDisposition: options.writeDisposition ?? "append",
+    write: options.write ?? "append",
     primaryKey: toKeyList(options.primaryKey),
     incremental:
       options.incremental === undefined
         ? undefined
-        : { cursor: options.incremental.cursor, initialValue: options.incremental.initialValue },
+        : { field: options.incremental.field, start: options.incremental.start },
     load: options.load,
   };
 };

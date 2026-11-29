@@ -1,6 +1,6 @@
-import { createPipeline } from "@datatap/core";
-import { restApi } from "@datatap/rest";
-import { sqlite } from "@datatap/sqlite";
+import { createPipeline } from "datatap";
+import { restApi } from "datatap/rest";
+import { sqlite } from "datatap/sqlite";
 import { DatabaseSync } from "node:sqlite";
 
 const database = new DatabaseSync(process.argv[2] ?? "pokemon.db");
@@ -11,7 +11,7 @@ const pokeapi = restApi({
   resources: [
     {
       name: "pokemon",
-      writeDisposition: "replace",
+      write: "replace",
       endpoint: { path: "pokemon", params: { limit: 200 } },
     },
   ],

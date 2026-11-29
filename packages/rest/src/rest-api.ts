@@ -77,13 +77,13 @@ const resolveEndpoint = (
 };
 
 const writeOptionsOf = (resource: RestResourceOptions): WriteOptions =>
-  resource.writeDisposition === "merge"
-    ? { writeDisposition: "merge", primaryKey: resource.primaryKey }
-    : { writeDisposition: resource.writeDisposition, primaryKey: resource.primaryKey };
+  resource.write === "merge"
+    ? { write: "merge", primaryKey: resource.primaryKey }
+    : { write: resource.write, primaryKey: resource.primaryKey };
 
 /**
  * Defines a source from a REST API description. Each resource pages through its endpoint, retries
- * transient failures, and, when `incremental` is set, sends the stored cursor as a query parameter.
+ * transient failures, and, when `incremental` is set, sends the last loaded value of `field` as a query parameter.
  */
 export const restApi = (options: RestApiOptions): Source => {
   validateClient(options.client);
@@ -99,8 +99,8 @@ export const restApi = (options: RestApiOptions): Source => {
         resource.incremental === undefined
           ? undefined
           : {
-              cursor: resource.incremental.cursor,
-              initialValue: resource.incremental.initialValue,
+              field: resource.incremental.field,
+              start: resource.incremental.start,
             },
       load: ({ lastValue, signal }) =>
         Stream.toAsyncIterable(

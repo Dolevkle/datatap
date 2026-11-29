@@ -1,0 +1,62 @@
+{
+  "name": "datatap",
+  "version": "0.0.0",
+  "description": "Tap into any data source from TypeScript: pull APIs, files and databases into your own database with incremental sync and automatic schemas.",
+  "keywords": [
+    "data-pipeline",
+    "dlt",
+    "elt",
+    "etl",
+    "incremental",
+    "postgres",
+    "rest",
+    "sqlite",
+    "sync"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dolevkle/datatap.git",
+    "directory": "packages/datatap"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./postgres": "./src/postgres.ts",
+    "./rest": "./src/rest.ts",
+    "./sqlite": "./src/sqlite.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.mjs",
+      "./postgres": "./dist/postgres.mjs",
+      "./rest": "./dist/rest.mjs",
+      "./sqlite": "./dist/sqlite.mjs",
+      "./package.json": "./package.json"
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@datatap/core": "workspace:^",
+    "@datatap/postgres": "workspace:^",
+    "@datatap/rest": "workspace:^",
+    "@datatap/sqlite": "workspace:^"
+  },
+  "devDependencies": {
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

@@ -291,18 +291,9 @@ importers:
 
   examples:
     dependencies:
-      '@datatap/core':
+      datatap:
         specifier: workspace:*
-        version: link:../packages/core
-      '@datatap/postgres':
-        specifier: workspace:*
-        version: link:../packages/postgres
-      '@datatap/rest':
-        specifier: workspace:*
-        version: link:../packages/rest
-      '@datatap/sqlite':
-        specifier: workspace:*
-        version: link:../packages/sqlite
+        version: link:../packages/datatap
       pg:
         specifier: 'catalog:'
         version: 8.23.1
@@ -323,6 +314,25 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7)(vitest@5.1.1)
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.8.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(@vitest/coverage-v8@5.1.1)(@vitest/ui@5.1.1)(jiti@2.7.0)(msw@3.0.8(@types/node@26.6.11)(@voidzero-dev/vite-plus-core@8.3.8001(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(jiti@2.7.0)(publint@0.3.25)(typescript@7.0.2)(yaml@2.9.1))(typescript@7.0.2))(publint@0.3.25)(typescript@7.0.2)(yaml@2.9.1)
+
+  packages/datatap:
+    dependencies:
+      '@datatap/core':
+        specifier: workspace:^
+        version: link:../core
+      '@datatap/postgres':
+        specifier: workspace:^
+        version: link:../postgres
+      '@datatap/rest':
+        specifier: workspace:^
+        version: link:../rest
+      '@datatap/sqlite':
+        specifier: workspace:^
+        version: link:../sqlite
+    devDependencies:
       vite-plus:
         specifier: 'catalog:'
         version: 1.8.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(@vitest/coverage-v8@5.1.1)(@vitest/ui@5.1.1)(jiti@2.7.0)(msw@3.0.8(@types/node@26.6.11)(@voidzero-dev/vite-plus-core@8.3.8001(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(jiti@2.7.0)(publint@0.3.25)(typescript@7.0.2)(yaml@2.9.1))(typescript@7.0.2))(publint@0.3.25)(typescript@7.0.2)(yaml@2.9.1)

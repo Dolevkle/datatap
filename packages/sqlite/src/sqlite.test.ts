@@ -40,7 +40,7 @@ describe("sqlite destination", () => {
     let run = 0;
     const tickets = defineResource({
       name: "tickets",
-      writeDisposition: "merge",
+      write: "merge",
       primaryKey: "id",
       load: () => {
         run += 1;
@@ -68,7 +68,7 @@ describe("sqlite destination", () => {
     let run = 0;
     const plans = defineResource({
       name: "plans",
-      writeDisposition: "replace",
+      write: "replace",
       load: () => {
         run += 1;
 
@@ -86,7 +86,7 @@ describe("sqlite destination", () => {
     const seen: Array<unknown> = [];
     const events = defineResource({
       name: "events",
-      incremental: { cursor: "at" },
+      incremental: { field: "at" },
       load: ({ lastValue }) => {
         seen.push(lastValue);
 

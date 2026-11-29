@@ -7,7 +7,7 @@ export type PrimaryKey = string | ReadonlyArray<string>;
  */
 export type WriteOptions =
   | {
-      readonly writeDisposition?: "append" | "replace" | undefined;
+      readonly write?: "append" | "replace" | undefined;
       readonly primaryKey?: PrimaryKey | undefined;
     }
-  | { readonly writeDisposition: "merge"; readonly primaryKey: PrimaryKey };
+  | { readonly write: "merge"; readonly primaryKey: PrimaryKey };

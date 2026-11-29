@@ -11,7 +11,7 @@ describe("failed runs", () => {
     let fail = true;
     const events = defineResource({
       name: "events",
-      incremental: { cursor: "at" },
+      incremental: { field: "at" },
       async *load() {
         yield { at: 1 };
         yield { at: 2 };

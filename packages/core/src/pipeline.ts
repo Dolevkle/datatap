@@ -1,9 +1,11 @@
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 
 import type { Destination } from "./destination.ts";
 import { DestinationClient } from "./engine/client.ts";
 import { runPipeline } from "./engine/run.ts";
 import type { LoadResult } from "./engine/run.ts";
+import { Progress } from "./engine/progress.ts";
+import type { ProgressEvent } from "./engine/progress.ts";
 import type { Resource } from "./resource.ts";
 import type { Source } from "./source.ts";
 
@@ -14,9 +16,15 @@ export interface PipelineOptions {
   readonly batchSize?: number;
 }
 
-/** Options for one {@link Pipeline.run}. */
+/**
+ * Options for one {@link Pipeline.run}. `signal` cancels the run. `fullRefresh` reloads everything:
+ * it ignores the stored incremental values and empties each table before loading it. `onProgress`
+ * is called as resources start, as each batch is written, and as each resource commits.
+ */
 export interface RunOptions {
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
+  readonly fullRefresh?: boolean | undefined;
+  readonly onProgress?: ((event: ProgressEvent) => void) | undefined;
 }
 
 /** What to load: a source, one resource, or a list of resources. */
@@ -53,15 +61,22 @@ export const createPipeline = (options: PipelineOptions): Pipeline => {
     throw new TypeError(`batchSize must be a positive integer, got ${String(batchSize)}.`);
   }
 
-  const config = { pipeline: options.name, batchSize };
   const destination = DestinationClient.layer(options.destination);
 
   return {
     name: options.name,
-    run: (target, runOptions) =>
-      Effect.runPromise(
-        runPipeline(config, resourcesOf(target)).pipe(Effect.provide(destination)),
+    run: (target, runOptions) => {
+      const config = {
+        pipeline: options.name,
+        batchSize,
+        fullRefresh: runOptions?.fullRefresh ?? false,
+      };
+      const services = Layer.mergeAll(destination, Progress.layer(runOptions?.onProgress));
+
+      return Effect.runPromise(
+        runPipeline(config, resourcesOf(target)).pipe(Effect.provide(services)),
         { signal: runOptions?.signal },
-      ),
+      );
+    },
   };
 };

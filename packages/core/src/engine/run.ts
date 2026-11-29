@@ -11,6 +11,7 @@ import type { ResourceLoad } from "./load.ts";
 export interface RunConfig {
   readonly pipeline: string;
   readonly batchSize: number;
+  readonly fullRefresh: boolean;
 }
 
 export interface LoadResult {

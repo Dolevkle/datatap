@@ -8,7 +8,7 @@ datatap is a TypeScript library that moves data from sources (APIs, databases, f
 2. **Correct incremental sync.** A run either commits its data and its sync state together, or commits neither.
 3. **Automatic schemas.** Tables and columns are inferred from the data and evolve without breaking existing rows.
 4. **Library, not platform.** It runs in your process and stores its state in your database. There is no service to deploy.
-5. **Runs anywhere.** `@datatap/core` has no Node.js imports. Runtime-specific code lives in destination and source packages.
+5. **Runs anywhere.** `@datatap/core` has no Node.js imports. Runtime-specific code lives in destination and source packages. Users install one package, `datatap`, and import `datatap`, `datatap/rest`, `datatap/sqlite` or `datatap/postgres`.
 6. **Easy to extend.** Connectors are plain async generators, and destinations implement a small Promise interface. Neither needs Effect, so humans and AI agents can write them.
 
 Non-goals for now: data-warehouse destinations, transformations (dbt-style), a hosted UI, and OAuth flows for end users.
@@ -55,15 +55,19 @@ Effect runs the engine internally and never appears in the signatures you call. 
 
 A failing resource stops the run. Resources that finished earlier stay committed.
 
+`run(target, options)` takes three options. `signal` cancels the run, which rolls back the resource in progress. `fullRefresh: true` ignores stored incremental values and empties each table before loading it, while keeping the schema. `onProgress` receives `resource-started`, `batch-loaded` and `resource-finished` events. Inside the engine it is a `Progress` service, and an exception thrown by the callback is logged instead of failing the run.
+
 ## Key design decisions
 
 ### Incremental sync without duplicates or gaps
 
-A resource declares `incremental: { cursor: "updated_at", initialValue }`. State stores the highest cursor seen plus the keys of the records at exactly that value (the _boundary_). On the next run, a record is dropped if its cursor is lower than the stored value, or equal to it and already in the boundary. This handles APIs that return the boundary record again (`since=` is often inclusive) without losing records that share a timestamp. Boundary keys are the primary key when there is one, and otherwise a stable hash of the record.
+A resource declares `incremental: { field: "updated_at", start }`. State stores the highest value of that field seen so far (internally, the _cursor_) plus the keys of the records at exactly that value (the _boundary_). On the next run, a record is dropped if its cursor is lower than the stored value, or equal to it and already in the boundary. This handles APIs that return the boundary record again (`since=` is often inclusive) without losing records that share a timestamp. Boundary keys are the primary key when there is one, and otherwise a stable hash of the record.
 
-### Write dispositions
+### Write modes
 
-| Disposition        | Behavior                                                                    |
+A resource's `write` option. (The stored table schema calls it `writeDisposition`, dlt's name, which destinations read.)
+
+| `write`            | Behavior                                                                    |
 | ------------------ | --------------------------------------------------------------------------- |
 | `append` (default) | Insert every record.                                                        |
 | `replace`          | Empty the table, then insert, all in one transaction.                       |
@@ -94,7 +98,7 @@ The engine computes everything: schema diffs, normalized rows, and when to trunc
 - **Auth.** Supports `bearer`, `basic`, and `api-key` in a header or the query. Credentials are only sent to the client's own origin, so a next-page link to a CDN never receives the token. Error messages use the URL without credentials.
 - **Retries.** Network errors, 408, 429 and 5xx are retried with exponential backoff and jitter (Effect `Schedule`). A `Retry-After` header replaces the computed delay. Every delay is capped at `maxDelayMs`. Other 4xx responses fail at once and quote the start of the response body.
 - **Rate limits.** `requestsPerSecond` spaces out requests from one client.
-- **Incremental.** `incremental: { cursor, param }` sends the stored cursor as a query parameter. The engine still filters records at the boundary, so inclusive `since=` filters are safe.
+- **Incremental.** `incremental: { field, param, start }` sends the last loaded value of `field` as the `param` query parameter. The engine still filters records at the boundary, so inclusive `since=` filters are safe.
 
 Inside the package, `RestClient` is a `Context.Service` that owns `fetch`, auth, throttling and retries. The record stream is `Stream.paginate` over URLs, exposed to the engine as a plain async iterable. Responses are parsed and validated with `Schema.fromJsonString(Schema.Json)`, so the code only ever handles typed JSON.
 
@@ -102,6 +106,7 @@ Inside the package, `RestClient` is a `Context.Service` that owns `fetch`, auth,
 
 | Package             | Contents                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `datatap`           | The package users install. Re-exports `@datatap/core`, with `datatap/rest`, `datatap/sqlite` and `datatap/postgres` as subpaths. All packages are versioned together (Changesets `fixed` group).                                                                                                                                                                              |
 | `@datatap/core`     | Public API, the Effect engine, the destination interface, and `memory()`, an in-memory destination for tests.                                                                                                                                                                                                                                                                 |
 | `@datatap/sqlite`   | SQLite destination built on `node:sqlite` (Node 22.18+), with no native dependencies.                                                                                                                                                                                                                                                                                         |
 | `@datatap/rest`     | Declarative REST source: pagination, auth, retries, rate limiting and incremental parameters. Uses only `fetch`.                                                                                                                                                                                                                                                              |

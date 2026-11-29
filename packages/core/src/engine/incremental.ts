@@ -70,13 +70,13 @@ const startingBoundary = (
   incremental: NonNullable<Resource["incremental"]>,
   stored: IncrementalState | undefined,
 ): Boundary | undefined => {
-  if (stored?.cursor === incremental.cursor) {
+  if (stored?.cursor === incremental.field) {
     return { value: stored.lastValue, keys: new Set(stored.boundary) };
   }
 
-  return incremental.initialValue === undefined
+  return incremental.start === undefined
     ? undefined
-    : { value: incremental.initialValue, keys: new Set() };
+    : { value: incremental.start, keys: new Set() };
 };
 
 export const makeCursorTracker = (
@@ -99,16 +99,16 @@ export const makeCursorTracker = (
 
   const mismatch = (value: CursorValue, other: CursorValue): Admission => ({
     kind: "invalid",
-    message: `Cursor "${incremental.cursor}" mixes ${typeof value} and ${typeof other} values.`,
+    message: `Incremental field "${incremental.field}" mixes ${typeof value} and ${typeof other} values.`,
   });
 
   const admit = (record: DataRecord): Admission => {
-    const value = toCursorValue(readPath(record, incremental.cursor));
+    const value = toCursorValue(readPath(record, incremental.field));
 
     if (value === undefined) {
       return {
         kind: "invalid",
-        message: `A record has no usable cursor "${incremental.cursor}". Cursors must be strings, finite numbers or valid Dates.`,
+        message: `A record has no usable value in incremental field "${incremental.field}". It must be a string, a finite number or a valid Date.`,
       };
     }
 
@@ -158,6 +158,6 @@ export const makeCursorTracker = (
     state: () =>
       high === undefined
         ? undefined
-        : { cursor: incremental.cursor, lastValue: high.value, boundary: [...high.keys] },
+        : { cursor: incremental.field, lastValue: high.value, boundary: [...high.keys] },
   };
 };

@@ -7,6 +7,7 @@ export type {
 } from "./destination.ts";
 export type { LoadResult } from "./engine/run.ts";
 export type { ResourceLoad } from "./engine/load.ts";
+export type { ProgressEvent } from "./engine/progress.ts";
 export { DataError, DestinationError, ExtractError, StateError } from "./errors.ts";
 export type { PipelineError } from "./errors.ts";
 export { memory } from "./memory.ts";

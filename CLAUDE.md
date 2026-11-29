@@ -4,6 +4,7 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 
 ## Workspace
 
+- `packages/datatap`: the umbrella package users install (`npm install datatap`). It only re-exports: `datatap` is `@datatap/core`, and `datatap/rest`, `datatap/sqlite` and `datatap/postgres` are the other packages. Examples import from it. When you add a package, add a subpath here.
 - `packages/core`: the public API (`defineResource`, `defineSource`, `createPipeline`), the Effect engine in `src/engine`, schema inference in `src/schema`, and the `memory()` destination. Published as `@datatap/core`. It must stay runtime-agnostic (Node, Bun, Deno, Cloudflare Workers), so `node:*` imports are banned there by lint.
 - `packages/sqlite`: the SQLite destination on `node:sqlite`, published as `@datatap/sqlite`. Destinations implement the Promise-based `Destination` interface from core and contain no Effect code.
 - `packages/postgres`: the Postgres destination on `pg`, published as `@datatap/postgres`. Its tests start a real Postgres 17 with Testcontainers from `src/container.test-utils.ts` (Vitest global setup), so **Docker must be running** for `vp test`. Each test uses its own random schema.

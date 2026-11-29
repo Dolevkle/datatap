@@ -31,11 +31,15 @@ export interface EndpointOptions {
   readonly paginator?: Paginator | undefined;
 }
 
-/** Incremental loading: the stored cursor is sent as the `param` query parameter. */
+/**
+ * Incremental loading. `field` is the record field that grows as data changes (such as
+ * `updated_at`). Its last loaded value is sent as the `param` query parameter; `start` is used on
+ * the first run.
+ */
 export interface IncrementalParam {
-  readonly cursor: string;
+  readonly field: string;
   readonly param: string;
-  readonly initialValue?: CursorValue | undefined;
+  readonly start?: CursorValue | undefined;
   readonly toParam?: ((value: CursorValue) => string) | undefined;
 }
 

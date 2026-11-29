@@ -12,6 +12,7 @@ import { admitBatch, extractItems } from "./extract.ts";
 import { canonicalJson } from "./fingerprint.ts";
 import { makeCursorTracker } from "./incremental.ts";
 import type { IncrementalState } from "./incremental.ts";
+import { Progress } from "./progress.ts";
 
 export interface ResourceLoad {
   readonly resource: string;
@@ -24,9 +25,10 @@ export interface LoadContext {
   readonly pipeline: string;
   readonly loadId: string;
   readonly batchSize: number;
+  readonly fullRefresh: boolean;
 }
 
-interface Progress {
+interface LoadProgress {
   readonly table: TableSchema | undefined;
   readonly rowCount: number;
   readonly schemaChanges: ReadonlyArray<SchemaChange>;
@@ -73,12 +75,17 @@ export const loadResource = Effect.fn("loadResource")(function* (
   yield* Effect.annotateCurrentSpan({ resource: resource.name, table: resource.tableName });
 
   const client = yield* DestinationClient;
+  const progressReporter = yield* Progress;
   const previousTable = state.tables[resource.tableName];
-  const tracker = makeCursorTracker(resource, state.resources[resource.name]?.incremental);
+  const storedIncremental = context.fullRefresh
+    ? undefined
+    : state.resources[resource.name]?.incremental;
+  const tracker = makeCursorTracker(resource, storedIncremental);
+  const emptiesTable = resource.write === "replace" || context.fullRefresh;
 
   const writeBatch = Effect.fnUntraced(function* (
     transaction: TransactionClient,
-    progress: Progress,
+    progress: LoadProgress,
     batch: ReadonlyArray<unknown>,
   ) {
     const records = yield* admitBatch(resource, tracker, batch);
@@ -93,28 +100,35 @@ export const loadResource = Effect.fn("loadResource")(function* (
       yield* transaction.applySchemaChanges(evolution.changes);
     }
 
-    yield* resource.writeDisposition === "merge"
+    yield* resource.write === "merge"
       ? transaction.upsert(evolution.table, lastRowPerKey(evolution.rows, evolution.table))
       : transaction.insert(evolution.table, evolution.rows);
 
-    const next: Progress = {
+    const next: LoadProgress = {
       table: evolution.table,
       rowCount: progress.rowCount + evolution.rows.length,
       schemaChanges: [...progress.schemaChanges, ...evolution.changes],
     };
 
+    yield* progressReporter.report({
+      kind: "batch-loaded",
+      resource: resource.name,
+      rows: evolution.rows.length,
+      totalRows: next.rowCount,
+    });
+
     return next;
   });
 
   const loadInTransaction = Effect.fnUntraced(function* (transaction: TransactionClient) {
-    if (resource.writeDisposition === "replace" && previousTable !== undefined) {
+    if (emptiesTable && previousTable !== undefined) {
       yield* transaction.truncate(previousTable);
     }
 
     const progress = yield* extractItems(resource, tracker?.lastValue).pipe(
       Stream.grouped(context.batchSize),
       Stream.runFoldEffect(
-        (): Progress => ({ table: previousTable, rowCount: 0, schemaChanges: [] }),
+        (): LoadProgress => ({ table: previousTable, rowCount: 0, schemaChanges: [] }),
         (current, batch) => writeBatch(transaction, current, batch),
       ),
     );
@@ -135,5 +149,15 @@ export const loadResource = Effect.fn("loadResource")(function* (
     return { state: updated, load };
   });
 
-  return yield* client.transaction(loadInTransaction);
+  yield* progressReporter.report({ kind: "resource-started", resource: resource.name });
+
+  const outcome = yield* client.transaction(loadInTransaction);
+
+  yield* progressReporter.report({
+    kind: "resource-finished",
+    resource: resource.name,
+    totalRows: outcome.load.rowCount,
+  });
+
+  return outcome;
 });

@@ -8,15 +8,19 @@ Tap into any data source from TypeScript. datatap pulls data from APIs, database
 
 ## Quick start
 
+```sh
+npm install datatap
+```
+
 ```ts
-import { createPipeline, defineResource } from "@datatap/core";
-import { sqlite } from "@datatap/sqlite";
+import { createPipeline, defineResource } from "datatap";
+import { sqlite } from "datatap/sqlite";
 
 const issues = defineResource({
   name: "issues",
-  writeDisposition: "merge",
+  write: "merge",
   primaryKey: "id",
-  incremental: { cursor: "updated_at", initialValue: "2026-01-01T00:00:00Z" },
+  incremental: { field: "updated_at", start: "2026-01-01T00:00:00Z" },
   async *load({ lastValue, signal }) {
     const response = await fetch(`https://api.example.com/issues?since=${lastValue}`, { signal });
 
@@ -28,12 +32,12 @@ const pipeline = createPipeline({ name: "example", destination: sqlite({ path: "
 const result = await pipeline.run(issues);
 ```
 
-Or describe a REST API and let `@datatap/rest` handle pagination, auth, retries and the cursor:
+Or describe a REST API and let `datatap/rest` handle pagination, auth, retries and the incremental parameter:
 
 ```ts
-import { createPipeline } from "@datatap/core";
-import { restApi } from "@datatap/rest";
-import { sqlite } from "@datatap/sqlite";
+import { createPipeline } from "datatap";
+import { restApi } from "datatap/rest";
+import { postgres } from "datatap/postgres";
 
 const github = restApi({
   name: "github",
@@ -45,21 +49,35 @@ const github = restApi({
   resources: [
     {
       name: "issues",
-      writeDisposition: "merge",
+      write: "merge",
       primaryKey: "id",
       endpoint: { path: "issues", params: { state: "all", per_page: 100 } },
-      incremental: { cursor: "updated_at", param: "since", initialValue: "2026-01-01T00:00:00Z" },
+      incremental: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00Z" },
     },
     "pulls",
   ],
 });
 
-await createPipeline({ name: "github", destination: sqlite({ path: "data.db" }) }).run(github);
+const pipeline = createPipeline({
+  name: "github",
+  destination: postgres({ connectionString: process.env.DATABASE_URL ?? "" }),
+});
+
+await pipeline.run(github, {
+  onProgress: (event) => console.log(event),
+});
 ```
 
-The first run creates an `issues` table with columns inferred from the data. Each later run fetches only records changed since the stored cursor, upserts them by `id`, and adds columns for any new fields. Rows, schema and cursor are committed together, so a failed run changes nothing.
+The first run creates an `issues` table with columns inferred from the data. Each later run fetches only records whose `updated_at` is newer than the last one loaded, upserts them by `id`, and adds columns for any new fields. Rows, schema and the incremental value are committed together, so a failed run changes nothing. Pass `{ fullRefresh: true }` to `run` to reload everything from `start`.
 
-See [examples/](examples/) for runnable programs against GitHub, PokéAPI, DummyJSON and a local CSV file, and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
+| Option on a resource            | Meaning                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------ |
+| `write: "append"` (default)     | Insert every record.                                                           |
+| `write: "replace"`              | Empty the table, then load.                                                    |
+| `write: "merge"`                | Insert new records and update existing ones by `primaryKey`.                   |
+| `incremental: { field, start }` | Load only records whose `field` grew since the last run, beginning at `start`. |
+
+See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON and a local CSV file, and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
 
 ## Development
 
