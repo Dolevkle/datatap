@@ -1,0 +1,9 @@
+order_id,customer_email,status,total,currency,created_at
+1001,ada@example.com,paid,49.90,USD,2026-11-01T09:12:00Z
+1002,lin@example.com,paid,120.00,USD,2026-11-01T10:40:00Z
+1003,nia@example.com,refunded,15.50,USD,2026-11-02T08:05:00Z
+1004,omar@example.com,paid,89.99,USD,2026-11-03T14:22:00Z
+1005,ada@example.com,pending,24.00,USD,2026-11-04T16:47:00Z
+1006,kim@example.com,paid,310.25,USD,2026-11-05T11:30:00Z
+1007,lin@example.com,cancelled,0.00,USD,2026-11-06T13:15:00Z
+1008,sam@example.com,paid,64.10,USD,2026-11-07T09:58:00Z

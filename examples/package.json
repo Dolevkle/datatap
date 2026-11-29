@@ -1,0 +1,16 @@
+{
+  "name": "@datatap/examples",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Runnable datatap examples against real APIs and files.",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@datatap/core": "workspace:*",
+    "@datatap/rest": "workspace:*",
+    "@datatap/sqlite": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

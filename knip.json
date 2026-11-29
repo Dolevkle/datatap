@@ -3,6 +3,9 @@
   "workspaces": {
     "packages/*": {
       "project": ["src/**/*.ts"]
+    },
+    "examples": {
+      "entry": ["*.ts"]
     }
   },
   "ignore": [".agents/**"],

@@ -6,6 +6,8 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 
 - `packages/core`: the public API (`defineResource`, `defineSource`, `createPipeline`), the Effect engine in `src/engine`, schema inference in `src/schema`, and the `memory()` destination. Published as `@datatap/core`. It must stay runtime-agnostic (Node, Bun, Deno, Cloudflare Workers), so `node:*` imports are banned there by lint.
 - `packages/sqlite`: the SQLite destination on `node:sqlite`, published as `@datatap/sqlite`. Destinations implement the Promise-based `Destination` interface from core and contain no Effect code.
+- `packages/rest`: the declarative REST source (`restApi`), published as `@datatap/rest`. Runtime-agnostic: it uses only `fetch`. Effect runs inside, with the `RestClient` service in `client.ts` handling fetch, auth, retries and throttling. Tests use MSW through `src/msw.test-utils.ts`.
+- `examples`: private workspace package of runnable programs that hit real APIs and files (`vpx examples/<name>.ts`). They are type-checked and linted but not run in tests, because they need the network. Update them when a public API changes, and add one for each new source or destination.
 - `docs/architecture.md`: concepts, the run lifecycle, design decisions and the roadmap. Read it before changing the engine, and update it when a decision changes.
 - Package `exports` point at `src` for workspace development. `vp pack` (tsdown `devExports`) writes the `dist` exports into `publishConfig`, so publish with pnpm.
 - New packages go in `packages/<name>` with their own `package.json`, `tsconfig.json` (extending `../../tsconfig.base.json`) and `vite.config.ts` (`pack` + `test` blocks). Copy `packages/core` as the template.
@@ -55,7 +57,7 @@ This repository uses Effect v4. Before writing any Effect code, read `packages/c
 
 `packages/core/src/engine` is the reference. Follow it:
 
-- **Dependencies are services.** Model anything the engine talks to as a `Context.Service` class with a static `layer`, as in `engine/client.ts`. Engine code gets it with `yield* Service`. Only the public facade (`pipeline.ts`) provides layers and calls `Effect.runPromise`.
+- **Dependencies are services.** Model anything the engine talks to as a `Context.Service` class with a static `layer`, as in `engine/client.ts`. Engine code gets it with `yield* Service`. Only a package's public facade (`pipeline.ts` in core, `rest-api.ts` in rest) provides layers and runs Effects.
 - **Functions that return an Effect use `Effect.fn("Name")`** when a tracing span helps (one per pipeline step), or `Effect.fnUntraced` in hot paths and helpers. Never write a function that only wraps and returns `Effect.gen`.
 - **Errors are `Schema.TaggedError` classes with a brand**, defined in `errors.ts`. Fail with `return yield* new SomeError({...})`. Map foreign errors once, at the boundary where they enter (`Effect.tryPromise({ try, catch })`), never deep inside the logic.
 - **Parse at boundaries.** Use `Schema` to decode anything from outside the process (stored state, API responses), and `Predicate` for runtime checks. Do not hand-write `isRecord` helpers.

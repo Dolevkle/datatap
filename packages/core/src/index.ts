@@ -15,6 +15,7 @@ export { createPipeline } from "./pipeline.ts";
 export type { Pipeline, PipelineOptions, RunOptions, RunTarget } from "./pipeline.ts";
 export { defineResource } from "./resource.ts";
 export { defineSource } from "./source.ts";
+export type { PrimaryKey, WriteOptions } from "./writes.ts";
 export type { Source } from "./source.ts";
 export type {
   CursorValue,

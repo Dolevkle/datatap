@@ -106,6 +106,12 @@ export default defineConfig({
         },
       },
       {
+        files: ["examples/**"],
+        rules: {
+          "no-console": "off",
+        },
+      },
+      {
         files: ["packages/*/src/index.ts"],
         rules: {
           "landmines/max-exports-per-module": "off",

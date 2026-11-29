@@ -1,0 +1,47 @@
+{
+  "name": "@datatap/rest",
+  "version": "0.0.0",
+  "description": "Declarative REST API source for datatap: pagination, auth, retries and incremental parameters.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dolevkle/datatap.git",
+    "directory": "packages/rest"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.js",
+      "./package.json": "./package.json"
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@datatap/core": "workspace:*",
+    "msw": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "@datatap/core": "workspace:^"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

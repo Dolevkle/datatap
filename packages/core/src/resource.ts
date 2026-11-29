@@ -1,4 +1,5 @@
 import { normalizeIdentifier, requireName } from "./schema/naming.ts";
+import type { PrimaryKey, WriteOptions } from "./writes.ts";
 
 /** A value an incremental cursor can hold. Dates are compared as ISO 8601 strings. */
 export type CursorValue = string | number;
@@ -12,20 +13,16 @@ export interface ResourceContext {
 /** What `load` may produce: records, or pages (arrays) of records, from a sync or async iterable. */
 export type ResourceItems = AsyncIterable<object> | Iterable<object>;
 
-type PrimaryKey = string | ReadonlyArray<string>;
-
-type WriteOptions =
-  | { readonly writeDisposition?: "append" | "replace"; readonly primaryKey?: PrimaryKey }
-  | { readonly writeDisposition: "merge"; readonly primaryKey: PrimaryKey };
-
 /** Options for {@link defineResource}. */
 export type ResourceOptions = WriteOptions & {
   readonly name: string;
-  readonly tableName?: string;
-  readonly incremental?: {
-    readonly cursor: string;
-    readonly initialValue?: CursorValue | undefined;
-  };
+  readonly tableName?: string | undefined;
+  readonly incremental?:
+    | {
+        readonly cursor: string;
+        readonly initialValue?: CursorValue | undefined;
+      }
+    | undefined;
   readonly load: (context: ResourceContext) => ResourceItems;
 };
 

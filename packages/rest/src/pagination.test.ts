@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import type { JsonValue } from "./json.ts";
+import { firstPage, nextLink, nextPage } from "./pagination.ts";
+import type { Page } from "./pagination.ts";
+
+const base = new URL("https://api.example.com/items?sort=asc");
+
+const page = (options: {
+  readonly url?: URL;
+  readonly body?: JsonValue;
+  readonly recordCount?: number;
+  readonly link?: string;
+}): Page => ({
+  url: options.url ?? base,
+  headers: new Headers(options.link === undefined ? {} : { link: options.link }),
+  body: options.body ?? [],
+  recordCount: options.recordCount ?? 0,
+});
+
+const nextHref = (result: ReturnType<typeof nextPage>) =>
+  result.kind === "next" ? result.url.href : result.kind;
+
+describe("nextLink", () => {
+  it("finds the rel=next target among several links", () => {
+    expect(
+      nextLink('<https://a.com/?page=1>; rel="prev", <https://a.com/?page=3>; rel="next last"'),
+    ).toBe("https://a.com/?page=3");
+  });
+
+  it("returns undefined without a next link", () => {
+    expect(nextLink('<https://a.com/?page=1>; rel="prev"')).toBeUndefined();
+    expect(nextLink(null)).toBeUndefined();
+  });
+});
+
+describe("firstPage", () => {
+  it("adds offset and limit parameters, keeping an offset already in the URL", () => {
+    expect(firstPage({ type: "offset", limit: 50 }, base).search).toBe(
+      "?sort=asc&offset=0&limit=50",
+    );
+    expect(
+      firstPage(
+        { type: "offset", limit: 10, offsetParam: "skip", limitParam: "take" },
+        new URL("https://api.example.com/items?skip=20"),
+      ).search,
+    ).toBe("?skip=20&take=10");
+  });
+
+  it("starts page numbers at 1 or at the configured start", () => {
+    expect(firstPage({ type: "page-number" }, base).search).toBe("?sort=asc&page=1");
+    expect(firstPage({ type: "page-number", param: "p", start: 0 }, base).search).toBe(
+      "?sort=asc&p=0",
+    );
+  });
+
+  it("leaves the URL alone for other paginators", () => {
+    expect(firstPage({ type: "cursor", path: "next", param: "c" }, base).href).toBe(base.href);
+  });
+});
+
+describe("nextPage", () => {
+  it("follows Link headers, resolving relative targets", () => {
+    expect(
+      nextHref(nextPage({ type: "link-header" }, page({ link: '</items?page=2>; rel="next"' }))),
+    ).toBe("https://api.example.com/items?page=2");
+    expect(nextPage({ type: "link-header" }, page({})).kind).toBe("done");
+  });
+
+  it("follows a next URL in the body", () => {
+    const paginator = { type: "next-url", path: "paging.next" } as const;
+
+    expect(nextHref(nextPage(paginator, page({ body: { paging: { next: "?cursor=2" } } })))).toBe(
+      "https://api.example.com/items?cursor=2",
+    );
+    expect(nextPage(paginator, page({ body: { paging: { next: null } } })).kind).toBe("done");
+    expect(nextPage(paginator, page({ body: { paging: { next: 5 } } }))).toStrictEqual({
+      kind: "invalid",
+      message: 'The next-page URL at "paging.next" is not a string.',
+    });
+  });
+
+  it("sends a cursor from the body as a query parameter", () => {
+    const paginator = { type: "cursor", path: "meta.cursor", param: "after" } as const;
+
+    expect(nextHref(nextPage(paginator, page({ body: { meta: { cursor: "c2" } } })))).toBe(
+      "https://api.example.com/items?sort=asc&after=c2",
+    );
+    expect(nextPage(paginator, page({ body: { meta: { cursor: "" } } })).kind).toBe("done");
+    expect(nextPage(paginator, page({ body: { meta: { cursor: true } } })).kind).toBe("invalid");
+  });
+
+  it("advances offsets until a short page or the total", () => {
+    const paginator = { type: "offset", limit: 2, totalPath: "total" } as const;
+    const url = new URL("https://api.example.com/items?offset=2&limit=2");
+
+    expect(nextHref(nextPage(paginator, page({ url, recordCount: 2, body: { total: 10 } })))).toBe(
+      "https://api.example.com/items?offset=4&limit=2",
+    );
+    expect(nextPage(paginator, page({ url, recordCount: 1, body: { total: 10 } })).kind).toBe(
+      "done",
+    );
+    expect(nextPage(paginator, page({ url, recordCount: 2, body: { total: 4 } })).kind).toBe(
+      "done",
+    );
+  });
+
+  it("advances page numbers until an empty page or the last page", () => {
+    const paginator = { type: "page-number", totalPagesPath: "pages" } as const;
+    const url = new URL("https://api.example.com/items?page=2");
+
+    expect(nextHref(nextPage(paginator, page({ url, recordCount: 5, body: { pages: 3 } })))).toBe(
+      "https://api.example.com/items?page=3",
+    );
+    expect(nextPage(paginator, page({ url, recordCount: 0 })).kind).toBe("done");
+    expect(nextPage(paginator, page({ url, recordCount: 5, body: { pages: 2 } })).kind).toBe(
+      "done",
+    );
+  });
+
+  it("detects Link headers and common body fields in auto mode", () => {
+    expect(
+      nextHref(
+        nextPage({ type: "auto" }, page({ link: '<https://api.example.com/p2>; rel="next"' })),
+      ),
+    ).toBe("https://api.example.com/p2");
+    expect(nextHref(nextPage({ type: "auto" }, page({ body: { links: { next: "/p3" } } })))).toBe(
+      "https://api.example.com/p3",
+    );
+    expect(nextPage({ type: "auto" }, page({ body: { next: null } })).kind).toBe("done");
+  });
+
+  it("stops after one page in single-page mode", () => {
+    expect(nextPage({ type: "single-page" }, page({ link: '</p2>; rel="next"' })).kind).toBe(
+      "done",
+    );
+  });
+});

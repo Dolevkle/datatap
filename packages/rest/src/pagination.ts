@@ -1,0 +1,179 @@
+import { readPath } from "./json.ts";
+import type { JsonValue } from "./json.ts";
+
+/**
+ * How to find the next page. `auto` (the default) follows a `Link: <…>; rel="next"` header, then a
+ * next-page URL at `next`, `links.next` or `next_page_url` in the body, and otherwise stops.
+ */
+export type Paginator =
+  | { readonly type: "auto" }
+  | { readonly type: "single-page" }
+  | { readonly type: "link-header" }
+  | { readonly type: "next-url"; readonly path: string }
+  | { readonly type: "cursor"; readonly path: string; readonly param: string }
+  | {
+      readonly type: "offset";
+      readonly limit: number;
+      readonly offsetParam?: string | undefined;
+      readonly limitParam?: string | undefined;
+      readonly totalPath?: string | undefined;
+    }
+  | {
+      readonly type: "page-number";
+      readonly param?: string | undefined;
+      readonly start?: number | undefined;
+      readonly totalPagesPath?: string | undefined;
+    };
+
+export interface Page {
+  readonly url: URL;
+  readonly headers: Headers;
+  readonly body: JsonValue;
+  readonly recordCount: number;
+}
+
+export type NextPage =
+  | { readonly kind: "next"; readonly url: URL }
+  | { readonly kind: "done" }
+  | { readonly kind: "invalid"; readonly message: string };
+
+const DONE: NextPage = { kind: "done" };
+
+const AUTO_NEXT_PATHS = ["next", "links.next", "next_page_url"];
+
+const LINK_PART = /<([^>]*)>(.*)/;
+
+const REL_PARAM = /rel\s*=\s*"?([^";]+)"?/i;
+
+const withParam = (url: URL, name: string, value: string | number) => {
+  const next = new URL(url);
+
+  next.searchParams.set(name, String(value));
+
+  return next;
+};
+
+const integerParam = (url: URL, name: string, fallback: number) => {
+  const value = Number(url.searchParams.get(name) ?? Number.NaN);
+
+  return Number.isSafeInteger(value) ? value : fallback;
+};
+
+export const nextLink = (header: string | null) => {
+  for (const part of header?.split(",") ?? []) {
+    const [, target, params = ""] = LINK_PART.exec(part) ?? [];
+    const rels = REL_PARAM.exec(params)?.[1]?.split(/\s+/) ?? [];
+
+    if (target !== undefined && rels.includes("next")) {
+      return target;
+    }
+  }
+
+  return undefined;
+};
+
+const followUrl = (page: Page, value: JsonValue | undefined, path: string): NextPage => {
+  if (value === undefined || value === null || value === "") {
+    return DONE;
+  }
+
+  return typeof value === "string"
+    ? { kind: "next", url: new URL(value, page.url) }
+    : { kind: "invalid", message: `The next-page URL at "${path}" is not a string.` };
+};
+
+const followCursor = (page: Page, path: string, param: string): NextPage => {
+  const value = readPath(page.body, path);
+
+  if (value === undefined || value === null || value === "") {
+    return DONE;
+  }
+
+  return typeof value === "string" || typeof value === "number"
+    ? { kind: "next", url: withParam(page.url, param, value) }
+    : { kind: "invalid", message: `The cursor at "${path}" is not a string or number.` };
+};
+
+const autoNext = (page: Page): NextPage => {
+  const link = nextLink(page.headers.get("link"));
+
+  if (link !== undefined) {
+    return { kind: "next", url: new URL(link, page.url) };
+  }
+
+  for (const path of AUTO_NEXT_PATHS) {
+    const value = readPath(page.body, path);
+
+    if (typeof value === "string" && value !== "") {
+      return { kind: "next", url: new URL(value, page.url) };
+    }
+  }
+
+  return DONE;
+};
+
+const totalAt = (page: Page, path: string | undefined) => {
+  const value = path === undefined ? undefined : readPath(page.body, path);
+
+  return typeof value === "number" ? value : undefined;
+};
+
+export const firstPage = (paginator: Paginator, url: URL) => {
+  if (paginator.type === "offset") {
+    const offsetParam = paginator.offsetParam ?? "offset";
+
+    return withParam(
+      withParam(url, offsetParam, integerParam(url, offsetParam, 0)),
+      paginator.limitParam ?? "limit",
+      paginator.limit,
+    );
+  }
+
+  if (paginator.type === "page-number") {
+    const param = paginator.param ?? "page";
+
+    return withParam(url, param, integerParam(url, param, paginator.start ?? 1));
+  }
+
+  return new URL(url);
+};
+
+export const nextPage = (paginator: Paginator, page: Page): NextPage => {
+  switch (paginator.type) {
+    case "auto": {
+      return autoNext(page);
+    }
+    case "single-page": {
+      return DONE;
+    }
+    case "link-header": {
+      const link = nextLink(page.headers.get("link"));
+
+      return link === undefined ? DONE : { kind: "next", url: new URL(link, page.url) };
+    }
+    case "next-url": {
+      return followUrl(page, readPath(page.body, paginator.path), paginator.path);
+    }
+    case "cursor": {
+      return followCursor(page, paginator.path, paginator.param);
+    }
+    case "offset": {
+      const offsetParam = paginator.offsetParam ?? "offset";
+      const next = integerParam(page.url, offsetParam, 0) + paginator.limit;
+      const total = totalAt(page, paginator.totalPath);
+      const exhausted =
+        page.recordCount < paginator.limit || (total !== undefined && next >= total);
+
+      return exhausted ? DONE : { kind: "next", url: withParam(page.url, offsetParam, next) };
+    }
+    case "page-number": {
+      const param = paginator.param ?? "page";
+      const current = integerParam(page.url, param, paginator.start ?? 1);
+      const totalPages = totalAt(page, paginator.totalPagesPath);
+      const exhausted =
+        page.recordCount === 0 || (totalPages !== undefined && current >= totalPages);
+
+      return exhausted ? DONE : { kind: "next", url: withParam(page.url, param, current + 1) };
+    }
+  }
+};

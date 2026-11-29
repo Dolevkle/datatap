@@ -85,19 +85,34 @@ Each destination keeps a `_datatap_state` table with one row per pipeline. The r
 
 The engine computes everything: schema diffs, normalized rows, and when to truncate. A destination only has to execute those operations inside a transaction. That keeps new destinations easy to write, and keeps the logic that has to be correct in one well-tested place.
 
+### The REST source describes an API instead of coding it
+
+`@datatap/rest` turns a description of an API into a source. A resource names an endpoint. The client handles everything around it:
+
+- **Pagination.** `auto` (the default) follows a `Link: rel="next"` header, then a next-page URL at `next`, `links.next` or `next_page_url`. You can also pick `link-header`, `next-url`, `cursor`, `offset`, `page-number` or `single-page`. Each paginator is a pure function from the current URL and response to the next URL. A paginator that asks for a page it already fetched fails instead of looping forever.
+- **Records.** They come from `dataPath` when it is set. Otherwise they come from the top-level array, or the first array property of the response, or the response object itself.
+- **Auth.** Supports `bearer`, `basic`, and `api-key` in a header or the query. Credentials are only sent to the client's own origin, so a next-page link to a CDN never receives the token. Error messages use the URL without credentials.
+- **Retries.** Network errors, 408, 429 and 5xx are retried with exponential backoff and jitter (Effect `Schedule`). A `Retry-After` header replaces the computed delay. Every delay is capped at `maxDelayMs`. Other 4xx responses fail at once and quote the start of the response body.
+- **Rate limits.** `requestsPerSecond` spaces out requests from one client.
+- **Incremental.** `incremental: { cursor, param }` sends the stored cursor as a query parameter. The engine still filters records at the boundary, so inclusive `since=` filters are safe.
+
+Inside the package, `RestClient` is a `Context.Service` that owns `fetch`, auth, throttling and retries. The record stream is `Stream.paginate` over URLs, exposed to the engine as a plain async iterable. Responses are parsed and validated with `Schema.fromJsonString(Schema.Json)`, so the code only ever handles typed JSON.
+
 ## Packages
 
-| Package           | Contents                                                                                                      |
-| ----------------- | ------------------------------------------------------------------------------------------------------------- |
-| `@datatap/core`   | Public API, the Effect engine, the destination interface, and `memory()`, an in-memory destination for tests. |
-| `@datatap/sqlite` | SQLite destination built on `node:sqlite` (Node 22.18+), with no native dependencies.                         |
+| Package           | Contents                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `@datatap/core`   | Public API, the Effect engine, the destination interface, and `memory()`, an in-memory destination for tests.    |
+| `@datatap/sqlite` | SQLite destination built on `node:sqlite` (Node 22.18+), with no native dependencies.                            |
+| `@datatap/rest`   | Declarative REST source: pagination, auth, retries, rate limiting and incremental parameters. Uses only `fetch`. |
 
 ## Roadmap
 
 | Milestone | Scope                                                                                                                                             |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **M1**    | Core engine, `memory()` and SQLite destinations, incremental sync, schema evolution, all three write dispositions.                                |
-| M2        | Declarative REST source: pagination styles, auth, rate limits and retries with backoff, incremental parameters.                                   |
+| **M1** ✓  | Core engine, `memory()` and SQLite destinations, incremental sync, schema evolution, all three write dispositions.                                |
+| **M2** ✓  | Declarative REST source: pagination styles, auth, rate limits and retries with backoff, incremental parameters.                                   |
+| M2.5      | Dependent resources (for example comments per issue, using the parent's fields in the path), POST endpoints, OAuth2 client credentials.           |
 | M3        | Postgres destination (Supabase, Neon), typed schema output (TypeScript types and Drizzle tables), DuckDB.                                         |
 | M4        | `npx datatap add <source>`, AI-generated connectors checked against recorded API responses, a first set of 10 sources.                            |
 | M5        | Checkpoints that resume a run inside serverless time limits, resources extracted in parallel, nested arrays as child tables, vector destinations. |

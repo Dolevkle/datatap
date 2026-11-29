@@ -1,6 +1,7 @@
 node_modules
 dist
 coverage
+*.db
 *.log
 *.tsbuildinfo
 .DS_Store
