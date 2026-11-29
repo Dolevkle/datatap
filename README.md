@@ -131,6 +131,8 @@ try {
 - **Deletes are not detected.** A record deleted at the source stays in your table with `append` and `merge`. Use `write: "replace"` or `fullRefresh` for sources where deletions matter.
 - **One resource at a time.** Resources in a run load one after another.
 - **Nested arrays stay JSON.** They are stored as `json` or `jsonb` columns, not as child tables.
+- **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite` stores timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order, and digits past microseconds are dropped. Postgres uses `timestamptz`.
+- **Large integers on SQLite.** Integers above 2^53 are stored exactly. To read them exactly, turn on BigInt reads: `statement.setReadBigInts(true)` with `node:sqlite`, or `statement.safeIntegers()` with `better-sqlite3`. Otherwise the read throws or loses precision.
 
 See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON and a local CSV file, and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
 
