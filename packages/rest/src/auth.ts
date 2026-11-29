@@ -1,4 +1,3 @@
-/** How requests authenticate. Credentials are only sent to the client's own origin. */
 export type Auth =
   | { readonly type: "bearer"; readonly token: string }
   | {

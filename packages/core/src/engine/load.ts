@@ -2,6 +2,7 @@ import { Effect, Schema, Stream } from "effect";
 
 import type { Row, SchemaChange } from "../destination.ts";
 import { StateError } from "../errors.ts";
+import type { LoadedResource } from "../outcomes.ts";
 import type { Resource } from "../resource.ts";
 import { evolveTable } from "../schema/evolve.ts";
 import type { StoredState, TableSchema } from "../schema/types.ts";
@@ -9,35 +10,27 @@ import { StateJson } from "../state.ts";
 import { DestinationClient } from "./client.ts";
 import type { TransactionClient } from "./client.ts";
 import { admitBatch, extractItems } from "./extract.ts";
-import { canonicalJson } from "./fingerprint.ts";
+import { primaryKeyOf } from "./fingerprint.ts";
 import { makeCursorTracker } from "./incremental.ts";
 import type { IncrementalState } from "./incremental.ts";
-
-export interface ResourceLoad {
-  readonly resource: string;
-  readonly table: string;
-  readonly rowCount: number;
-  readonly schemaChanges: ReadonlyArray<SchemaChange>;
-}
+import { Progress } from "./progress.ts";
 
 export interface LoadContext {
   readonly pipeline: string;
   readonly loadId: string;
   readonly batchSize: number;
+  readonly fullRefresh: boolean;
 }
 
-interface Progress {
+interface LoadTotals {
   readonly table: TableSchema | undefined;
   readonly rowCount: number;
   readonly schemaChanges: ReadonlyArray<SchemaChange>;
 }
 
-const lastRowPerKey = (rows: ReadonlyArray<Row>, table: TableSchema) => {
-  const keyColumns = table.columns.filter((column) => column.primaryKey).map(({ name }) => name);
-  const byKey = new Map(rows.map((row) => [canonicalJson(keyColumns.map((key) => row[key])), row]));
-
-  return [...byKey.values()];
-};
+const lastRowPerKey = (rows: ReadonlyArray<Row>, table: TableSchema) => [
+  ...new Map(rows.map((row) => [primaryKeyOf(table, row), row])).values(),
+];
 
 const nextState = (
   state: StoredState,
@@ -73,67 +66,103 @@ export const loadResource = Effect.fn("loadResource")(function* (
   yield* Effect.annotateCurrentSpan({ resource: resource.name, table: resource.tableName });
 
   const client = yield* DestinationClient;
+  const progress = yield* Progress;
   const previousTable = state.tables[resource.tableName];
-  const tracker = makeCursorTracker(resource, state.resources[resource.name]?.incremental);
+  const storedIncremental = context.fullRefresh
+    ? undefined
+    : state.resources[resource.name]?.incremental;
+  const tracker = makeCursorTracker(resource, storedIncremental);
+  const emptiesTable = resource.write === "replace" || context.fullRefresh;
+  let estimatedTotal: number | undefined;
+
+  const setEstimatedTotal = (count: number) => {
+    if (!Number.isSafeInteger(count) || count < 0) {
+      throw new TypeError(`setEstimatedTotal needs a non-negative integer, got ${String(count)}.`);
+    }
+
+    estimatedTotal = count;
+  };
 
   const writeBatch = Effect.fnUntraced(function* (
     transaction: TransactionClient,
-    progress: Progress,
+    totals: LoadTotals,
     batch: ReadonlyArray<unknown>,
   ) {
     const records = yield* admitBatch(resource, tracker, batch);
 
     if (records.length === 0) {
-      return progress;
+      return totals;
     }
 
-    const evolution = yield* evolveTable(progress.table, resource, records, context.loadId);
+    const evolution = yield* evolveTable(totals.table, resource, records, context.loadId);
 
     if (evolution.changes.length > 0) {
       yield* transaction.applySchemaChanges(evolution.changes);
     }
 
-    yield* resource.writeDisposition === "merge"
+    yield* resource.write === "merge"
       ? transaction.upsert(evolution.table, lastRowPerKey(evolution.rows, evolution.table))
       : transaction.insert(evolution.table, evolution.rows);
 
-    const next: Progress = {
+    const next: LoadTotals = {
       table: evolution.table,
-      rowCount: progress.rowCount + evolution.rows.length,
-      schemaChanges: [...progress.schemaChanges, ...evolution.changes],
+      rowCount: totals.rowCount + evolution.rows.length,
+      schemaChanges: [...totals.schemaChanges, ...evolution.changes],
     };
+
+    yield* progress.report({
+      kind: "batch-loaded",
+      resource: resource.name,
+      rows: evolution.rows.length,
+      totalRows: next.rowCount,
+      estimatedTotal,
+    });
 
     return next;
   });
 
   const loadInTransaction = Effect.fnUntraced(function* (transaction: TransactionClient) {
-    if (resource.writeDisposition === "replace" && previousTable !== undefined) {
+    if (emptiesTable && previousTable !== undefined) {
       yield* transaction.truncate(previousTable);
     }
 
-    const progress = yield* extractItems(resource, tracker?.lastValue).pipe(
+    const totals = yield* extractItems(resource, {
+      lastValue: tracker?.lastValue,
+      setEstimatedTotal,
+    }).pipe(
       Stream.grouped(context.batchSize),
       Stream.runFoldEffect(
-        (): Progress => ({ table: previousTable, rowCount: 0, schemaChanges: [] }),
+        (): LoadTotals => ({ table: previousTable, rowCount: 0, schemaChanges: [] }),
         (current, batch) => writeBatch(transaction, current, batch),
       ),
     );
-    const updated = nextState(state, resource, progress.table, tracker?.state());
+    const updated = nextState(state, resource, totals.table, tracker?.state());
 
     yield* transaction.writeState(
       context.pipeline,
       yield* serializeState(context.pipeline, updated),
     );
 
-    const load: ResourceLoad = {
+    const load: LoadedResource = {
+      status: "loaded",
       resource: resource.name,
       table: resource.tableName,
-      rowCount: progress.rowCount,
-      schemaChanges: progress.schemaChanges,
+      rowCount: totals.rowCount,
+      schemaChanges: totals.schemaChanges,
     };
 
     return { state: updated, load };
   });
 
-  return yield* client.transaction(loadInTransaction);
+  yield* progress.report({ kind: "resource-started", resource: resource.name });
+
+  const outcome = yield* client.transaction(loadInTransaction);
+
+  yield* progress.report({
+    kind: "resource-finished",
+    resource: resource.name,
+    totalRows: outcome.load.rowCount,
+  });
+
+  return outcome;
 });

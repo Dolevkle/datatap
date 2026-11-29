@@ -1,6 +1,6 @@
-import { createPipeline } from "@datatap/core";
-import { postgres } from "@datatap/postgres";
-import { readPath, restApi } from "@datatap/rest";
+import { createPipeline } from "datatap";
+import { postgres } from "datatap/postgres";
+import { readPath, restApi } from "datatap/rest";
 import { Pool } from "pg";
 
 const connectionString = process.env["DATABASE_URL"];
@@ -27,10 +27,10 @@ const github = restApi({
   resources: [
     {
       name: "issues",
-      writeDisposition: "merge",
+      write: "merge",
       primaryKey: "id",
       endpoint: { path: "issues", params: { state: "all", per_page: 100 } },
-      incremental: { cursor: "updated_at", param: "since", initialValue: "2020-01-01T00:00:00Z" },
+      incremental: { field: "updated_at", param: "since", start: "2020-01-01T00:00:00Z" },
       map: (issue) => ({
         id: issue["id"],
         number: issue["number"],
@@ -52,11 +52,9 @@ const pipeline = createPipeline({
   destination: postgres({ pool, schema: "github" }),
 });
 
-for (const attempt of ["first run", "second run"]) {
-  const result = await pipeline.run(github);
+const result = await pipeline.run(github);
 
-  console.log(`${attempt}: ${result.resources[0]?.rowCount ?? 0} rows into "github.issues"`);
-}
+console.log(`${result.resources[0]?.rowCount ?? 0} rows into "github.issues"`);
 
 const columns = await pool.query(
   "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'github' AND table_name = 'issues' ORDER BY ordinal_position",

@@ -25,6 +25,7 @@ describe("createPipeline", () => {
 
     expect(result.resources).toStrictEqual([
       {
+        status: "loaded",
         resource: "issues",
         table: "issues",
         rowCount: 2,
@@ -82,7 +83,7 @@ describe("createPipeline", () => {
     let run = 0;
     const plans = defineResource({
       name: "plans",
-      writeDisposition: "replace",
+      write: "replace",
       load: () => {
         run += 1;
 
@@ -102,7 +103,7 @@ describe("createPipeline", () => {
     let run = 0;
     const tickets = defineResource({
       name: "tickets",
-      writeDisposition: "merge",
+      write: "merge",
       primaryKey: "id",
       load: () => {
         run += 1;
@@ -172,7 +173,7 @@ describe("incremental loading", () => {
     const events = defineResource({
       name: "events",
       primaryKey: "id",
-      incremental: { cursor: "updated_at", initialValue: "2026-01-01" },
+      incremental: { field: "updated_at", start: "2026-01-01" },
       load: ({ lastValue }) => {
         seen.push(lastValue);
 
@@ -195,13 +196,97 @@ describe("incremental loading", () => {
     const pipeline = createPipeline({ name: "sync", destination: memory() });
     const events = defineResource({
       name: "events",
-      incremental: { cursor: "updated_at" },
+      incremental: { field: "updated_at" },
       load: () => [{ id: 1 }],
     });
 
     await expect(pipeline.run(events)).rejects.toMatchObject({
-      _tag: "DataError",
-      resource: "events",
+      _tag: "RunError",
+      cause: { _tag: "DataError", resource: "events" },
     });
+  });
+});
+
+describe("run options", () => {
+  it("reports progress as resources start, batches load and resources commit", async () => {
+    const events: Array<unknown> = [];
+    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }, { id: 2 }, { id: 3 }] });
+
+    await createPipeline({ name: "progress", destination: memory(), batchSize: 2 }).run(rows, {
+      onProgress: (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(events).toStrictEqual([
+      { kind: "resource-started", resource: "rows" },
+      { kind: "batch-loaded", resource: "rows", rows: 2, totalRows: 2, estimatedTotal: undefined },
+      { kind: "batch-loaded", resource: "rows", rows: 1, totalRows: 3, estimatedTotal: undefined },
+      { kind: "resource-finished", resource: "rows", totalRows: 3 },
+    ]);
+  });
+
+  it("reports the estimated total a resource sets", async () => {
+    const events: Array<unknown> = [];
+    const rows = defineResource({
+      name: "rows",
+      *load({ setEstimatedTotal }) {
+        setEstimatedTotal(40);
+        yield { id: 1 };
+      },
+    });
+
+    await createPipeline({ name: "estimate", destination: memory() }).run(rows, {
+      onProgress: (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(events).toContainEqual({
+      kind: "batch-loaded",
+      resource: "rows",
+      rows: 1,
+      totalRows: 1,
+      estimatedTotal: 40,
+    });
+  });
+
+  it("keeps loading when onProgress throws", async () => {
+    const destination = memory();
+
+    const result = await createPipeline({ name: "progress", destination }).run(
+      defineResource({ name: "rows", load: () => [{ id: 1 }] }),
+      {
+        onProgress: () => {
+          throw new Error("UI not ready");
+        },
+      },
+    );
+
+    expect(result.resources[0]?.rowCount).toBe(1);
+  });
+
+  it("reloads everything on a full refresh, ignoring the stored incremental value", async () => {
+    const destination = memory();
+    const pipeline = createPipeline({ name: "refresh", destination });
+    const seen: Array<unknown> = [];
+    const events = defineResource({
+      name: "events",
+      incremental: { field: "at", start: 0 },
+      load: ({ lastValue }) => {
+        seen.push(lastValue);
+
+        return [{ at: 1 }, { at: 2 }];
+      },
+    });
+
+    await pipeline.run(events);
+    const incremental = await pipeline.run(events);
+    const refreshed = await pipeline.run(events, { fullRefresh: true });
+
+    expect(seen).toStrictEqual([0, 2, 0]);
+    expect(incremental.resources[0]?.rowCount).toBe(0);
+    expect(refreshed.resources[0]?.rowCount).toBe(2);
+    expect(withoutLoadId(destination.rows("events"))).toStrictEqual([{ at: 1 }, { at: 2 }]);
   });
 });

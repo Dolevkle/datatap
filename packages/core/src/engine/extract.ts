@@ -1,7 +1,8 @@
 import { Effect, Predicate, Stream } from "effect";
 
-import { DataError, ExtractError, describeCause } from "../errors.ts";
-import type { CursorValue, Resource, ResourceItems } from "../resource.ts";
+import { DataError, ExtractError } from "../errors.ts";
+import { classifyCause, describeCause } from "../failure.ts";
+import type { Resource, ResourceContext, ResourceItems } from "../resource.ts";
 import type { DataRecord } from "../schema/types.ts";
 import type { CursorTracker } from "./incremental.ts";
 
@@ -18,10 +19,11 @@ const extractError = (resource: Resource, cause: unknown) =>
   new ExtractError({
     resource: resource.name,
     message: `Resource "${resource.name}" failed: ${describeCause(cause)}`,
+    ...classifyCause(cause),
     cause,
   });
 
-export const extractItems = (resource: Resource, lastValue: CursorValue | undefined) =>
+export const extractItems = (resource: Resource, context: Omit<ResourceContext, "signal">) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const controller = yield* Effect.acquireRelease(
@@ -29,7 +31,7 @@ export const extractItems = (resource: Resource, lastValue: CursorValue | undefi
         (aborter) => Effect.sync(() => aborter.abort()),
       );
       const items = yield* Effect.try({
-        try: () => resource.load({ lastValue, signal: controller.signal }),
+        try: () => resource.load({ ...context, signal: controller.signal }),
         catch: (cause) => extractError(resource, cause),
       });
 

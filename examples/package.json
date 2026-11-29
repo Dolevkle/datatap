@@ -6,10 +6,7 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
-    "@datatap/core": "workspace:*",
-    "@datatap/postgres": "workspace:*",
-    "@datatap/rest": "workspace:*",
-    "@datatap/sqlite": "workspace:*",
+    "datatap": "workspace:*",
     "pg": "catalog:"
   },
   "devDependencies": {

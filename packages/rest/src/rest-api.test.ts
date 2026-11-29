@@ -55,9 +55,9 @@ describe("restApi", () => {
       resources: [
         {
           name: "issues",
-          writeDisposition: "merge",
+          write: "merge",
           primaryKey: "id",
-          incremental: { cursor: "updated_at", param: "since", initialValue: "2026-01-01" },
+          incremental: { field: "updated_at", param: "since", start: "2026-01-01" },
         },
       ],
     });

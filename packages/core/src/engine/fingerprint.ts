@@ -1,5 +1,8 @@
 import { Predicate } from "effect";
 
+import type { Row } from "../destination.ts";
+import type { TableSchema } from "../schema/types.ts";
+
 const FNV_OFFSET = 0xcb_f2_9c_e4_84_22_23_25n;
 const FNV_PRIME = 0x1_00_00_00_01_b3n;
 const UINT64_MASK = 0xff_ff_ff_ff_ff_ff_ff_ffn;
@@ -49,3 +52,6 @@ export const fingerprint = (value: unknown) => {
 
   return hash.toString(16).padStart(16, "0");
 };
+
+export const primaryKeyOf = (table: TableSchema, row: Row) =>
+  canonicalJson(table.columns.filter((column) => column.primaryKey).map(({ name }) => row[name]));

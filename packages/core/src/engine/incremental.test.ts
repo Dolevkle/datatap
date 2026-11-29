@@ -6,11 +6,11 @@ import type { IncrementalState } from "./incremental.ts";
 
 const record = <Fields extends object>(fields: Fields) => new Map(Object.entries(fields));
 
-const resourceWith = (options: { primaryKey?: string; initialValue?: string | number }) =>
+const resourceWith = (options: { primaryKey?: string; start?: string | number }) =>
   defineResource({
     name: "events",
     primaryKey: options.primaryKey ?? [],
-    incremental: { cursor: "updated_at", initialValue: options.initialValue },
+    incremental: { field: "updated_at", start: options.start },
     load: () => [],
   });
 
@@ -95,7 +95,7 @@ describe("makeCursorTracker", () => {
   });
 
   it("starts from the initial value on the first run", () => {
-    const tracker = makeCursorTracker(resourceWith({ initialValue: 5 }), undefined);
+    const tracker = makeCursorTracker(resourceWith({ start: 5 }), undefined);
 
     expect(tracker?.lastValue).toBe(5);
     expect(admitAll(tracker, [{ updated_at: 4 }, { updated_at: 5 }])).toStrictEqual([
@@ -114,7 +114,7 @@ describe("makeCursorTracker", () => {
   it("reads nested cursor paths and converts dates", () => {
     const resource = defineResource({
       name: "nested",
-      incremental: { cursor: "meta.updated" },
+      incremental: { field: "meta.updated" },
       load: () => [],
     });
     const tracker = makeCursorTracker(resource, undefined);
@@ -130,7 +130,7 @@ describe("makeCursorTracker", () => {
     expect(tracker?.admit(record({ updated_at: null }))).toStrictEqual({
       kind: "invalid",
       message:
-        'A record has no usable cursor "updated_at". Cursors must be strings, finite numbers or valid Dates.',
+        'A record has no usable value in incremental field "updated_at". It must be a string, a finite number or a valid Date.',
     });
   });
 
@@ -141,7 +141,7 @@ describe("makeCursorTracker", () => {
 
     expect(tracker?.admit(record({ updated_at: "2" }))).toStrictEqual({
       kind: "invalid",
-      message: 'Cursor "updated_at" mixes string and number values.',
+      message: 'Incremental field "updated_at" mixes string and number values.',
     });
   });
 

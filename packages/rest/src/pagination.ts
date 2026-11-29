@@ -1,10 +1,6 @@
 import { readPath } from "./json.ts";
 import type { JsonValue } from "./json.ts";
 
-/**
- * How to find the next page. `auto` (the default) follows a `Link: <…>; rel="next"` header, then a
- * next-page URL at `next`, `links.next` or `next_page_url` in the body, and otherwise stops.
- */
 export type Paginator =
   | { readonly type: "auto" }
   | { readonly type: "single-page" }
@@ -32,7 +28,7 @@ export interface Page {
   readonly recordCount: number;
 }
 
-export type NextPage =
+type NextPage =
   | { readonly kind: "next"; readonly url: URL }
   | { readonly kind: "done" }
   | { readonly kind: "invalid"; readonly message: string };
@@ -72,13 +68,18 @@ export const nextLink = (header: string | null) => {
   return undefined;
 };
 
+const resolveLink = (link: string, page: Page): NextPage =>
+  URL.canParse(link, page.url)
+    ? { kind: "next", url: new URL(link, page.url) }
+    : { kind: "invalid", message: `The next-page link "${link}" is not a valid URL.` };
+
 const followUrl = (page: Page, value: JsonValue | undefined, path: string): NextPage => {
   if (value === undefined || value === null || value === "") {
     return DONE;
   }
 
   return typeof value === "string"
-    ? { kind: "next", url: new URL(value, page.url) }
+    ? resolveLink(value, page)
     : { kind: "invalid", message: `The next-page URL at "${path}" is not a string.` };
 };
 
@@ -98,14 +99,14 @@ const autoNext = (page: Page): NextPage => {
   const link = nextLink(page.headers.get("link"));
 
   if (link !== undefined) {
-    return { kind: "next", url: new URL(link, page.url) };
+    return resolveLink(link, page);
   }
 
   for (const path of AUTO_NEXT_PATHS) {
     const value = readPath(page.body, path);
 
     if (typeof value === "string" && value !== "") {
-      return { kind: "next", url: new URL(value, page.url) };
+      return resolveLink(value, page);
     }
   }
 
@@ -116,6 +117,12 @@ const totalAt = (page: Page, path: string | undefined) => {
   const value = path === undefined ? undefined : readPath(page.body, path);
 
   return typeof value === "number" ? value : undefined;
+};
+
+export const estimatedTotalOf = (paginator: Paginator, page: Page) => {
+  const total = paginator.type === "offset" ? totalAt(page, paginator.totalPath) : undefined;
+
+  return total !== undefined && Number.isSafeInteger(total) && total >= 0 ? total : undefined;
 };
 
 export const firstPage = (paginator: Paginator, url: URL) => {
@@ -149,7 +156,7 @@ export const nextPage = (paginator: Paginator, page: Page): NextPage => {
     case "link-header": {
       const link = nextLink(page.headers.get("link"));
 
-      return link === undefined ? DONE : { kind: "next", url: new URL(link, page.url) };
+      return link === undefined ? DONE : resolveLink(link, page);
     }
     case "next-url": {
       return followUrl(page, readPath(page.body, paginator.path), paginator.path);

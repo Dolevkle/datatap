@@ -1,6 +1,6 @@
-import { createPipeline } from "@datatap/core";
-import { restApi } from "@datatap/rest";
-import { sqlite } from "@datatap/sqlite";
+import { createPipeline } from "datatap";
+import { restApi } from "datatap/rest";
+import { sqlite } from "datatap/sqlite";
 import { DatabaseSync } from "node:sqlite";
 
 const database = new DatabaseSync(process.argv[2] ?? "products.db");
@@ -17,7 +17,7 @@ const shop = restApi({
       totalPath: "total",
     },
   },
-  resources: [{ name: "products", writeDisposition: "replace" }],
+  resources: [{ name: "products", write: "replace" }],
 });
 
 const result = await createPipeline({ name: "shop", destination: sqlite({ database }) }).run(shop);

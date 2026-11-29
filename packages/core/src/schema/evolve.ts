@@ -43,11 +43,11 @@ export const evolveTable = Effect.fnUntraced(function* (
   const keyColumns = new Set(resource.primaryKey.map(normalizeIdentifier));
   const switchesMerge =
     current !== undefined &&
-    (current.writeDisposition === "merge") !== (resource.writeDisposition === "merge");
+    (current.writeDisposition === "merge") !== (resource.write === "merge");
 
   if (switchesMerge) {
     return yield* fail(
-      `Table "${resource.tableName}" was created for "${current.writeDisposition}" and cannot switch to "${resource.writeDisposition}". Drop the table to change to or from "merge".`,
+      `Table "${resource.tableName}" was created for "${current.writeDisposition}" and cannot switch to "${resource.write}". Drop the table to change to or from "merge".`,
     );
   }
 
@@ -102,7 +102,7 @@ export const evolveTable = Effect.fnUntraced(function* (
 
   const table: TableSchema = {
     name: resource.tableName,
-    writeDisposition: resource.writeDisposition,
+    writeDisposition: resource.write,
     columns: [...columns.values()],
   };
 

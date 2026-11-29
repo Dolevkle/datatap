@@ -1,5 +1,5 @@
-import { createPipeline, defineResource } from "@datatap/core";
-import { sqlite } from "@datatap/sqlite";
+import { createPipeline, defineResource } from "datatap";
+import { sqlite } from "datatap/sqlite";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -9,9 +9,9 @@ const database = new DatabaseSync(process.argv[2] ?? "orders.db");
 
 const orders = defineResource({
   name: "orders",
-  writeDisposition: "merge",
+  write: "merge",
   primaryKey: "order_id",
-  incremental: { cursor: "created_at" },
+  incremental: { field: "created_at" },
   async *load() {
     const lines = createInterface({ input: createReadStream(file), crlfDelay: Infinity });
     let header: ReadonlyArray<string> | undefined;

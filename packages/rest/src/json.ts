@@ -1,14 +1,11 @@
 import { Predicate } from "effect";
 
-/** A JSON value, as returned by `response.json()` after validation. */
 export type JsonValue = null | number | boolean | string | ReadonlyArray<JsonValue> | JsonObject;
 
-/** A JSON object. Records from REST APIs have this shape. */
 export interface JsonObject {
   readonly [key: string]: JsonValue;
 }
 
-/** What `map` returns. Fields that are `undefined` are stored as `NULL`. */
 export interface MappedRecord {
   readonly [key: string]: JsonValue | undefined;
 }
@@ -23,7 +20,6 @@ const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>
 const isJsonArray = (value: JsonValue | undefined): value is ReadonlyArray<JsonValue> =>
   Array.isArray(value);
 
-/** Reads a dot-separated path such as `"user.login"`, returning `undefined` when any step is missing. */
 export const readPath = (value: JsonValue, path: string) =>
   path
     .split(".")

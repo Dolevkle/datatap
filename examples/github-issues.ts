@@ -1,6 +1,6 @@
-import { createPipeline } from "@datatap/core";
-import { readPath, restApi } from "@datatap/rest";
-import { sqlite } from "@datatap/sqlite";
+import { RunError, createPipeline } from "datatap";
+import { readPath, restApi } from "datatap/rest";
+import { sqlite } from "datatap/sqlite";
 import { DatabaseSync } from "node:sqlite";
 
 const token = process.env["GITHUB_TOKEN"];
@@ -18,10 +18,10 @@ const github = restApi({
   resources: [
     {
       name: "issues",
-      writeDisposition: "merge",
+      write: "merge",
       primaryKey: "id",
       endpoint: { path: "issues", params: { state: "all", per_page: 100 } },
-      incremental: { cursor: "updated_at", param: "since", initialValue: "2020-01-01T00:00:00Z" },
+      incremental: { field: "updated_at", param: "since", start: "2020-01-01T00:00:00Z" },
       map: (issue) => ({
         id: issue["id"],
         number: issue["number"],
@@ -44,12 +44,24 @@ const pipeline = createPipeline({
   destination: sqlite({ database }),
 });
 
-for (const attempt of ["first run", "second run"]) {
-  const result = await pipeline.run(github);
+try {
+  for (const attempt of ["first run", "second run"]) {
+    const result = await pipeline.run(github);
 
-  for (const load of result.resources) {
-    console.log(`${attempt}: ${load.rowCount} rows into "${load.table}"`);
+    for (const load of result.resources) {
+      console.log(`${attempt}: ${load.rowCount} rows into "${load.table}"`);
+    }
   }
+} catch (error) {
+  if (!(error instanceof RunError)) {
+    throw error;
+  }
+
+  console.error(`${error.kind} error: ${error.message}`);
+  console.error(
+    error.retryable ? "A later run may succeed." : (error.hint ?? "Retrying will not help."),
+  );
+  process.exitCode = 1;
 }
 
 console.table(

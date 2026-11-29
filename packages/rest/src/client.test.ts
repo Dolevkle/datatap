@@ -1,4 +1,4 @@
-import { createPipeline, memory } from "@datatap/core";
+import { RunError, createPipeline, memory } from "@datatap/core";
 import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -17,6 +17,19 @@ const runOnce = (options: { readonly maxRetries?: number } = {}) =>
       resources: ["things"],
     }),
   );
+
+const runErrorOf = async (run: Promise<unknown>) => {
+  const error = await run.then(
+    () => undefined,
+    (error_: unknown) => error_,
+  );
+
+  if (!(error instanceof RunError)) {
+    throw new Error(`Expected a RunError, got ${String(error)}`);
+  }
+
+  return error;
+};
 
 const respondInOrder = (responses: ReadonlyArray<() => Response>) => {
   let calls = 0;
@@ -65,11 +78,26 @@ describe("retries", () => {
       () => HttpResponse.json({ error: "not found" }, { status: 404 }),
     ]);
 
-    await expect(runOnce()).rejects.toMatchObject({
-      _tag: "ExtractError",
-      resource: "things",
-      message: `Resource "things" failed: GET ${API}/things returned 404 Not Found: {"error":"not found"}`,
-    });
+    const error = await runErrorOf(runOnce());
+
+    expect(error.message).toBe(
+      `Resource "things" failed: GET ${API}/things returned 404 Not Found: {"error":"not found"}`,
+    );
+    expect(error.cause).toMatchObject({ _tag: "ExtractError", resource: "things" });
+    expect([error.kind, error.retryable]).toStrictEqual(["data", false]);
+    expect(calls()).toBe(1);
+  });
+
+  it("fails at once on rejected credentials, as a non-retryable auth error", async () => {
+    const calls = respondInOrder([() => new HttpResponse("bad token", { status: 401 })]);
+
+    const error = await runErrorOf(runOnce());
+
+    expect([error.kind, error.retryable, error.hint]).toStrictEqual([
+      "auth",
+      false,
+      "Check the credentials in client.auth.",
+    ]);
     expect(calls()).toBe(1);
   });
 
@@ -82,6 +110,30 @@ describe("retries", () => {
     expect(calls()).toBe(3);
   });
 
+  it("keeps the default retry limit when maxRetries is explicitly undefined", async () => {
+    const calls = respondInOrder([() => new HttpResponse(null, { status: 503 })]);
+
+    await expect(
+      createPipeline({ name: "client", destination: memory() }).run(
+        restApi({
+          name: "api",
+          client: { baseUrl: API, retry: { baseDelayMs: 0, maxRetries: undefined } },
+          resources: ["things"],
+        }),
+      ),
+    ).rejects.toMatchObject({ _tag: "RunError", cause: { _tag: "ExtractError" } });
+    expect(calls()).toBe(6);
+  });
+
+  it("reports a server error that outlasts every retry as transient and retryable", async () => {
+    const calls = respondInOrder([() => new HttpResponse(null, { status: 503 })]);
+
+    const error = await runErrorOf(runOnce({ maxRetries: 2 }));
+
+    expect([error.kind, error.retryable]).toStrictEqual(["transient", true]);
+    expect(calls()).toBe(3);
+  });
+
   it("retries network failures", async () => {
     const calls = respondInOrder([
       () => HttpResponse.error(),
@@ -91,6 +143,49 @@ describe("retries", () => {
     await runOnce();
 
     expect(calls()).toBe(2);
+  });
+});
+
+describe("progress", () => {
+  it("reports the total an offset paginator reads from the response", async () => {
+    const totals: Array<number | undefined> = [];
+
+    server.use(
+      http.get(`${API}/things`, ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get("offset"));
+
+        return HttpResponse.json({
+          total: 3,
+          items: offset === 0 ? [{ id: 1 }, { id: 2 }] : [{ id: 3 }],
+        });
+      }),
+    );
+
+    await createPipeline({ name: "client", destination: memory(), batchSize: 2 }).run(
+      restApi({
+        name: "api",
+        client: { baseUrl: API },
+        resources: [
+          {
+            name: "things",
+            endpoint: {
+              path: "things",
+              dataPath: "items",
+              paginator: { type: "offset", limit: 2, totalPath: "total" },
+            },
+          },
+        ],
+      }),
+      {
+        onProgress: (event) => {
+          if (event.kind === "batch-loaded") {
+            totals.push(event.estimatedTotal);
+          }
+        },
+      },
+    );
+
+    expect(totals).toStrictEqual([3, 3]);
   });
 });
 
@@ -182,4 +277,35 @@ describe("configuration", () => {
 
     expect(result.resources.map(({ rowCount }) => rowCount)).toStrictEqual([1, 1]);
   });
+
+  it.each([
+    ["next-url", { type: "next-url", path: "next" }, { items: [{ id: 1 }], next: "http://[" }, {}],
+    ["auto", { type: "auto" }, { items: [{ id: 1 }], next: "http://[" }, {}],
+    [
+      "link-header",
+      { type: "link-header" },
+      { items: [{ id: 1 }] },
+      { link: '<http://[>; rel="next"' },
+    ],
+  ] as const)(
+    "reports an invalid %s link as broken pagination data",
+    async (_name, paginator, body, headers) => {
+      server.use(http.get(`${API}/things`, () => HttpResponse.json(body, { headers })));
+
+      const error = await runErrorOf(
+        createPipeline({ name: "links", destination: memory() }).run(
+          restApi({
+            name: "api",
+            client: { baseUrl: API },
+            resources: [
+              { name: "things", endpoint: { path: "things", dataPath: "items", paginator } },
+            ],
+          }),
+        ),
+      );
+
+      expect([error.kind, error.retryable]).toStrictEqual(["data", false]);
+      expect(error.message).toContain("is not a valid URL");
+    },
+  );
 });

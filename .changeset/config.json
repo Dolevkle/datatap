@@ -1,8 +1,18 @@
 {
   "$schema": "https://unpkg.com/@changesets/config@4/schema.json",
-  "changelog": ["@changesets/changelog-github", { "repo": "Dolevkle/datatap" }],
+  "changelog": [
+    "@changesets/changelog-github",
+    {
+      "repo": "Dolevkle/datatap"
+    }
+  ],
   "commit": false,
-  "fixed": [],
+  "fixed": [
+    [
+      "datatap",
+      "@datatap/*"
+    ]
+  ],
   "linked": [],
   "access": "public",
   "baseBranch": "main",

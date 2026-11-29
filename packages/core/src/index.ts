@@ -6,9 +6,13 @@ export type {
   SchemaChange,
 } from "./destination.ts";
 export type { LoadResult } from "./engine/run.ts";
-export type { ResourceLoad } from "./engine/load.ts";
+export type { LoadedResource, ResourceOutcome } from "./outcomes.ts";
+export type { ProgressEvent } from "./engine/progress.ts";
 export { DataError, DestinationError, ExtractError, StateError } from "./errors.ts";
-export type { PipelineError } from "./errors.ts";
+export { CancelledError, RunError } from "./run-error.ts";
+export type { PipelineError } from "./run-error.ts";
+export { isRetryableKind } from "./failure.ts";
+export type { FailureKind } from "./failure.ts";
 export { memory } from "./memory.ts";
 export type { MemoryDestination } from "./memory.ts";
 export { createPipeline } from "./pipeline.ts";
@@ -18,7 +22,7 @@ export { defineSource } from "./source.ts";
 export type { PrimaryKey, WriteOptions } from "./writes.ts";
 export type { Source } from "./source.ts";
 export type {
-  CursorValue,
+  IncrementalValue,
   Resource,
   ResourceContext,
   ResourceItems,

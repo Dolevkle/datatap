@@ -12,7 +12,7 @@ const issues = defineResource({ name: "issues", primaryKey: "id", load: () => []
 
 const merged = defineResource({
   name: "issues",
-  writeDisposition: "merge",
+  write: "merge",
   primaryKey: "id",
   load: () => [],
 });

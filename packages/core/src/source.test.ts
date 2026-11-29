@@ -36,7 +36,7 @@ describe("defineResource", () => {
 
     expect(issues).toMatchObject({
       tableName: "open_issues",
-      writeDisposition: "append",
+      write: "append",
       primaryKey: [],
       incremental: undefined,
     });

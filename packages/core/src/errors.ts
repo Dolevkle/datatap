@@ -1,25 +1,39 @@
-import { Predicate, Schema } from "effect";
+import { Schema } from "effect";
 
-/** A resource's `load` function threw or its iterator failed. */
+import { FailureKind, isRetryableKind } from "./failure.ts";
+
 export class ExtractError extends Schema.TaggedError<
   ExtractError,
   { readonly brand: unique symbol }
 >()("ExtractError", {
   resource: Schema.String,
   message: Schema.String,
+  kind: FailureKind,
+  hint: Schema.optional(Schema.String),
   cause: Schema.Defect(),
-}) {}
+}) {
+  get retryable() {
+    return isRetryableKind(this.kind);
+  }
+}
 
-/** A resource yielded data that cannot be loaded, such as a record without its primary key. */
 export class DataError extends Schema.TaggedError<DataError, { readonly brand: unique symbol }>()(
   "DataError",
   {
     resource: Schema.String,
     message: Schema.String,
+    hint: Schema.optional(Schema.String),
   },
-) {}
+) {
+  get kind(): FailureKind {
+    return "data";
+  }
 
-/** The destination failed to connect, write or commit. */
+  get retryable() {
+    return isRetryableKind(this.kind);
+  }
+}
+
 export class DestinationError extends Schema.TaggedError<
   DestinationError,
   { readonly brand: unique symbol }
@@ -27,21 +41,29 @@ export class DestinationError extends Schema.TaggedError<
   destination: Schema.String,
   operation: Schema.String,
   message: Schema.String,
+  kind: FailureKind,
+  hint: Schema.optional(Schema.String),
   cause: Schema.Defect(),
-}) {}
+}) {
+  get retryable() {
+    return isRetryableKind(this.kind);
+  }
+}
 
-/** The stored pipeline state could not be read. */
 export class StateError extends Schema.TaggedError<StateError, { readonly brand: unique symbol }>()(
   "StateError",
   {
     pipeline: Schema.String,
     message: Schema.String,
+    hint: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
-) {}
+) {
+  get kind(): FailureKind {
+    return "data";
+  }
 
-/** Every error a pipeline run can reject with. Switch on `_tag` to tell them apart. */
-export type PipelineError = ExtractError | DataError | DestinationError | StateError;
-
-export const describeCause = (cause: unknown) =>
-  Predicate.isError(cause) ? cause.message : String(cause);
+  get retryable() {
+    return isRetryableKind(this.kind);
+  }
+}

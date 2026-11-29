@@ -40,7 +40,7 @@ describe("sqlite destination", () => {
     let run = 0;
     const tickets = defineResource({
       name: "tickets",
-      writeDisposition: "merge",
+      write: "merge",
       primaryKey: "id",
       load: () => {
         run += 1;
@@ -68,7 +68,7 @@ describe("sqlite destination", () => {
     let run = 0;
     const plans = defineResource({
       name: "plans",
-      writeDisposition: "replace",
+      write: "replace",
       load: () => {
         run += 1;
 
@@ -86,7 +86,7 @@ describe("sqlite destination", () => {
     const seen: Array<unknown> = [];
     const events = defineResource({
       name: "events",
-      incremental: { cursor: "at" },
+      incremental: { field: "at" },
       load: ({ lastValue }) => {
         seen.push(lastValue);
 
@@ -115,7 +115,7 @@ describe("sqlite destination", () => {
 
     await expect(
       createPipeline({ name: "broken", destination: sqlite({ database }) }).run(broken),
-    ).rejects.toMatchObject({ _tag: "ExtractError" });
+    ).rejects.toMatchObject({ _tag: "RunError", cause: { _tag: "ExtractError" } });
     expect(select("SELECT name FROM sqlite_master WHERE name = 'broken'")).toStrictEqual([]);
     expect(select("SELECT * FROM _datatap_state")).toStrictEqual([]);
   });

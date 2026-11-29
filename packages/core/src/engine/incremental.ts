@@ -1,12 +1,12 @@
 import { Predicate } from "effect";
 
-import type { CursorValue, Resource } from "../resource.ts";
+import type { IncrementalValue, Resource } from "../resource.ts";
 import type { DataRecord } from "../schema/types.ts";
 import { canonicalJson, fingerprint } from "./fingerprint.ts";
 
 export interface IncrementalState {
   readonly cursor: string;
-  readonly lastValue: CursorValue;
+  readonly lastValue: IncrementalValue;
   readonly boundary: ReadonlyArray<string>;
 }
 
@@ -16,13 +16,13 @@ type Admission =
   | { readonly kind: "invalid"; readonly message: string };
 
 export interface CursorTracker {
-  readonly lastValue: CursorValue | undefined;
+  readonly lastValue: IncrementalValue | undefined;
   readonly admit: (record: DataRecord) => Admission;
   readonly state: () => IncrementalState | undefined;
 }
 
 interface Boundary {
-  readonly value: CursorValue;
+  readonly value: IncrementalValue;
   readonly keys: Set<string>;
 }
 
@@ -38,7 +38,7 @@ const readPath = (record: DataRecord, path: string) => {
   );
 };
 
-const toCursorValue = (value: unknown): CursorValue | undefined => {
+const toIncrementalValue = (value: unknown): IncrementalValue | undefined => {
   if (Predicate.isString(value)) {
     return value;
   }
@@ -54,7 +54,7 @@ const toCursorValue = (value: unknown): CursorValue | undefined => {
   return undefined;
 };
 
-const compare = (left: CursorValue, right: CursorValue) => {
+const compare = (left: IncrementalValue, right: IncrementalValue) => {
   if (typeof left !== typeof right) {
     return undefined;
   }
@@ -70,13 +70,13 @@ const startingBoundary = (
   incremental: NonNullable<Resource["incremental"]>,
   stored: IncrementalState | undefined,
 ): Boundary | undefined => {
-  if (stored?.cursor === incremental.cursor) {
+  if (stored?.cursor === incremental.field) {
     return { value: stored.lastValue, keys: new Set(stored.boundary) };
   }
 
-  return incremental.initialValue === undefined
+  return incremental.start === undefined
     ? undefined
-    : { value: incremental.initialValue, keys: new Set() };
+    : { value: incremental.start, keys: new Set() };
 };
 
 export const makeCursorTracker = (
@@ -97,18 +97,18 @@ export const makeCursorTracker = (
       ? canonicalJson(resource.primaryKey.map((key) => readPath(record, key)))
       : fingerprint(record);
 
-  const mismatch = (value: CursorValue, other: CursorValue): Admission => ({
+  const mismatch = (value: IncrementalValue, other: IncrementalValue): Admission => ({
     kind: "invalid",
-    message: `Cursor "${incremental.cursor}" mixes ${typeof value} and ${typeof other} values.`,
+    message: `Incremental field "${incremental.field}" mixes ${typeof value} and ${typeof other} values.`,
   });
 
   const admit = (record: DataRecord): Admission => {
-    const value = toCursorValue(readPath(record, incremental.cursor));
+    const value = toIncrementalValue(readPath(record, incremental.field));
 
     if (value === undefined) {
       return {
         kind: "invalid",
-        message: `A record has no usable cursor "${incremental.cursor}". Cursors must be strings, finite numbers or valid Dates.`,
+        message: `A record has no usable value in incremental field "${incremental.field}". It must be a string, a finite number or a valid Date.`,
       };
     }
 
@@ -158,6 +158,6 @@ export const makeCursorTracker = (
     state: () =>
       high === undefined
         ? undefined
-        : { cursor: incremental.cursor, lastValue: high.value, boundary: [...high.keys] },
+        : { cursor: incremental.field, lastValue: high.value, boundary: [...high.keys] },
   };
 };

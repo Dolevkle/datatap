@@ -93,9 +93,9 @@ describe("postgres destination", () => {
     let run = 0;
     const tickets = defineResource({
       name: "tickets",
-      writeDisposition: "merge",
+      write: "merge",
       primaryKey: "id",
-      incremental: { cursor: "updated_at" },
+      incremental: { field: "updated_at" },
       load: ({ lastValue }) => {
         seen.push(lastValue);
         run += 1;
@@ -130,7 +130,7 @@ describe("postgres destination", () => {
     let run = 0;
     const plans = defineResource({
       name: "plans",
-      writeDisposition: "replace",
+      write: "replace",
       load: () => {
         run += 1;
 
@@ -166,8 +166,9 @@ describe("postgres destination", () => {
         destination: postgres({ connectionString: databaseUrl, schema }),
       }).run(broken),
     ).rejects.toMatchObject({
-      _tag: "ExtractError",
+      _tag: "RunError",
       message: 'Resource "broken" failed: upstream timeout',
+      cause: { _tag: "ExtractError" },
     });
     expect(
       await select(
@@ -183,7 +184,7 @@ describe("postgres destination", () => {
     const field = "a_very_long_field_name_that_goes_well_beyond_the_postgres_identifier_limit";
     const records = defineResource({
       name: "records",
-      writeDisposition: "merge",
+      write: "merge",
       primaryKey: "id",
       load: () => [{ id: 1, [field]: "first" }],
     });

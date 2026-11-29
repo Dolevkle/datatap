@@ -8,15 +8,19 @@ Tap into any data source from TypeScript. datatap pulls data from APIs, database
 
 ## Quick start
 
+```sh
+npm install datatap
+```
+
 ```ts
-import { createPipeline, defineResource } from "@datatap/core";
-import { sqlite } from "@datatap/sqlite";
+import { createPipeline, defineResource } from "datatap";
+import { sqlite } from "datatap/sqlite";
 
 const issues = defineResource({
   name: "issues",
-  writeDisposition: "merge",
+  write: "merge",
   primaryKey: "id",
-  incremental: { cursor: "updated_at", initialValue: "2026-01-01T00:00:00Z" },
+  incremental: { field: "updated_at", start: "2026-01-01T00:00:00Z" },
   async *load({ lastValue, signal }) {
     const response = await fetch(`https://api.example.com/issues?since=${lastValue}`, { signal });
 
@@ -28,12 +32,12 @@ const pipeline = createPipeline({ name: "example", destination: sqlite({ path: "
 const result = await pipeline.run(issues);
 ```
 
-Or describe a REST API and let `@datatap/rest` handle pagination, auth, retries and the cursor:
+Or describe a REST API and let `datatap/rest` handle pagination, auth, retries and the incremental parameter:
 
 ```ts
-import { createPipeline } from "@datatap/core";
-import { restApi } from "@datatap/rest";
-import { sqlite } from "@datatap/sqlite";
+import { createPipeline } from "datatap";
+import { restApi } from "datatap/rest";
+import { postgres } from "datatap/postgres";
 
 const github = restApi({
   name: "github",
@@ -45,21 +49,90 @@ const github = restApi({
   resources: [
     {
       name: "issues",
-      writeDisposition: "merge",
+      write: "merge",
       primaryKey: "id",
       endpoint: { path: "issues", params: { state: "all", per_page: 100 } },
-      incremental: { cursor: "updated_at", param: "since", initialValue: "2026-01-01T00:00:00Z" },
+      incremental: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00Z" },
     },
     "pulls",
   ],
 });
 
-await createPipeline({ name: "github", destination: sqlite({ path: "data.db" }) }).run(github);
+const pipeline = createPipeline({
+  name: "github",
+  destination: postgres({ connectionString: process.env.DATABASE_URL ?? "" }),
+});
+
+await pipeline.run(github, {
+  onProgress: (event) => console.log(event),
+});
 ```
 
-The first run creates an `issues` table with columns inferred from the data. Each later run fetches only records changed since the stored cursor, upserts them by `id`, and adds columns for any new fields. Rows, schema and cursor are committed together, so a failed run changes nothing.
+The first run creates an `issues` table with columns inferred from the data. Each later run fetches only records whose `updated_at` is newer than the last one loaded, upserts them by `id`, and adds columns for any new fields. Rows, schema and the incremental value are committed together, so a failed run changes nothing. Pass `{ fullRefresh: true }` to `run` to reload everything from `start`.
 
-See [examples/](examples/) for runnable programs against GitHub, PokéAPI, DummyJSON and a local CSV file, and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
+| Option on a resource            | Meaning                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------ |
+| `write: "append"` (default)     | Insert every record.                                                           |
+| `write: "replace"`              | Empty the table, then load.                                                    |
+| `write: "merge"`                | Insert new records and update existing ones by `primaryKey`.                   |
+| `incremental: { field, start }` | Load only records whose `field` grew since the last run, beginning at `start`. |
+
+## When a run fails
+
+`run` rejects with a `RunError`. It says what went wrong, whether a later run can succeed, and what already loaded:
+
+```ts
+import { RunError } from "datatap";
+
+try {
+  await pipeline.run(github, {
+    onProgress: (event) => {
+      if (event.kind === "batch-loaded" && event.estimatedTotal !== undefined) {
+        console.log(`${event.resource}: ${event.totalRows} of ~${event.estimatedTotal}`);
+      }
+    },
+  });
+} catch (error) {
+  if (!(error instanceof RunError)) throw error;
+
+  for (const resource of error.resources) {
+    console.log(resource.resource, resource.status);
+  }
+
+  if (error.retryable) {
+    scheduleRetry();
+  } else {
+    alertSomeone(error.message, error.hint);
+  }
+}
+```
+
+`error.resources` lists every resource in the run, in order. `loaded` resources are committed and stay loaded, with their row counts and the run's `loadId`. The `failed` resource was rolled back. `skipped` resources did not start. `error.cause` is the underlying `ExtractError`, `DataError`, `DestinationError`, `StateError` or `CancelledError`, and each of those carries the same `kind`, `retryable` and `hint`. Aborting the run's `signal` also rejects with a `RunError`: the resource in progress is `failed` and rolled back.
+
+| `kind`       | Meaning                                                                                                                                                                                   | `retryable` |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `auth`       | The API rejected the credentials (401, 403).                                                                                                                                              | `false`     |
+| `rate-limit` | The API kept answering 429 after every retry.                                                                                                                                             | `true`      |
+| `transient`  | An API network failure, timeout or 5xx that lasted through every retry in `datatap/rest`.                                                                                                 | `true`      |
+| `cancelled`  | The run's `signal` was aborted.                                                                                                                                                           | `true`      |
+| `data`       | The data or the request is wrong: an invalid record, malformed JSON, broken pagination, other 4xx.                                                                                        | `false`     |
+| `unknown`    | Your `load` function threw an unclassified error, or the destination failed. `datatap/sqlite` and `datatap/postgres` do not classify their errors yet, so a database outage is `unknown`. | `false`     |
+
+`retryable` means a later run can succeed without a change on your side. `datatap/rest` has already retried inside the run. A custom `load` function can classify its own errors by throwing an error with a `kind` and an optional `hint`, and can report a total with `setEstimatedTotal(count)` from its context. `datatap/rest` reports one when an `offset` paginator has a `totalPath`.
+
+`onProgress` also receives `{ kind: "resource-failed", resource, error }` before `run` rejects.
+
+## Guarantees and limits
+
+- **All or nothing per resource.** A resource's rows, schema changes and incremental value commit in one transaction. If a run fails or is cancelled, that resource's changes are rolled back and the next run starts from the last committed value. Resources that finished earlier in the run stay committed.
+- **No duplicates, no gaps** for records whose incremental `field` only grows. Records that sit exactly on the last loaded value are remembered, so an API that resends them on the next run (an inclusive `since=`) does not create duplicates.
+- **Bounded memory.** Records are pulled from `load` one batch at a time (`batchSize`, 1,000 by default), so a large source does not have to fit in memory.
+- **Long transactions.** A resource's transaction stays open while its data is extracted. On SQLite that holds the write lock for the whole run; on Postgres it is one long transaction.
+- **Deletes are not detected.** A record deleted at the source stays in your table with `append` and `merge`. Use `write: "replace"` or `fullRefresh` for sources where deletions matter.
+- **One resource at a time.** Resources in a run load one after another.
+- **Nested arrays stay JSON.** They are stored as `json` or `jsonb` columns, not as child tables.
+
+See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON and a local CSV file, and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
 
 ## Development
 

@@ -95,7 +95,11 @@ export default defineConfig({
       "vitest/valid-expect": "error",
       "vitest/no-conditional-tests": "error",
 
-      "landmines/no-comments": ["error", { publicApi: ["/packages/[^/]+/src/"] }],
+      "landmines/no-comments": ["error", { publicApi: [], allow: [] }],
+      "typescript/ban-ts-comment": [
+        "error",
+        { "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true, "ts-check": true },
+      ],
       "landmines/package-scripts": ["error", { names: ["knip", "sherif", "changeset"] }],
     },
     overrides: [

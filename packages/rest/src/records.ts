@@ -4,7 +4,7 @@ import { RestClient } from "./client.ts";
 import { PaginationError, ResponseError } from "./errors.ts";
 import { selectRecords } from "./json.ts";
 import type { JsonObject, MappedRecord } from "./json.ts";
-import { firstPage, nextPage } from "./pagination.ts";
+import { estimatedTotalOf, firstPage, nextPage } from "./pagination.ts";
 import type { Paginator } from "./pagination.ts";
 
 export interface ResolvedEndpoint {
@@ -27,7 +27,11 @@ const applyMap = (
         return mapped === undefined ? [] : [mapped];
       });
 
-export const streamRecords = (endpoint: ResolvedEndpoint, signal: AbortSignal | undefined) =>
+export const streamRecords = (
+  endpoint: ResolvedEndpoint,
+  signal: AbortSignal | undefined,
+  setEstimatedTotal: (count: number) => void,
+) =>
   Stream.suspend(() => {
     const visited = new Set<string>();
 
@@ -47,12 +51,18 @@ export const streamRecords = (endpoint: ResolvedEndpoint, signal: AbortSignal | 
         });
       }
 
-      const next = nextPage(endpoint.paginator, {
+      const page = {
         url,
         headers: response.headers,
         body: response.body,
         recordCount: selection.records.length,
-      });
+      };
+      const next = nextPage(endpoint.paginator, page);
+      const estimatedTotal = estimatedTotalOf(endpoint.paginator, page);
+
+      if (estimatedTotal !== undefined) {
+        setEstimatedTotal(estimatedTotal);
+      }
 
       if (next.kind === "invalid") {
         return yield* new PaginationError({
@@ -68,12 +78,12 @@ export const streamRecords = (endpoint: ResolvedEndpoint, signal: AbortSignal | 
         });
       }
 
-      const page = [
+      const result = [
         applyMap(selection.records, endpoint.map),
         next.kind === "next" ? Option.some(next.url) : Option.none<URL>(),
       ] as const;
 
-      return page;
+      return result;
     });
 
     return Stream.paginate(firstPage(endpoint.paginator, endpoint.url), fetchPage);

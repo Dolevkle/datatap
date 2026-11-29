@@ -21,7 +21,7 @@ vpx examples/github-issues.ts facebook/react react.db
 
 Start from the example closest to your source:
 
-- **A REST API:** copy `github-issues.ts` and change `baseUrl`, the paginator and the resources. See the `Paginator` type in `@datatap/rest` for the supported styles.
+- **A REST API:** copy `github-issues.ts` and change `baseUrl`, the paginator and the resources. See the `Paginator` type in `datatap/rest` for the supported styles.
 - **Anything else** (a file, a queue, a database, an SDK): copy `csv-orders.ts`. Yield records or arrays of records from `load`, and datatap handles the table, the schema and the cursor.
 
 When you use `map`, keep the `primaryKey` and incremental `cursor` fields in the records it returns.

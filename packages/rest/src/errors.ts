@@ -1,12 +1,17 @@
+import type { FailureKind } from "@datatap/core";
 import { Schema } from "effect";
 
-/** The request never got a response: DNS, TLS, connection reset or a timeout. Retried. */
+import { failureKindOfStatus, hintForStatus } from "./timing.ts";
+
 export class RequestError extends Schema.TaggedError<
   RequestError,
   { readonly brand: unique symbol }
->()("RequestError", { url: Schema.String, message: Schema.String, cause: Schema.Defect() }) {}
+>()("RequestError", { url: Schema.String, message: Schema.String, cause: Schema.Defect() }) {
+  get kind(): FailureKind {
+    return "transient";
+  }
+}
 
-/** The server answered with an error status. 408, 429 and 5xx are retried, others fail at once. */
 export class HttpError extends Schema.TaggedError<HttpError, { readonly brand: unique symbol }>()(
   "HttpError",
   {
@@ -15,19 +20,32 @@ export class HttpError extends Schema.TaggedError<HttpError, { readonly brand: u
     message: Schema.String,
     retryAfterMs: Schema.UndefinedOr(Schema.Finite),
   },
-) {}
+) {
+  get kind() {
+    return failureKindOfStatus(this.status);
+  }
 
-/** The response was not JSON, or its records were not where `dataPath` said. */
+  get hint() {
+    return hintForStatus(this.status);
+  }
+}
+
 export class ResponseError extends Schema.TaggedError<
   ResponseError,
   { readonly brand: unique symbol }
->()("ResponseError", { url: Schema.String, message: Schema.String, cause: Schema.Defect() }) {}
+>()("ResponseError", { url: Schema.String, message: Schema.String, cause: Schema.Defect() }) {
+  get kind(): FailureKind {
+    return "data";
+  }
+}
 
-/** The paginator could not read the next page, or would request a page it already fetched. */
 export class PaginationError extends Schema.TaggedError<
   PaginationError,
   { readonly brand: unique symbol }
->()("PaginationError", { url: Schema.String, message: Schema.String }) {}
+>()("PaginationError", { url: Schema.String, message: Schema.String }) {
+  get kind(): FailureKind {
+    return "data";
+  }
+}
 
-/** Every error the REST source can raise. A pipeline run wraps it in an `ExtractError`. */
 export type RestError = RequestError | HttpError | ResponseError | PaginationError;
