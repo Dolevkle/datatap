@@ -1,5 +1,6 @@
 packages:
   - packages/*
+  - examples
 
 catalogMode: strict
 savePrefix: ""
@@ -23,6 +24,7 @@ catalog:
   typescript: 7.0.2
   effect: 4.1.7
   "@effect/vitest": 4.1.7
+  msw: 3.0.8
 
 overrides:
   vite@*: "catalog:"
