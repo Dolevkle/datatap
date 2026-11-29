@@ -6,6 +6,7 @@
       "project": ["src/**/*.ts"]
     }
   },
+  "ignore": [".agents/**"],
   "ignoreDependencies": ["@effect/language-service", "@arethetypeswrong/core", "publint"],
   "treatConfigHintsAsErrors": true
 }

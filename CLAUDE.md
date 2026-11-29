@@ -23,6 +23,13 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 
 Run all of these and make them pass before saying a change is finished: `vp check`, `vp test`, `vp run knip`. CI runs the same commands, plus tests on Node 22, 24 and 26 and a package build.
 
+## Project skills
+
+Two required skills live in `.agents/skills`, which Codex and other agents read. Each one is symlinked into `.claude/skills` for Claude Code. They are copied from [obra/superpowers](https://github.com/obra/superpowers) at commit `22f0b46` (MIT, see `.agents/skills/LICENSE-superpowers`). To add a shared skill, put its folder in `.agents/skills/<name>` and run `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A Claude-only skill can go directly in `.claude/skills`.
+
+- `verification-before-completion`: before claiming anything is done, fixed or passing, run the command that proves it and read the output. Here that means `vp check`, `vp test` and `vp run knip`.
+- `systematic-debugging`: for any bug or failing test, find the root cause before changing code. In this repo the lint rules win over its supporting docs: run tests with `vp test`, and await real signals or use `TestClock` instead of polling with timeouts.
+
 ## Rules
 
 The linters enforce most of these, and each error message says what to do instead. Fix the code; do not silence the rule.
