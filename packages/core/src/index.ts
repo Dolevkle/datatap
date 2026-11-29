@@ -5,6 +5,13 @@ export type {
   Row,
   SchemaChange,
 } from "./destination.ts";
+export type {
+  DatabaseColumn,
+  DatabaseSchema,
+  DatabaseTable,
+  Dialect,
+  DriverType,
+} from "./database-schema.ts";
 export type { LoadResult } from "./engine/run.ts";
 export type { LoadedResource, ResourceOutcome } from "./outcomes.ts";
 export type { ProgressEvent } from "./engine/progress.ts";

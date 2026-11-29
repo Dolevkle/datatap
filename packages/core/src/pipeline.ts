@@ -1,9 +1,11 @@
 import { Effect, Layer } from "effect";
 
+import type { DatabaseSchema } from "./database-schema.ts";
 import type { Destination } from "./destination.ts";
 import { DestinationClient } from "./engine/client.ts";
 import { makeLoadId, runFailed, runPipeline } from "./engine/run.ts";
 import type { LoadResult } from "./engine/run.ts";
+import { describeSchema } from "./engine/schema.ts";
 import { Progress } from "./engine/progress.ts";
 import type { ProgressEvent } from "./engine/progress.ts";
 import type { Resource } from "./resource.ts";
@@ -27,6 +29,7 @@ export type RunTarget = Source | Resource | ReadonlyArray<Resource>;
 export interface Pipeline {
   readonly name: string;
   readonly run: (target: RunTarget, options?: RunOptions) => Promise<LoadResult>;
+  readonly schema: () => Promise<DatabaseSchema>;
 }
 
 const DEFAULT_BATCH_SIZE = 1000;
@@ -73,5 +76,9 @@ export const createPipeline = (options: PipelineOptions): Pipeline => {
 
       return Effect.runPromise(program);
     },
+    schema: () =>
+      Effect.runPromise(
+        describeSchema(options.name, options.destination).pipe(Effect.provide(destination)),
+      ),
   };
 };

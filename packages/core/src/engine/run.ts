@@ -42,7 +42,7 @@ export const runFailed = (
 
 const EMPTY_STATE: StoredState = { version: 1, tables: {}, resources: {} };
 
-const decodeState = (pipeline: string, stored: string | undefined) =>
+export const decodeState = (pipeline: string, stored: string | undefined) =>
   stored === undefined
     ? Effect.succeed(EMPTY_STATE)
     : Schema.decodeEffect(StateJson)(stored).pipe(

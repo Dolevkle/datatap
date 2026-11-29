@@ -1,3 +1,4 @@
+import type { DatabaseSchema } from "./database-schema.ts";
 import type { SchemaChange as SchemaChangeSchema } from "./outcomes.ts";
 import type { TableSchema } from "./schema/types.ts";
 
@@ -24,4 +25,5 @@ export interface DestinationConnection {
 export interface Destination {
   readonly name: string;
   readonly connect: () => Promise<DestinationConnection>;
+  readonly describe?: (tables: ReadonlyArray<TableSchema>) => DatabaseSchema;
 }
