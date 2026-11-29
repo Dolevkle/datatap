@@ -21,6 +21,7 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 | Install                                | `vp install`                                      |
 | Format, lint and type check            | `vp check` (`vp check --fix` to autofix)          |
 | Test                                   | `vp test` (`vp test --coverage` for the 80% gate) |
+| Test only what changed since last run  | `vp test --since-last-run`                        |
 | Dead code and unused dependencies      | `vp run knip`                                     |
 | Monorepo `package.json` consistency    | `vp run sherif`                                   |
 | Build packages (runs publint and attw) | `vp run -r build`                                 |
@@ -28,7 +29,9 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 
 ## Definition of done
 
-Run all of these and make them pass before saying a change is finished: `vp check`, `vp test`, `vp run knip`. CI runs the same commands, plus tests on Node 22, 24 and 26 and a package build.
+While you work, run `vp test --since-last-run` after each change. It reruns only the test files whose imports, setup files or snapshots changed since their last run, plus any file that failed last time. Its state lives in `node_modules/.vite/vitest`, and the first run covers everything.
+
+Run all of these and make them pass before saying a change is finished: `vp check`, `vp test`, `vp run knip`. The full `vp test` is required here: `--since-last-run` is for the inner loop, not for sign-off. CI runs the same commands, plus tests on Node 22, 24 and 26 and a package build.
 
 ## Project skills
 
