@@ -28,6 +28,24 @@ describe("flattenFields", () => {
     });
   });
 
+  it("detects ISO 8601 timestamps with a time zone in strings", () => {
+    expect(
+      flatten({
+        utc: "2026-01-02T03:04:05Z",
+        offset: "2026-01-02 03:04:05.123+02:00",
+        dateOnly: "2026-01-02",
+        noZone: "2026-01-02T03:04:05",
+        impossible: "2026-13-45T03:04:05Z",
+      }),
+    ).toStrictEqual({
+      utc: { kind: "value", type: "timestamp", value: "2026-01-02T03:04:05Z" },
+      offset: { kind: "value", type: "timestamp", value: "2026-01-02 03:04:05.123+02:00" },
+      date_only: { kind: "value", type: "text", value: "2026-01-02" },
+      no_zone: { kind: "value", type: "text", value: "2026-01-02T03:04:05" },
+      impossible: { kind: "value", type: "text", value: "2026-13-45T03:04:05Z" },
+    });
+  });
+
   it("stores dates as ISO timestamps", () => {
     expect(flatten({ at: new Date("2026-01-02T03:04:05.000Z") })).toStrictEqual({
       at: { kind: "value", type: "timestamp", value: "2026-01-02T03:04:05.000Z" },

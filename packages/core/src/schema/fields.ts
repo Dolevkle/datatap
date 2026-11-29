@@ -15,6 +15,14 @@ const MAX_NESTING_DEPTH = 5;
 
 const NULL_FIELD: Field = { kind: "null" };
 
+const ISO_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
+
+const classifyString = (value: string): Field =>
+  ISO_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value))
+    ? { kind: "value", type: "timestamp", value }
+    : { kind: "value", type: "text", value };
+
 const toJson = (value: unknown): Field => {
   try {
     return {
@@ -48,7 +56,7 @@ const classify = (value: unknown): Field => {
   }
 
   if (Predicate.isString(value)) {
-    return { kind: "value", type: "text", value };
+    return classifyString(value);
   }
 
   if (Predicate.isBoolean(value)) {

@@ -25,6 +25,9 @@ catalog:
   effect: 4.1.7
   "@effect/vitest": 4.1.7
   msw: 3.0.8
+  pg: 8.23.1
+  "@testcontainers/postgresql": 12.2.2
+  "@types/pg": 8.23.1
 
 overrides:
   vite@*: "catalog:"
@@ -33,3 +36,9 @@ overrides:
 permissions:
   "@cloudflare/oxlint-config":
     skills: false
+  cpu-features:
+    build: false
+  protobufjs:
+    build: false
+  ssh2:
+    build: false
