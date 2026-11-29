@@ -8,7 +8,7 @@
       "entry": ["*.ts"]
     }
   },
-  "ignore": [".agents/**"],
+  "ignore": [".agents/**", "examples/generated/**"],
   "ignoreDependencies": ["@effect/language-service", "@arethetypeswrong/core", "publint"],
   "treatConfigHintsAsErrors": true
 }
