@@ -17,9 +17,9 @@ describe("SQL generation", () => {
     expect(quote('we"ird')).toBe('"we""ird"');
   });
 
-  it("adds a primary key constraint only to merge tables", () => {
+  it("adds a non-null primary key only to merge tables", () => {
     expect(createTableSql(events)).toBe(
-      'CREATE TABLE "events" ("id" INTEGER, "done" INTEGER, PRIMARY KEY ("id"))',
+      'CREATE TABLE "events" ("id" INTEGER NOT NULL, "done" INTEGER, PRIMARY KEY ("id"))',
     );
     expect(createTableSql({ ...events, writeDisposition: "append" })).toBe(
       'CREATE TABLE "events" ("id" INTEGER, "done" INTEGER)',
@@ -54,5 +54,20 @@ describe("SQL generation", () => {
     expect(toSqlValues(events, { done: true, id: 3 })).toStrictEqual([3, 1]);
     expect(toSqlValues(events, { id: 4, done: false })).toStrictEqual([4, 0]);
     expect(toSqlValues(events, { id: 5 })).toStrictEqual([5, null]);
+  });
+
+  it("stores timestamps in UTC and keeps text verbatim", () => {
+    const logs: TableSchema = {
+      name: "logs",
+      writeDisposition: "append",
+      columns: [
+        { name: "at", type: "timestamp", primaryKey: false },
+        { name: "note", type: "text", primaryKey: false },
+      ],
+    };
+
+    expect(
+      toSqlValues(logs, { at: "2026-01-02T03:04:05+02:00", note: "2026-01-02T03:04:05+02:00" }),
+    ).toStrictEqual(["2026-01-02T01:04:05.000000Z", "2026-01-02T03:04:05+02:00"]);
   });
 });

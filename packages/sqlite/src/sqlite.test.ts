@@ -63,6 +63,75 @@ describe("sqlite destination", () => {
     ]);
   });
 
+  it("rejects a NULL primary key in merge tables", async () => {
+    const tags = defineResource({
+      name: "tags",
+      write: "merge",
+      primaryKey: "slug",
+      load: () => [{ slug: "a" }],
+    });
+
+    await createPipeline({ name: "tags", destination: sqlite({ database }) }).run(tags);
+
+    expect(() => database.exec("INSERT INTO tags (slug) VALUES (NULL)")).toThrow(
+      /NOT NULL constraint failed: tags\.slug/,
+    );
+  });
+
+  it("orders timestamps with different UTC offsets chronologically", async () => {
+    const events = defineResource({
+      name: "events",
+      load: () => [
+        { id: 1, at: "2026-01-02T03:04:05+02:00" },
+        { id: 2, at: "2026-01-02T02:00:00Z" },
+        { id: 3, at: "2026-01-01T21:30:00-05:00" },
+      ],
+    });
+
+    await createPipeline({ name: "events", destination: sqlite({ database }) }).run(events);
+
+    expect(select("SELECT id FROM events ORDER BY at")).toStrictEqual([
+      { id: 1 },
+      { id: 2 },
+      { id: 3 },
+    ]);
+  });
+
+  it("writes integer keys above 2^53 exactly", async () => {
+    const accounts = defineResource({
+      name: "accounts",
+      write: "merge",
+      primaryKey: "id",
+      load: () => [{ id: 9_007_199_254_740_993n }],
+    });
+
+    await createPipeline({ name: "accounts", destination: sqlite({ database }) }).run(accounts);
+
+    const statement = database.prepare("SELECT id FROM accounts");
+    statement.setReadBigInts(true);
+
+    expect(plain(statement.all())).toStrictEqual([{ id: 9_007_199_254_740_993n }]);
+  });
+
+  it("writes integer keys above 2^53 when the pipeline already has state", async () => {
+    const pipeline = createPipeline({ name: "ledger", destination: sqlite({ database }) });
+    const first = defineResource({ name: "first", load: () => [{ id: 1 }] });
+    const accounts = defineResource({
+      name: "accounts",
+      write: "merge",
+      primaryKey: "id",
+      load: () => [{ id: 9_007_199_254_740_993n }],
+    });
+
+    await pipeline.run(first);
+    await pipeline.run(accounts);
+
+    const statement = database.prepare("SELECT id FROM accounts");
+    statement.setReadBigInts(true);
+
+    expect(plain(statement.all())).toStrictEqual([{ id: 9_007_199_254_740_993n }]);
+  });
+
   it("adds columns and replaces rows across runs", async () => {
     const pipeline = createPipeline({ name: "plans", destination: sqlite({ database }) });
     let run = 0;

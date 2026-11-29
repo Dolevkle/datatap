@@ -8,6 +8,8 @@ import type {
 } from "@datatap/core";
 import type { SQLInputValue } from "node:sqlite";
 
+import { toUtcTimestamp } from "./timestamp.ts";
+
 const SQLITE_TYPES = {
   text: { sqlType: "TEXT", driverType: "string" },
   bigint: { sqlType: "INTEGER", driverType: "number" },
@@ -25,6 +27,9 @@ export const quote = (identifier: string) => `"${identifier.replaceAll('"', '""'
 const definition = (column: ColumnSchema) =>
   `${quote(column.name)} ${SQLITE_TYPES[column.type].sqlType}`;
 
+const keyedDefinition = (column: ColumnSchema) =>
+  column.primaryKey ? `${definition(column)} NOT NULL` : definition(column);
+
 const keyColumns = (table: TableSchema) =>
   table.columns.filter((column) => column.primaryKey).map(({ name }) => quote(name));
 
@@ -33,8 +38,10 @@ const hasPrimaryKey = (table: TableSchema) =>
 
 export const createTableSql = (table: TableSchema) => {
   const keys = keyColumns(table);
-  const constraint = hasPrimaryKey(table) ? [`PRIMARY KEY (${keys.join(", ")})`] : [];
-  const parts = [...table.columns.map(definition), ...constraint];
+  const parts =
+    table.writeDisposition === "merge" && keys.length > 0
+      ? [...table.columns.map(keyedDefinition), `PRIMARY KEY (${keys.join(", ")})`]
+      : table.columns.map(definition);
 
   return `CREATE TABLE ${quote(table.name)} (${parts.join(", ")})`;
 };
@@ -59,11 +66,15 @@ export const writeRowsSql = (table: TableSchema, mode: "insert" | "upsert") => {
 };
 
 export const toSqlValues = (table: TableSchema, row: Row): Array<SQLInputValue> =>
-  table.columns.map(({ name }) => {
+  table.columns.map(({ name, type }) => {
     const value = row[name] ?? null;
 
     if (typeof value === "boolean") {
       return value ? 1 : 0;
+    }
+
+    if (type === "timestamp" && typeof value === "string") {
+      return toUtcTimestamp(value);
     }
 
     return value;

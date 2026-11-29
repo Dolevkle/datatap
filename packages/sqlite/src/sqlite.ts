@@ -23,13 +23,20 @@ const READ_STATE = `SELECT state FROM ${STATE_TABLE} WHERE pipeline_name = ?`;
 
 const WRITE_STATE = `INSERT INTO ${STATE_TABLE} (pipeline_name, state, updated_at) VALUES (?, ?, ?) ON CONFLICT (pipeline_name) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`;
 
+const prepareWrite = (database: DatabaseSync, sql: string) => {
+  const statement = database.prepare(sql);
+  statement.setReadBigInts(true);
+
+  return statement;
+};
+
 const writeRows = (
   database: DatabaseSync,
   table: TableSchema,
   rows: ReadonlyArray<Row>,
   mode: "insert" | "upsert",
 ) => {
-  const statement = database.prepare(writeRowsSql(table, mode));
+  const statement = prepareWrite(database, writeRowsSql(table, mode));
 
   for (const row of rows) {
     statement.run(...toSqlValues(table, row));
@@ -58,7 +65,7 @@ const transaction = (database: DatabaseSync): DestinationTransaction => ({
     writeRows(database, table, rows, "upsert");
   },
   writeState: async (pipeline, state) => {
-    database.prepare(WRITE_STATE).run(pipeline, state, new Date().toISOString());
+    prepareWrite(database, WRITE_STATE).run(pipeline, state, new Date().toISOString());
   },
   commit: async () => {
     database.exec("COMMIT");
