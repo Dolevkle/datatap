@@ -17,9 +17,9 @@ describe("SQL generation", () => {
     expect(quote('we"ird')).toBe('"we""ird"');
   });
 
-  it("adds a primary key constraint only to merge tables", () => {
+  it("adds a non-null primary key only to merge tables", () => {
     expect(createTableSql(events)).toBe(
-      'CREATE TABLE "events" ("id" INTEGER, "done" INTEGER, PRIMARY KEY ("id"))',
+      'CREATE TABLE "events" ("id" INTEGER NOT NULL, "done" INTEGER, PRIMARY KEY ("id"))',
     );
     expect(createTableSql({ ...events, writeDisposition: "append" })).toBe(
       'CREATE TABLE "events" ("id" INTEGER, "done" INTEGER)',

@@ -14,16 +14,18 @@ export const quote = (identifier: string) => `"${identifier.replaceAll('"', '""'
 
 const definition = (column: ColumnSchema) => `${quote(column.name)} ${SQLITE_TYPES[column.type]}`;
 
+const keyedDefinition = (column: ColumnSchema) =>
+  column.primaryKey ? `${definition(column)} NOT NULL` : definition(column);
+
 const keyColumns = (table: TableSchema) =>
   table.columns.filter((column) => column.primaryKey).map(({ name }) => quote(name));
 
 export const createTableSql = (table: TableSchema) => {
   const keys = keyColumns(table);
-  const constraint =
+  const parts =
     table.writeDisposition === "merge" && keys.length > 0
-      ? [`PRIMARY KEY (${keys.join(", ")})`]
-      : [];
-  const parts = [...table.columns.map(definition), ...constraint];
+      ? [...table.columns.map(keyedDefinition), `PRIMARY KEY (${keys.join(", ")})`]
+      : table.columns.map(definition);
 
   return `CREATE TABLE ${quote(table.name)} (${parts.join(", ")})`;
 };
