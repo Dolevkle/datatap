@@ -88,19 +88,17 @@ export const postgres = (options: PostgresOptions): Destination => ({
       }
     };
 
-    try {
-      await client.query(`CREATE SCHEMA IF NOT EXISTS ${quote(schema)}`);
-      await client.query(
-        `CREATE TABLE IF NOT EXISTS ${stateTable} (pipeline_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,
-      );
-    } catch (error) {
-      await close();
-
-      throw error;
-    }
-
     return {
       readState: async (pipeline) => {
+        const found = await client.query<{ readonly exists: boolean }>(
+          "SELECT to_regclass($1) IS NOT NULL AS exists",
+          [stateTable],
+        );
+
+        if (found.rows[0]?.exists !== true) {
+          return undefined;
+        }
+
         const result = await client.query<{ readonly state: string }>(
           `SELECT state::text AS state FROM ${stateTable} WHERE pipeline_name = $1`,
           [pipeline],
@@ -109,6 +107,10 @@ export const postgres = (options: PostgresOptions): Destination => ({
         return result.rows[0]?.state;
       },
       begin: async () => {
+        await client.query(`CREATE SCHEMA IF NOT EXISTS ${quote(schema)}`);
+        await client.query(
+          `CREATE TABLE IF NOT EXISTS ${stateTable} (pipeline_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,
+        );
         await client.query("BEGIN");
 
         return transaction(client, schema, stateTable);

@@ -1,4 +1,6 @@
-const MAX_IDENTIFIER_LENGTH = 63;
+const MAX_IDENTIFIER_BYTES = 63;
+
+const HASH_SUFFIX_BYTES = 9;
 
 const FNV_OFFSET = 0x81_1c_9d_c5;
 
@@ -14,9 +16,27 @@ const hash32 = (text: string) => {
   return (hash >>> 0).toString(16).padStart(8, "0");
 };
 
+const encoder = new TextEncoder();
+
+const byteLength = (text: string) => encoder.encode(text).length;
+
+const clipToBytes = (text: string, maxBytes: number) => {
+  let clipped = "";
+
+  for (const character of text) {
+    if (byteLength(clipped) + byteLength(character) > maxBytes) {
+      return clipped;
+    }
+
+    clipped += character;
+  }
+
+  return clipped;
+};
+
 export const identifier = (name: string) =>
-  name.length <= MAX_IDENTIFIER_LENGTH
+  byteLength(name) <= MAX_IDENTIFIER_BYTES
     ? name
-    : `${name.slice(0, MAX_IDENTIFIER_LENGTH - 9)}_${hash32(name)}`;
+    : `${clipToBytes(name, MAX_IDENTIFIER_BYTES - HASH_SUFFIX_BYTES)}_${hash32(name)}`;
 
 export const quote = (name: string) => `"${identifier(name).replaceAll('"', '""')}"`;

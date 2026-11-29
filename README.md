@@ -100,7 +100,7 @@ await writeFile("src/db/github-types.ts", rowTypes(schema));
 await writeFile("src/db/github-drizzle.ts", drizzleSchema(schema));
 ```
 
-`pipeline.schema()` describes every table that committed runs have created so far, with the exact names and column types the destination used, so it also works in a separate script. `rowTypes` writes one interface per table, typed as your database driver returns the values:
+`pipeline.schema()` describes every table that this pipeline's committed runs have created so far, with the exact names and column types the destination used, so it also works in a separate script. It only reads, so a read-only database role can call it, and calling it before the first run creates nothing. `rowTypes` writes one interface per table, typed as your database driver returns the values:
 
 ```ts
 export interface IssuesRow {
@@ -122,7 +122,7 @@ const github = pgSchema("github");
 
 export const issues = github.table("issues", {
   _datatap_load_id: text("_datatap_load_id"),
-  id: bigint("id", { mode: "number" }).primaryKey(),
+  id: bigint("id", { mode: "bigint" }).primaryKey(),
   title: text("title"),
   is_pull_request: boolean("is_pull_request"),
   labels: jsonb("labels"),
@@ -146,7 +146,7 @@ const recent = await db.select().from(issues).orderBy(desc(issues.updated_at)).l
 | datatap type | Postgres column    | `pg` returns | Drizzle `pg-core`                                   | SQLite column | `node:sqlite` returns | Drizzle `sqlite-core`          |
 | ------------ | ------------------ | ------------ | --------------------------------------------------- | ------------- | --------------------- | ------------------------------ |
 | `text`       | `text`             | `string`     | `text`                                              | `TEXT`        | `string`              | `text`                         |
-| `bigint`     | `bigint`           | `string`     | `bigint({ mode: "number" })`                        | `INTEGER`     | `number`              | `integer({ mode: "number" })`  |
+| `bigint`     | `bigint`           | `string`     | `bigint({ mode: "bigint" })`                        | `INTEGER`     | `number`              | `integer({ mode: "number" })`  |
 | `double`     | `double precision` | `number`     | `doublePrecision`                                   | `REAL`        | `number`              | `real`                         |
 | `bool`       | `boolean`          | `boolean`    | `boolean`                                           | `INTEGER`     | `number` (0 or 1)     | `integer({ mode: "boolean" })` |
 | `timestamp`  | `timestamptz`      | `Date`       | `timestamp({ withTimezone: true, mode: "string" })` | `TEXT`        | `string` (ISO 8601)   | `text`                         |

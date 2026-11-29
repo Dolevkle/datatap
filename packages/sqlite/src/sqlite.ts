@@ -16,6 +16,9 @@ const STATE_TABLE = quote("_datatap_state");
 
 const CREATE_STATE_TABLE = `CREATE TABLE IF NOT EXISTS ${STATE_TABLE} (pipeline_name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)`;
 
+const STATE_TABLE_EXISTS =
+  "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_datatap_state'";
+
 const READ_STATE = `SELECT state FROM ${STATE_TABLE} WHERE pipeline_name = ?`;
 
 const WRITE_STATE = `INSERT INTO ${STATE_TABLE} (pipeline_name, state, updated_at) VALUES (?, ?, ?) ON CONFLICT (pipeline_name) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`;
@@ -72,15 +75,18 @@ export const sqlite = (options: SqliteOptions): Destination => ({
     const owned = "path" in options;
     const database = "path" in options ? new DatabaseSync(options.path) : options.database;
 
-    database.exec(CREATE_STATE_TABLE);
-
     return {
       readState: async (pipeline) => {
+        if (database.prepare(STATE_TABLE_EXISTS).get() === undefined) {
+          return undefined;
+        }
+
         const state = database.prepare(READ_STATE).get(pipeline)?.["state"];
 
         return typeof state === "string" ? state : undefined;
       },
       begin: async () => {
+        database.exec(CREATE_STATE_TABLE);
         database.exec("BEGIN IMMEDIATE");
 
         return transaction(database);

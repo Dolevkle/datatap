@@ -21,7 +21,7 @@ const github = pgSchema("github");
 
 export const issues = github.table("issues", {
   _datatap_load_id: text("_datatap_load_id"),
-  id: bigint("id", { mode: "number" }).primaryKey(),
+  id: bigint("id", { mode: "bigint" }).primaryKey(),
   title: text("title"),
   is_pull_request: boolean("is_pull_request"),
   labels: jsonb("labels"),

@@ -125,7 +125,54 @@ describe("postgres schema output", () => {
     expect(columns).toContain(physical);
   });
 
-  it("describes no tables before the first run", async () => {
+  it("shortens multibyte schema names by bytes, as postgres does", async () => {
+    const schema = "ü".repeat(40);
+    const pipeline = createPipeline({
+      name: "app",
+      destination: postgres({ connectionString: databaseUrl, schema }),
+    });
+
+    await pipeline.run(defineResource({ name: "things", load: () => [{ a: 1 }] }));
+
+    const { namespace } = await pipeline.schema();
+    const stored = await pool.query<{ readonly table_schema: string }>(
+      "SELECT table_schema FROM information_schema.tables WHERE table_name = 'things' AND table_schema = $1",
+      [namespace],
+    );
+
+    expect(namespace).not.toBe(schema);
+    expect(stored.rows).toHaveLength(1);
+  });
+
+  it("reads the schema with a role that can only select", async () => {
+    const schema = freshSchema();
+
+    await createPipeline({
+      name: "app",
+      destination: postgres({ connectionString: databaseUrl, schema }),
+    }).run(defineResource({ name: "things", load: () => [{ a: 1 }] }));
+
+    const role = `reader_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+
+    await pool.query(`CREATE ROLE ${role} LOGIN PASSWORD 'reader'`);
+    await pool.query(`GRANT USAGE ON SCHEMA "${schema}" TO ${role}`);
+    await pool.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${schema}" TO ${role}`);
+
+    const readerUrl = new URL(databaseUrl);
+
+    readerUrl.username = role;
+    readerUrl.password = "reader";
+
+    const reader = createPipeline({
+      name: "app",
+      destination: postgres({ connectionString: readerUrl.toString(), schema }),
+    });
+    const described = await reader.schema();
+
+    expect(described.tables.map(({ name }) => name)).toStrictEqual(["things"]);
+  });
+
+  it("describes no tables before the first run without creating anything", async () => {
     const schema = freshSchema();
     const pipeline = createPipeline({
       name: "fresh",
@@ -137,6 +184,13 @@ describe("postgres schema output", () => {
       namespace: schema,
       tables: [],
     });
+
+    const created = await pool.query(
+      "SELECT 1 FROM information_schema.schemata WHERE schema_name = $1",
+      [schema],
+    );
+
+    expect(created.rows).toHaveLength(0);
   });
 
   it("writes row types that match the driver's values", async () => {
@@ -190,9 +244,10 @@ describe("postgres schema output", () => {
     const rows = await db.select().from(issuesTable);
 
     expect(rows).toHaveLength(2);
+    expect(rows).toContainEqual(expect.objectContaining({ id: 9_007_199_254_740_993n }));
     expect(rows).toContainEqual(
       expect.objectContaining({
-        id: 2,
+        id: 2n,
         title: "Typo",
         open: false,
         score: 2,

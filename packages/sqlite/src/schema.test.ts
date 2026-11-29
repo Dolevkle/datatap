@@ -115,7 +115,7 @@ describe("sqlite schema output", () => {
     ).toStrictEqual(["team", "user"]);
   });
 
-  it("describes no tables before the first run", async () => {
+  it("describes no tables before the first run without creating anything", async () => {
     const pipeline = createPipeline({ name: "fresh", destination: sqlite({ database }) });
 
     await expect(pipeline.schema()).resolves.toStrictEqual({
@@ -123,6 +123,7 @@ describe("sqlite schema output", () => {
       namespace: undefined,
       tables: [],
     });
+    expect(database.prepare("SELECT name FROM sqlite_master").all()).toStrictEqual([]);
   });
 
   it("writes row types that match the driver's values", async () => {

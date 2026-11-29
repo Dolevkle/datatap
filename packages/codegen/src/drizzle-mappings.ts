@@ -21,7 +21,7 @@ export const DRIZZLE_DIALECTS = {
     schema: "pgSchema",
     columns: {
       text: { builder: "text", options: [] },
-      bigint: { builder: "bigint", options: ['mode: "number"'] },
+      bigint: { builder: "bigint", options: ['mode: "bigint"'] },
       double: { builder: "doublePrecision", options: [] },
       bool: { builder: "boolean", options: [] },
       timestamp: { builder: "timestamp", options: ["withTimezone: true", 'mode: "string"'] },
