@@ -63,6 +63,21 @@ describe("sqlite destination", () => {
     ]);
   });
 
+  it("rejects a NULL primary key in merge tables", async () => {
+    const tags = defineResource({
+      name: "tags",
+      write: "merge",
+      primaryKey: "slug",
+      load: () => [{ slug: "a" }],
+    });
+
+    await createPipeline({ name: "tags", destination: sqlite({ database }) }).run(tags);
+
+    expect(() => database.exec("INSERT INTO tags (slug) VALUES (NULL)")).toThrow(
+      /NOT NULL constraint failed: tags\.slug/,
+    );
+  });
+
   it("adds columns and replaces rows across runs", async () => {
     const pipeline = createPipeline({ name: "plans", destination: sqlite({ database }) });
     let run = 0;
