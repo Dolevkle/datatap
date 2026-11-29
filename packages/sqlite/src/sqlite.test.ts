@@ -78,6 +78,25 @@ describe("sqlite destination", () => {
     );
   });
 
+  it("orders timestamps with different UTC offsets chronologically", async () => {
+    const events = defineResource({
+      name: "events",
+      load: () => [
+        { id: 1, at: "2026-01-02T03:04:05+02:00" },
+        { id: 2, at: "2026-01-02T02:00:00Z" },
+        { id: 3, at: "2026-01-01T21:30:00-05:00" },
+      ],
+    });
+
+    await createPipeline({ name: "events", destination: sqlite({ database }) }).run(events);
+
+    expect(select("SELECT id FROM events ORDER BY at")).toStrictEqual([
+      { id: 1 },
+      { id: 2 },
+      { id: 3 },
+    ]);
+  });
+
   it("adds columns and replaces rows across runs", async () => {
     const pipeline = createPipeline({ name: "plans", destination: sqlite({ database }) });
     let run = 0;
