@@ -2,6 +2,7 @@ import { Effect, Schema, Stream } from "effect";
 
 import type { Row, SchemaChange } from "../destination.ts";
 import { StateError } from "../errors.ts";
+import type { LoadedResource } from "../outcomes.ts";
 import type { Resource } from "../resource.ts";
 import { evolveTable } from "../schema/evolve.ts";
 import type { StoredState, TableSchema } from "../schema/types.ts";
@@ -13,13 +14,6 @@ import { primaryKeyOf } from "./fingerprint.ts";
 import { makeCursorTracker } from "./incremental.ts";
 import type { IncrementalState } from "./incremental.ts";
 import { Progress } from "./progress.ts";
-
-export interface ResourceLoad {
-  readonly resource: string;
-  readonly table: string;
-  readonly rowCount: number;
-  readonly schemaChanges: ReadonlyArray<SchemaChange>;
-}
 
 export interface LoadContext {
   readonly pipeline: string;
@@ -79,6 +73,15 @@ export const loadResource = Effect.fn("loadResource")(function* (
     : state.resources[resource.name]?.incremental;
   const tracker = makeCursorTracker(resource, storedIncremental);
   const emptiesTable = resource.write === "replace" || context.fullRefresh;
+  let estimatedTotal: number | undefined;
+
+  const setEstimatedTotal = (count: number) => {
+    if (!Number.isSafeInteger(count) || count < 0) {
+      throw new TypeError(`setEstimatedTotal needs a non-negative integer, got ${String(count)}.`);
+    }
+
+    estimatedTotal = count;
+  };
 
   const writeBatch = Effect.fnUntraced(function* (
     transaction: TransactionClient,
@@ -112,6 +115,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
       resource: resource.name,
       rows: evolution.rows.length,
       totalRows: next.rowCount,
+      estimatedTotal,
     });
 
     return next;
@@ -122,7 +126,10 @@ export const loadResource = Effect.fn("loadResource")(function* (
       yield* transaction.truncate(previousTable);
     }
 
-    const totals = yield* extractItems(resource, tracker?.lastValue).pipe(
+    const totals = yield* extractItems(resource, {
+      lastValue: tracker?.lastValue,
+      setEstimatedTotal,
+    }).pipe(
       Stream.grouped(context.batchSize),
       Stream.runFoldEffect(
         (): LoadTotals => ({ table: previousTable, rowCount: 0, schemaChanges: [] }),
@@ -136,7 +143,8 @@ export const loadResource = Effect.fn("loadResource")(function* (
       yield* serializeState(context.pipeline, updated),
     );
 
-    const load: ResourceLoad = {
+    const load: LoadedResource = {
+      status: "loaded",
       resource: resource.name,
       table: resource.tableName,
       rowCount: totals.rowCount,

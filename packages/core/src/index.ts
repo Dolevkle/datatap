@@ -6,10 +6,12 @@ export type {
   SchemaChange,
 } from "./destination.ts";
 export type { LoadResult } from "./engine/run.ts";
-export type { ResourceLoad } from "./engine/load.ts";
+export type { LoadedResource, ResourceOutcome } from "./outcomes.ts";
 export type { ProgressEvent } from "./engine/progress.ts";
-export { DataError, DestinationError, ExtractError, StateError } from "./errors.ts";
+export { DataError, DestinationError, ExtractError, RunError, StateError } from "./errors.ts";
 export type { PipelineError } from "./errors.ts";
+export { isRetryableKind } from "./failure.ts";
+export type { FailureKind } from "./failure.ts";
 export { memory } from "./memory.ts";
 export type { MemoryDestination } from "./memory.ts";
 export { createPipeline } from "./pipeline.ts";

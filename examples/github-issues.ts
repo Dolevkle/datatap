@@ -1,4 +1,4 @@
-import { createPipeline } from "datatap";
+import { RunError, createPipeline } from "datatap";
 import { readPath, restApi } from "datatap/rest";
 import { sqlite } from "datatap/sqlite";
 import { DatabaseSync } from "node:sqlite";
@@ -44,12 +44,24 @@ const pipeline = createPipeline({
   destination: sqlite({ database }),
 });
 
-for (const attempt of ["first run", "second run"]) {
-  const result = await pipeline.run(github);
+try {
+  for (const attempt of ["first run", "second run"]) {
+    const result = await pipeline.run(github);
 
-  for (const load of result.resources) {
-    console.log(`${attempt}: ${load.rowCount} rows into "${load.table}"`);
+    for (const load of result.resources) {
+      console.log(`${attempt}: ${load.rowCount} rows into "${load.table}"`);
+    }
   }
+} catch (error) {
+  if (!(error instanceof RunError)) {
+    throw error;
+  }
+
+  console.error(`${error.kind} error: ${error.message}`);
+  console.error(
+    error.retryable ? "A later run may succeed." : (error.hint ?? "Retrying will not help."),
+  );
+  process.exitCode = 1;
 }
 
 console.table(

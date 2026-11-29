@@ -40,7 +40,7 @@ Non-goals for now: data-warehouse destinations, transformations (dbt-style), a h
               @datatap/sqlite, @datatap/postgres, memory()
 ```
 
-Effect runs the engine internally and never appears in the signatures you call. Inside the engine, the destination is wrapped in a `DestinationClient` service (`Context.Service` plus a `Layer`) that owns the connection's lifetime, turns every destination call into a typed `DestinationError` with a tracing span, and runs each resource's work in a transaction that commits on success and rolls back on any failure or interruption. Errors are the exception: thrown errors are tagged classes (`ExtractError`, `DataError`, `DestinationError`, `StateError`) with a `_tag` field, which callers can inspect without knowing Effect.
+Effect runs the engine internally and never appears in the signatures you call. Inside the engine, the destination is wrapped in a `DestinationClient` service (`Context.Service` plus a `Layer`) that owns the connection's lifetime, turns every destination call into a typed `DestinationError` with a tracing span, and runs each resource's work in a transaction that commits on success and rolls back on any failure or interruption. Errors are the exception: thrown errors are tagged classes with a `_tag` field, which callers can inspect without knowing Effect. `run` rejects with a `RunError` whose `cause` is an `ExtractError`, `DataError`, `DestinationError` or `StateError`.
 
 ## One run, step by step
 
@@ -51,11 +51,13 @@ Effect runs the engine internally and never appears in the signatures you call. 
    3. **Normalize in batches.** Flatten nested objects into `parent__child` columns, store arrays as JSON, convert names to `snake_case`, infer column types, and compute schema changes against the known schema.
    4. **Load.** Apply schema changes (create the table, add columns), then insert or upsert the batch.
    5. **Commit** the rows, the schema and the new cursor in the same transaction. Any failure rolls all of it back, so the next run retries from the old cursor.
-3. Return a `LoadResult` with the load ID and, per resource, the table, row count and schema changes.
+3. Return a `LoadResult` with the load ID and, per resource, the status `loaded`, the table, row count and schema changes.
 
-A failing resource stops the run. Resources that finished earlier stay committed.
+A failing resource stops the run. Resources that finished earlier stay committed. The run rejects with a `RunError` that lists every resource as `loaded`, `failed` or `skipped`, with the load ID, so the caller knows what landed. A failure before any resource starts, such as an unreadable state or a refused connection, lists every resource as `skipped`.
 
-`run(target, options)` takes three options. `signal` cancels the run, which rolls back the resource in progress. `fullRefresh: true` ignores stored incremental values and empties each table before loading it, while keeping the schema. `onProgress` receives `resource-started`, `batch-loaded` and `resource-finished` events. Inside the engine it is a `Progress` service, and an exception thrown by the callback is logged instead of failing the run.
+Every error has a `kind` (`auth`, `rate-limit`, `transient`, `data` or `unknown`) and a `retryable` flag derived from it by one table in `failure.ts`: only `rate-limit` and `transient` are retryable. `retryable` answers "can a later run succeed without a change?", not "retry now". Sources and destinations classify their own failures without importing anything: when the thrown value has a `kind` and an optional string `hint`, the engine copies them onto the error, and anything else is `unknown`. This keeps working when an app ends up with two copies of `@datatap/core`, where an `instanceof` check would fail. `datatap/rest` uses the same table to decide what to retry inside the run, so the two never disagree.
+
+`run(target, options)` takes three options. `signal` cancels the run, which rolls back the resource in progress. `fullRefresh: true` ignores stored incremental values and empties each table before loading it, while keeping the schema. `onProgress` receives `resource-started`, `batch-loaded`, `resource-finished` and `resource-failed` events. `batch-loaded` carries `estimatedTotal` once the resource has called `setEstimatedTotal` from its `load` context, which `datatap/rest` does when an `offset` paginator has a `totalPath`. Inside the engine it is a `Progress` service, and an exception thrown by the callback is logged instead of failing the run.
 
 ## Key design decisions
 
@@ -96,7 +98,7 @@ The engine computes everything: schema diffs, normalized rows, and when to trunc
 - **Pagination.** `auto` (the default) follows a `Link: rel="next"` header, then a next-page URL at `next`, `links.next` or `next_page_url`. You can also pick `link-header`, `next-url`, `cursor`, `offset`, `page-number` or `single-page`. Each paginator is a pure function from the current URL and response to the next URL. A paginator that asks for a page it already fetched fails instead of looping forever.
 - **Records.** They come from `dataPath` when it is set. Otherwise they come from the top-level array, or the first array property of the response, or the response object itself.
 - **Auth.** Supports `bearer`, `basic`, and `api-key` in a header or the query. Credentials are only sent to the client's own origin, so a next-page link to a CDN never receives the token. Error messages use the URL without credentials.
-- **Retries.** Network errors, 408, 429 and 5xx are retried with exponential backoff and jitter (Effect `Schedule`). A `Retry-After` header replaces the computed delay. Every delay is capped at `maxDelayMs`. Other 4xx responses fail at once and quote the start of the response body.
+- **Retries.** Network errors, 408, 429 and 5xx are retried with exponential backoff and jitter (Effect `Schedule`). A `Retry-After` header replaces the computed delay. Every delay is capped at `maxDelayMs`. Other 4xx responses fail at once and quote the start of the response body. Each REST error carries a `kind`: 401 and 403 are `auth` with a hint about credentials, 429 is `rate-limit`, network errors, 408 and 5xx are `transient`, and other 4xx, malformed JSON and broken pagination are `data`.
 - **Rate limits.** `requestsPerSecond` spaces out requests from one client.
 - **Incremental.** `incremental: { field, param, start }` sends the last loaded value of `field` as the `param` query parameter. The engine still filters records at the boundary, so inclusive `since=` filters are safe.
 

@@ -1,14 +1,9 @@
-import type { ColumnSchema, TableSchema } from "./schema/types.ts";
+import type { SchemaChange as SchemaChangeSchema } from "./outcomes.ts";
+import type { TableSchema } from "./schema/types.ts";
 
 export type Row = Readonly<Record<string, string | number | bigint | boolean | null>>;
 
-export type SchemaChange =
-  | { readonly kind: "create-table"; readonly table: TableSchema }
-  | {
-      readonly kind: "add-columns";
-      readonly table: TableSchema;
-      readonly columns: ReadonlyArray<ColumnSchema>;
-    };
+export type SchemaChange = typeof SchemaChangeSchema.Type;
 
 export interface DestinationTransaction {
   readonly applySchemaChanges: (changes: ReadonlyArray<SchemaChange>) => Promise<void>;

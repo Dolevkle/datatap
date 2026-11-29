@@ -115,7 +115,7 @@ describe("sqlite destination", () => {
 
     await expect(
       createPipeline({ name: "broken", destination: sqlite({ database }) }).run(broken),
-    ).rejects.toMatchObject({ _tag: "ExtractError" });
+    ).rejects.toMatchObject({ _tag: "RunError", cause: { _tag: "ExtractError" } });
     expect(select("SELECT name FROM sqlite_master WHERE name = 'broken'")).toStrictEqual([]);
     expect(select("SELECT * FROM _datatap_state")).toStrictEqual([]);
   });

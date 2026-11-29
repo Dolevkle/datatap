@@ -1,9 +1,10 @@
+import { isRetryableKind } from "@datatap/core";
 import { Clock, Context, Duration, Effect, Layer, Predicate, Ref, Schedule, Schema } from "effect";
 
 import { authorize } from "./auth.ts";
 import { HttpError, RequestError, ResponseError } from "./errors.ts";
 import type { JsonValue } from "./json.ts";
-import { isRetryableStatus, nextSlot, retryAfterMillis } from "./timing.ts";
+import { nextSlot, retryAfterMillis } from "./timing.ts";
 import type { ClientOptions } from "./types.ts";
 
 export interface RestRequest {
@@ -34,17 +35,8 @@ const excerptOf = (response: Response) =>
     Effect.orElseSucceed(() => ""),
   );
 
-const isRetryable = (request: RestRequest) => (error: FetchError) => {
-  if (request.signal?.aborted === true) {
-    return false;
-  }
-
-  if (error._tag === "HttpError") {
-    return isRetryableStatus(error.status);
-  }
-
-  return error._tag === "RequestError";
-};
+const isRetryable = (request: RestRequest) => (error: FetchError) =>
+  request.signal?.aborted !== true && isRetryableKind(error.kind);
 
 export class RestClient extends Context.Service<
   RestClient,

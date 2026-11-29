@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isRetryableStatus, nextSlot, retryAfterMillis } from "./timing.ts";
+import { failureKindOfStatus, nextSlot, retryAfterMillis } from "./timing.ts";
 
 describe("retryAfterMillis", () => {
   const now = Date.parse("2026-01-01T00:00:00.000Z");
@@ -20,17 +20,18 @@ describe("retryAfterMillis", () => {
   });
 });
 
-describe("isRetryableStatus", () => {
+describe("failureKindOfStatus", () => {
   it.each([
-    [408, true],
-    [429, true],
-    [500, true],
-    [503, true],
-    [400, false],
-    [401, false],
-    [404, false],
-  ])("treats %i as retryable: %s", (status, expected) => {
-    expect(isRetryableStatus(status)).toBe(expected);
+    [401, "auth"],
+    [403, "auth"],
+    [429, "rate-limit"],
+    [408, "transient"],
+    [500, "transient"],
+    [503, "transient"],
+    [400, "data"],
+    [404, "data"],
+  ])("classifies %i as %s", (status, expected) => {
+    expect(failureKindOfStatus(status)).toBe(expected);
   });
 });
 

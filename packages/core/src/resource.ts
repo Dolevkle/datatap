@@ -6,6 +6,7 @@ export type IncrementalValue = string | number;
 export interface ResourceContext {
   readonly lastValue: IncrementalValue | undefined;
   readonly signal: AbortSignal;
+  readonly setEstimatedTotal: (count: number) => void;
 }
 
 export type ResourceItems = AsyncIterable<object> | Iterable<object>;

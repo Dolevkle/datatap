@@ -1,6 +1,7 @@
 import { Context, Effect, Layer } from "effect";
 
-import { describeCause } from "../errors.ts";
+import { describeCause } from "../failure.ts";
+import type { PipelineError } from "../errors.ts";
 
 export type ProgressEvent =
   | { readonly kind: "resource-started"; readonly resource: string }
@@ -9,8 +10,10 @@ export type ProgressEvent =
       readonly resource: string;
       readonly rows: number;
       readonly totalRows: number;
+      readonly estimatedTotal: number | undefined;
     }
-  | { readonly kind: "resource-finished"; readonly resource: string; readonly totalRows: number };
+  | { readonly kind: "resource-finished"; readonly resource: string; readonly totalRows: number }
+  | { readonly kind: "resource-failed"; readonly resource: string; readonly error: PipelineError };
 
 export class Progress extends Context.Service<
   Progress,

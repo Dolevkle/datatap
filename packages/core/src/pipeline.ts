@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect";
 
 import type { Destination } from "./destination.ts";
 import { DestinationClient } from "./engine/client.ts";
-import { runPipeline } from "./engine/run.ts";
+import { makeLoadId, runFailed, runPipeline } from "./engine/run.ts";
 import type { LoadResult } from "./engine/run.ts";
 import { Progress } from "./engine/progress.ts";
 import type { ProgressEvent } from "./engine/progress.ts";
@@ -53,17 +53,25 @@ export const createPipeline = (options: PipelineOptions): Pipeline => {
   return {
     name: options.name,
     run: (target, runOptions) => {
-      const config = {
-        pipeline: options.name,
-        batchSize,
-        fullRefresh: runOptions?.fullRefresh ?? false,
-      };
+      const resources = resourcesOf(target);
       const services = Layer.mergeAll(destination, Progress.layer(runOptions?.onProgress));
+      const program = Effect.gen(function* () {
+        const context = {
+          pipeline: options.name,
+          loadId: yield* makeLoadId,
+          batchSize,
+          fullRefresh: runOptions?.fullRefresh ?? false,
+        };
 
-      return Effect.runPromise(
-        runPipeline(config, resourcesOf(target)).pipe(Effect.provide(services)),
-        { signal: runOptions?.signal },
-      );
+        return yield* runPipeline(context, resources).pipe(
+          Effect.provide(services),
+          Effect.mapError((error) =>
+            error._tag === "RunError" ? error : runFailed(context, resources, [], error, undefined),
+          ),
+        );
+      });
+
+      return Effect.runPromise(program, { signal: runOptions?.signal });
     },
   };
 };

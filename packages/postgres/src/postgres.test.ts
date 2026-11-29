@@ -166,8 +166,9 @@ describe("postgres destination", () => {
         destination: postgres({ connectionString: databaseUrl, schema }),
       }).run(broken),
     ).rejects.toMatchObject({
-      _tag: "ExtractError",
+      _tag: "RunError",
       message: 'Resource "broken" failed: upstream timeout',
+      cause: { _tag: "ExtractError" },
     });
     expect(
       await select(

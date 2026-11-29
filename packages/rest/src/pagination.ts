@@ -28,7 +28,7 @@ export interface Page {
   readonly recordCount: number;
 }
 
-export type NextPage =
+type NextPage =
   | { readonly kind: "next"; readonly url: URL }
   | { readonly kind: "done" }
   | { readonly kind: "invalid"; readonly message: string };
@@ -112,6 +112,12 @@ const totalAt = (page: Page, path: string | undefined) => {
   const value = path === undefined ? undefined : readPath(page.body, path);
 
   return typeof value === "number" ? value : undefined;
+};
+
+export const estimatedTotalOf = (paginator: Paginator, page: Page) => {
+  const total = paginator.type === "offset" ? totalAt(page, paginator.totalPath) : undefined;
+
+  return total !== undefined && Number.isSafeInteger(total) && total >= 0 ? total : undefined;
 };
 
 export const firstPage = (paginator: Paginator, url: URL) => {

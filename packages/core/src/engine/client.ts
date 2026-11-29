@@ -1,7 +1,8 @@
 import { Context, Effect, Exit, Layer } from "effect";
 
 import type { Destination, DestinationTransaction, Row, SchemaChange } from "../destination.ts";
-import { DestinationError, describeCause } from "../errors.ts";
+import { DestinationError } from "../errors.ts";
+import { classifyCause, describeCause } from "../failure.ts";
 import type { TableSchema } from "../schema/types.ts";
 
 const callDestination = <A>(destination: Destination, operation: string, run: () => Promise<A>) =>
@@ -12,6 +13,7 @@ const callDestination = <A>(destination: Destination, operation: string, run: ()
         destination: destination.name,
         operation,
         message: `${destination.name} failed to ${operation}: ${describeCause(cause)}`,
+        ...classifyCause(cause),
         cause,
       }),
   }).pipe(Effect.withSpan(`DestinationClient.${operation}`));

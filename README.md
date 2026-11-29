@@ -77,6 +77,50 @@ The first run creates an `issues` table with columns inferred from the data. Eac
 | `write: "merge"`                | Insert new records and update existing ones by `primaryKey`.                   |
 | `incremental: { field, start }` | Load only records whose `field` grew since the last run, beginning at `start`. |
 
+## When a run fails
+
+`run` rejects with a `RunError`. It says what went wrong, whether a later run can succeed, and what already loaded:
+
+```ts
+import { RunError } from "datatap";
+
+try {
+  await pipeline.run(github, {
+    onProgress: (event) => {
+      if (event.kind === "batch-loaded" && event.estimatedTotal !== undefined) {
+        console.log(`${event.resource}: ${event.totalRows} of ~${event.estimatedTotal}`);
+      }
+    },
+  });
+} catch (error) {
+  if (!(error instanceof RunError)) throw error;
+
+  for (const resource of error.resources) {
+    console.log(resource.resource, resource.status);
+  }
+
+  if (error.retryable) {
+    scheduleRetry();
+  } else {
+    alertSomeone(error.message, error.hint);
+  }
+}
+```
+
+`error.resources` lists every resource in the run, in order. `loaded` resources are committed and stay loaded, with their row counts and the run's `loadId`. The `failed` resource was rolled back. `skipped` resources did not start. `error.cause` is the underlying `ExtractError`, `DataError`, `DestinationError` or `StateError`, and each of those carries the same `kind`, `retryable` and `hint`.
+
+| `kind`       | Meaning                                                                                            | `retryable` |
+| ------------ | -------------------------------------------------------------------------------------------------- | ----------- |
+| `auth`       | The API rejected the credentials (401, 403).                                                       | `false`     |
+| `rate-limit` | The API kept answering 429 after every retry.                                                      | `true`      |
+| `transient`  | A network failure, a timeout or a 5xx that lasted through every retry.                             | `true`      |
+| `data`       | The data or the request is wrong: an invalid record, malformed JSON, broken pagination, other 4xx. | `false`     |
+| `unknown`    | Your `load` function or the destination threw an error datatap cannot classify.                    | `false`     |
+
+`retryable` means a later run can succeed without a change on your side. `datatap/rest` has already retried inside the run. A custom `load` function can classify its own errors by throwing an error with a `kind` and an optional `hint`, and can report a total with `setEstimatedTotal(count)` from its context. `datatap/rest` reports one when an `offset` paginator has a `totalPath`.
+
+`onProgress` also receives `{ kind: "resource-failed", resource, error }` before `run` rejects.
+
 ## Guarantees and limits
 
 - **All or nothing per resource.** A resource's rows, schema changes and incremental value commit in one transaction. If a run fails or is cancelled, that resource's changes are rolled back and the next run starts from the last committed value. Resources that finished earlier in the run stay committed.

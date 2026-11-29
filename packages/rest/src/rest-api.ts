@@ -97,11 +97,13 @@ export const restApi = (options: RestApiOptions): Source => {
               field: resource.incremental.field,
               start: resource.incremental.start,
             },
-      load: ({ lastValue, signal }) =>
+      load: ({ lastValue, signal, setEstimatedTotal }) =>
         Stream.toAsyncIterable(
-          streamRecords(resolveEndpoint(options.client, resource, lastValue), signal).pipe(
-            Stream.provide(client),
-          ),
+          streamRecords(
+            resolveEndpoint(options.client, resource, lastValue),
+            signal,
+            setEstimatedTotal,
+          ).pipe(Stream.provide(client)),
         ),
     });
 

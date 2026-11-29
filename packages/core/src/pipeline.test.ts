@@ -25,6 +25,7 @@ describe("createPipeline", () => {
 
     expect(result.resources).toStrictEqual([
       {
+        status: "loaded",
         resource: "issues",
         table: "issues",
         rowCount: 2,
@@ -200,8 +201,8 @@ describe("incremental loading", () => {
     });
 
     await expect(pipeline.run(events)).rejects.toMatchObject({
-      _tag: "DataError",
-      resource: "events",
+      _tag: "RunError",
+      cause: { _tag: "DataError", resource: "events" },
     });
   });
 });
@@ -219,10 +220,35 @@ describe("run options", () => {
 
     expect(events).toStrictEqual([
       { kind: "resource-started", resource: "rows" },
-      { kind: "batch-loaded", resource: "rows", rows: 2, totalRows: 2 },
-      { kind: "batch-loaded", resource: "rows", rows: 1, totalRows: 3 },
+      { kind: "batch-loaded", resource: "rows", rows: 2, totalRows: 2, estimatedTotal: undefined },
+      { kind: "batch-loaded", resource: "rows", rows: 1, totalRows: 3, estimatedTotal: undefined },
       { kind: "resource-finished", resource: "rows", totalRows: 3 },
     ]);
+  });
+
+  it("reports the estimated total a resource sets", async () => {
+    const events: Array<unknown> = [];
+    const rows = defineResource({
+      name: "rows",
+      *load({ setEstimatedTotal }) {
+        setEstimatedTotal(40);
+        yield { id: 1 };
+      },
+    });
+
+    await createPipeline({ name: "estimate", destination: memory() }).run(rows, {
+      onProgress: (event) => {
+        events.push(event);
+      },
+    });
+
+    expect(events).toContainEqual({
+      kind: "batch-loaded",
+      resource: "rows",
+      rows: 1,
+      totalRows: 1,
+      estimatedTotal: 40,
+    });
   });
 
   it("keeps loading when onProgress throws", async () => {
