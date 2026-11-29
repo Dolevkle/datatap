@@ -17,3 +17,5 @@ coverage
 
 .claude/worktrees/
 .claude/settings.local.json
+
+.verify-evidence/
