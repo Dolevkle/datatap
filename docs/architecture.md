@@ -71,7 +71,7 @@ A resource declares `incremental: { cursor: "updated_at", initialValue }`. State
 
 ### Schema inference and evolution
 
-- Column types: `text`, `bigint`, `double`, `bool`, `timestamp` (from `Date` objects), and `json` (from arrays).
+- Column types: `text`, `bigint`, `double`, `bool`, `timestamp`, and `json` (from arrays). A value is a `timestamp` when it is a `Date`, or a string in ISO 8601 date-time form with a time zone (`2026-01-02T03:04:05Z`, `…+02:00`). Date-only strings and times without a zone stay `text`, because their meaning is ambiguous. A timestamp string still fits an existing `text` column, so turning detection on never breaks existing tables.
 - A field that is `null` or missing everywhere so far creates no column until a typed value shows up.
 - New fields become `add-columns` changes. Columns are never dropped or narrowed.
 - An integer value fits a `double` column. Any other type mismatch goes into a _variant column_, `<column>__v_<type>`, so no data is lost and no existing column changes type. This is dlt's rule.
@@ -100,11 +100,12 @@ Inside the package, `RestClient` is a `Context.Service` that owns `fetch`, auth,
 
 ## Packages
 
-| Package           | Contents                                                                                                         |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `@datatap/core`   | Public API, the Effect engine, the destination interface, and `memory()`, an in-memory destination for tests.    |
-| `@datatap/sqlite` | SQLite destination built on `node:sqlite` (Node 22.18+), with no native dependencies.                            |
-| `@datatap/rest`   | Declarative REST source: pagination, auth, retries, rate limiting and incremental parameters. Uses only `fetch`. |
+| Package             | Contents                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@datatap/core`     | Public API, the Effect engine, the destination interface, and `memory()`, an in-memory destination for tests.                                                                                                                                                                                                                                                                 |
+| `@datatap/sqlite`   | SQLite destination built on `node:sqlite` (Node 22.18+), with no native dependencies.                                                                                                                                                                                                                                                                                         |
+| `@datatap/rest`     | Declarative REST source: pagination, auth, retries, rate limiting and incremental parameters. Uses only `fetch`.                                                                                                                                                                                                                                                              |
+| `@datatap/postgres` | Postgres destination on `pg` for Supabase, Neon, RDS or self-hosted Postgres. Native types (`bigint`, `double precision`, `boolean`, `timestamptz`, `jsonb`), a configurable schema, schema changes inside the load transaction, chunked multi-row inserts, and names over 63 characters shortened with a stable hash. Tested against a real Postgres through Testcontainers. |
 
 ## Roadmap
 
@@ -113,6 +114,6 @@ Inside the package, `RestClient` is a `Context.Service` that owns `fetch`, auth,
 | **M1** ✓  | Core engine, `memory()` and SQLite destinations, incremental sync, schema evolution, all three write dispositions.                                |
 | **M2** ✓  | Declarative REST source: pagination styles, auth, rate limits and retries with backoff, incremental parameters.                                   |
 | M2.5      | Dependent resources (for example comments per issue, using the parent's fields in the path), POST endpoints, OAuth2 client credentials.           |
-| M3        | Postgres destination (Supabase, Neon), typed schema output (TypeScript types and Drizzle tables), DuckDB.                                         |
+| **M3** ◐  | Postgres destination ✓ and timestamp detection ✓. Still to do: typed schema output (TypeScript types and Drizzle tables) and DuckDB.              |
 | M4        | `npx datatap add <source>`, AI-generated connectors checked against recorded API responses, a first set of 10 sources.                            |
 | M5        | Checkpoints that resume a run inside serverless time limits, resources extracted in parallel, nested arrays as child tables, vector destinations. |

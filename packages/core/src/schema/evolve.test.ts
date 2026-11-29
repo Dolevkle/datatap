@@ -90,6 +90,23 @@ describe("evolveTable", () => {
     }),
   );
 
+  it.effect("keeps timestamp strings in a column that already holds text", () =>
+    Effect.gen(function* () {
+      const first = yield* evolveTable(undefined, issues, records({ id: 1, note: "hello" }), "l");
+      const second = yield* evolveTable(
+        first.table,
+        issues,
+        records({ id: 2, note: "2026-01-01T00:00:00Z" }),
+        "l",
+      );
+
+      expect(second.changes).toStrictEqual([]);
+      expect(second.rows).toStrictEqual([
+        { _datatap_load_id: "l", id: 2, note: "2026-01-01T00:00:00Z" },
+      ]);
+    }),
+  );
+
   it.effect("fails when a record is missing its primary key", () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(

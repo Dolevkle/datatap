@@ -17,7 +17,9 @@ export interface Evolution {
 const LOAD_ID: ColumnSchema = { name: LOAD_ID_COLUMN, type: "text", primaryKey: false };
 
 const fits = (value: ColumnType, column: ColumnType) =>
-  value === column || (value === "bigint" && column === "double");
+  value === column ||
+  (value === "bigint" && column === "double") ||
+  (value === "timestamp" && column === "text");
 
 const describeChanges = (
   current: TableSchema | undefined,
