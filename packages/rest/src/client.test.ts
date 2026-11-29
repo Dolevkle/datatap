@@ -277,4 +277,35 @@ describe("configuration", () => {
 
     expect(result.resources.map(({ rowCount }) => rowCount)).toStrictEqual([1, 1]);
   });
+
+  it.each([
+    ["next-url", { type: "next-url", path: "next" }, { items: [{ id: 1 }], next: "http://[" }, {}],
+    ["auto", { type: "auto" }, { items: [{ id: 1 }], next: "http://[" }, {}],
+    [
+      "link-header",
+      { type: "link-header" },
+      { items: [{ id: 1 }] },
+      { link: '<http://[>; rel="next"' },
+    ],
+  ] as const)(
+    "reports an invalid %s link as broken pagination data",
+    async (_name, paginator, body, headers) => {
+      server.use(http.get(`${API}/things`, () => HttpResponse.json(body, { headers })));
+
+      const error = await runErrorOf(
+        createPipeline({ name: "links", destination: memory() }).run(
+          restApi({
+            name: "api",
+            client: { baseUrl: API },
+            resources: [
+              { name: "things", endpoint: { path: "things", dataPath: "items", paginator } },
+            ],
+          }),
+        ),
+      );
+
+      expect([error.kind, error.retryable]).toStrictEqual(["data", false]);
+      expect(error.message).toContain("is not a valid URL");
+    },
+  );
 });
