@@ -1,0 +1,14 @@
+description: The Postgres destination's lockResource does nothing.
+--- a/packages/postgres/src/postgres.ts
++++ b/packages/postgres/src/postgres.ts
+@@ -41,9 +41,7 @@
+   schema: string,
+   stateTable: string,
+ ): DestinationTransaction => ({
+-  lockResource: async ({ pipeline, resource }) => {
+-    await lockUntilCommit(client, ["datatap-resource", schema, pipeline, resource]);
+-  },
++  lockResource: async () => {},
+   lockState: async (pipeline) => {
+     await lockUntilCommit(client, ["datatap-state", schema, pipeline]);
+   },

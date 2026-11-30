@@ -1,0 +1,12 @@
+description: Rows no longer get a value in _datatap_load_id.
+--- a/packages/core/src/schema/evolve.ts
++++ b/packages/core/src/schema/evolve.ts
+@@ -78,7 +78,7 @@
+   };
+ 
+   for (const record of records) {
+-    const row = new Map<string, FieldValue>([[LOAD_ID_COLUMN, loadId]]);
++    const row = new Map<string, FieldValue>();
+     const sources = new Map<string, string>();
+ 
+     for (const { column: name, source, field } of flattenFields(record)) {

@@ -17,15 +17,14 @@ When the API fails partway through a resource, `run` rejects with a `RunError` t
 
 Preconditions:
 
-- An empty SQLite path, or a Postgres URL with a fresh `--schema`.
+- An empty SQLite path, or a Postgres URL from `postgres.sh up`.
 
-- **Inject a failure.** Run `node examples/verify-pipeline.ts serve --fail-on-page 3` and read the URL.
-- **Run.** Run `node examples/verify-pipeline.ts run --api <url> --sqlite <file>`. The exit code is 1. The server logs pages 1 and 2, then `failing /orders page=3 ... status=503`.
-- **Error shape.** The last line is `run-error` with `"retryable":true`, `customers` `"status":"loaded"` with `"rowCount":5`, and `orders` `"status":"failed"`. `message` contains `returned 503 Service Unavailable: verify harness: injected failure`.
-- **Proof.** `dump` shows `customers` 5 rows, `"orders": "missing"`, and `state.resources` without `orders`.
-- **Recovery.** Restart `serve` without `--fail-on-page` and run again. `orders` loads 250 rows.
+- **Whole journey.** Run `.agents/skills/verify/scripts/journeys.sh --journey failure --sqlite <file>` or `--postgres <url>`.
+- **`failure/fail` checks.** The server answers `/orders` page 3 with a 503 (`server-failed-page-3`), after pages 1 and 2 filled one batch (`batch-written-before-failure`). `run-exit` is 1, `retryable` is `true`, `outcomes` is `customers:loaded:5`, `orders:failed`, and `message-names-503` finds `returned 503 Service Unavailable`. In the database, `customers` has 5 rows, `orders-table` is `missing`, and `state-resources` is `["customers"]`.
+- **`failure/recover` checks.** A clean run loads 250 orders once with the first-run cursor.
+- **By hand.** `serve --fail-on-page 3`, then `run`. The last line is `run-error {...}` and the exit code is 1.
 
 ## Gotchas
 
 - The harness sets `retry: { maxRetries: 0 }`. With retries on, the 503 would be retried, and the run would fail only after backoff.
-- A crash (SIGKILL) and an API failure end in the same stored state, but only the API failure produces a `RunError`. Use [crash recovery](./crash-recovery.md) for the crash.
+- A crash (SIGKILL) and an API failure end in the same stored state, but only the API failure calls `rollback` and produces a `RunError`. This is the journey that catches a rollback that commits.

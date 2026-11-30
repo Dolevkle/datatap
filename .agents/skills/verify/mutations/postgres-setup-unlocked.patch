@@ -1,0 +1,11 @@
+description: Revert of the fresh-schema fix: the Postgres destination creates its schema and state table without the setup lock.
+--- a/packages/postgres/src/postgres.ts
++++ b/packages/postgres/src/postgres.ts
+@@ -102,7 +102,6 @@
+ 
+     try {
+       await client.query("BEGIN");
+-      await lockUntilCommit(client, ["datatap-setup", schema]);
+       await client.query(`CREATE SCHEMA IF NOT EXISTS ${quote(schema)}`);
+       await client.query(
+         `CREATE TABLE IF NOT EXISTS ${stateTable} (pipeline_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,

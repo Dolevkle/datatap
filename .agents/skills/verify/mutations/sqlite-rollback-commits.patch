@@ -1,0 +1,12 @@
+description: The SQLite destination's rollback runs COMMIT.
+--- a/packages/sqlite/src/sqlite.ts
++++ b/packages/sqlite/src/sqlite.ts
+@@ -70,7 +70,7 @@
+     database.exec("COMMIT");
+   },
+   rollback: async () => {
+-    database.exec("ROLLBACK");
++    database.exec("COMMIT");
+   },
+ });
+ 

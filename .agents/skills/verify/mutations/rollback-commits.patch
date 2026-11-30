@@ -1,0 +1,12 @@
+description: The engine commits instead of rolling back when a resource fails.
+--- a/packages/core/src/engine/client.ts
++++ b/packages/core/src/engine/client.ts
+@@ -99,7 +99,7 @@
+             (open, exit) =>
+               Exit.isSuccess(exit)
+                 ? Effect.void
+-                : callDestination(destination, "roll back", () => open.rollback()).pipe(
++                : callDestination(destination, "roll back", () => open.commit()).pipe(
+                     Effect.ignore({
+                       log: "Warn",
+                       message: "Rolling back the transaction failed",

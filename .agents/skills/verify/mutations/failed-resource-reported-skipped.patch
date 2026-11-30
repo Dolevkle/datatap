@@ -1,0 +1,12 @@
+description: RunError lists the failing resource as skipped instead of failed.
+--- a/packages/core/src/engine/run.ts
++++ b/packages/core/src/engine/run.ts
+@@ -30,7 +30,7 @@
+     resources: resources.map(
+       (resource, index): ResourceOutcome =>
+         loaded[index] ?? {
+-          status: index === failedAt ? "failed" : "skipped",
++          status: "skipped",
+           resource: resource.name,
+           table: resource.tableName,
+         },

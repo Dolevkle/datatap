@@ -1,0 +1,251 @@
+#!/bin/sh
+set -eu
+
+usage() {
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL [--evidence DIR] [--journey NAME]..." >&2
+  echo "journeys: $ALL_JOURNEYS" >&2
+  exit 2
+}
+
+ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent"
+root="$(cd "$(dirname "$0")/../../../.." && pwd)"
+harness="$root/examples/verify-pipeline.ts"
+sqlite_base=""
+postgres_url=""
+evidence="$root/.verify-evidence/journeys-$(date +%Y%m%d-%H%M%S)"
+journeys=""
+
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || usage
+  case "$1" in
+    --sqlite) sqlite_base="$2" ;;
+    --postgres) postgres_url="$2" ;;
+    --evidence) evidence="$2" ;;
+    --journey) journeys="$journeys $2" ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+[ -n "$sqlite_base$postgres_url" ] || usage
+[ -z "$sqlite_base" ] || [ -z "$postgres_url" ] || usage
+[ -n "$journeys" ] || journeys="$ALL_JOURNEYS"
+
+mkdir -p "$evidence"
+checks_log="$evidence/checks.log"
+: >"$checks_log"
+schema_prefix="verify_$(date +%s)_$$"
+pids=""
+broken=0
+
+cleanup() {
+  for pid in $pids; do
+    kill -9 "$pid" 2>/dev/null || true
+  done
+}
+trap cleanup EXIT INT TERM
+
+wait_for() {
+  tries=0
+  until grep -q "$2" "$1" 2>/dev/null; do
+    if [ -n "${3:-}" ] && ! kill -0 "$3" 2>/dev/null; then
+      echo "process $3 exited before '$2' appeared in $1" >&2
+      return 1
+    fi
+    tries=$((tries + 1))
+    if [ "$tries" -gt 300 ]; then
+      echo "timed out after 30s waiting for '$2' in $1" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+}
+
+use_database() {
+  if [ -n "$sqlite_base" ]; then
+    db="${sqlite_base%.db}-$1.db"
+    if [ -e "$db" ]; then
+      echo "$db already exists; pass a --sqlite path whose journey files do not exist yet" >&2
+      exit 2
+    fi
+    mkdir -p "$(dirname "$db")"
+    target="--sqlite $db"
+  else
+    target="--postgres $postgres_url --schema ${schema_prefix}_$(echo "$1" | tr - _)"
+  fi
+}
+
+serve() {
+  log="$evidence/$1.log"
+  shift
+  node "$harness" serve "$@" >"$log" 2>&1 &
+  server_pid=$!
+  pids="$pids $server_pid"
+  wait_for "$log" '^listening ' "$server_pid"
+  api="$(sed -n 's/^listening //p' "$log")"
+}
+
+stop() {
+  kill "$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+}
+
+release() {
+  curl -fsS "$1/release" >/dev/null || true
+}
+
+run_now() {
+  log="$evidence/$1.log"
+  url="$2"
+  shift 2
+  # shellcheck disable=SC2086
+  node "$harness" run --api "$url" $target "$@" >"$log" 2>&1 && status=0 || status=$?
+  echo "exit-status $status" >>"$log"
+}
+
+run_later() {
+  log="$evidence/$1.log"
+  url="$2"
+  shift 2
+  # shellcheck disable=SC2086
+  node "$harness" run --api "$url" $target "$@" >"$log" 2>&1 &
+  run_pid=$!
+  pids="$pids $run_pid"
+}
+
+finish() {
+  wait "$1" && status=0 || status=$?
+  echo "exit-status $status" >>"$evidence/$2.log"
+}
+
+check() {
+  out="$evidence/$(echo "$1" | tr / -).checks.txt"
+  # shellcheck disable=SC2086
+  node "$harness" check "$1" --evidence "$evidence" $target >"$out" 2>&1 && status=0 || status=$?
+  cat "$out"
+  cat "$out" >>"$checks_log"
+  if [ "$status" -ne 0 ] && ! grep -q '^FAIL ' "$out"; then
+    echo "FAIL $1.checker: exit $status without a FAIL line" | tee -a "$checks_log"
+    broken=1
+  fi
+}
+
+plain_step() {
+  journey="$1"
+  step="$2"
+  shift 2
+  serve_args=""
+  run_args=""
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--" ]; then
+      shift
+      run_args="$*"
+      break
+    fi
+    serve_args="$serve_args $1"
+    shift
+  done
+  # shellcheck disable=SC2086
+  serve "$journey-$step.server" $serve_args
+  # shellcheck disable=SC2086
+  run_now "$journey-$step.run" "$api" $run_args
+  stop "$server_pid"
+  check "$journey/$step"
+}
+
+journey_crash() {
+  serve crash-kill.server --hang-on-page 4
+  run_later crash-kill.run "$api"
+  wait_for "$evidence/crash-kill.server.log" '^hanging /orders' "$run_pid" || true
+  kill -9 "$run_pid" 2>/dev/null || true
+  finish "$run_pid" crash-kill.run
+  stop "$server_pid"
+  check crash/kill
+  plain_step crash rerun
+}
+
+journey_incremental() {
+  plain_step incremental seed
+  plain_step incremental touch --touch 3
+  plain_step incremental repeat --touch 3
+}
+
+journey_failure() {
+  plain_step failure fail --fail-on-page 3
+  plain_step failure recover
+}
+
+journey_schema() {
+  plain_step schema first
+  plain_step schema replace
+  plain_step schema full-refresh -- --full-refresh
+}
+
+journey_overlap_subset() {
+  serve overlap-subset-race.server-b --hang-customers
+  server_b=$server_pid
+  api_b=$api
+  run_later overlap-subset-race.run-b "$api_b" --only customers
+  subset_pid=$run_pid
+  wait_for "$evidence/overlap-subset-race.server-b.log" '^hanging /customers' "$subset_pid" || true
+  serve overlap-subset-race.server-a
+  run_now overlap-subset-race.run-a "$api"
+  stop "$server_pid"
+  release "$api_b"
+  finish "$subset_pid" overlap-subset-race.run-b
+  stop "$server_b"
+  check overlap-subset/race
+  plain_step overlap-subset settle
+}
+
+journey_overlap_locked() {
+  serve overlap-locked-race.server-b --hang-on-page 4
+  server_b=$server_pid
+  api_b=$api
+  run_later overlap-locked-race.run-b "$api_b"
+  holder_pid=$run_pid
+  wait_for "$evidence/overlap-locked-race.server-b.log" '^hanging /orders' "$holder_pid" || true
+  serve overlap-locked-race.server-a
+  run_later overlap-locked-race.run-a "$api"
+  waiting_pid=$run_pid
+  if [ -n "$postgres_url" ]; then
+    node "$harness" wait-blocked --postgres "$postgres_url" >"$evidence/overlap-locked-race.blocked.log" 2>&1 || true
+  else
+    wait_for "$evidence/overlap-locked-race.run-a.log" '^result \|^run-error ' "$waiting_pid" || true
+  fi
+  release "$api_b"
+  finish "$holder_pid" overlap-locked-race.run-b
+  finish "$waiting_pid" overlap-locked-race.run-a
+  stop "$server_pid"
+  stop "$server_b"
+  check overlap-locked/race
+  plain_step overlap-locked settle
+}
+
+journey_overlap_concurrent() {
+  serve overlap-concurrent-race.server
+  run_later overlap-concurrent-race.run-a "$api"
+  first_pid=$run_pid
+  run_later overlap-concurrent-race.run-b "$api"
+  second_pid=$run_pid
+  finish "$first_pid" overlap-concurrent-race.run-a
+  finish "$second_pid" overlap-concurrent-race.run-b
+  stop "$server_pid"
+  check overlap-concurrent/race
+  plain_step overlap-concurrent settle
+}
+
+for journey in $journeys; do
+  case " $ALL_JOURNEYS " in
+    *" $journey "*) ;;
+    *) usage ;;
+  esac
+  echo "== $journey"
+  use_database "$journey"
+  "journey_$(echo "$journey" | tr - _)"
+done
+
+passed="$(grep -c '^PASS ' "$checks_log" || true)"
+failed="$(grep -c '^FAIL ' "$checks_log" || true)"
+echo "journeys: $passed passed, $failed failed"
+echo "evidence: $evidence"
+[ "$failed" -eq 0 ] && [ "$broken" -eq 0 ]

@@ -1,0 +1,12 @@
+description: Revert of the overlapping-runs fix: the resource claim uses the run-start state instead of re-reading it after the lock.
+--- a/packages/core/src/engine/load.ts
++++ b/packages/core/src/engine/load.ts
+@@ -107,7 +107,7 @@
+   const claimResource = Effect.fnUntraced(function* (transaction: TransactionClient) {
+     yield* transaction.lockResource({ pipeline: context.pipeline, resource: resource.tableName });
+ 
+-    const current = yield* readCurrentState(transaction);
++    const current = state;
+     const previousTable = current.tables[resource.tableName];
+ 
+     if (emptiesTable && previousTable !== undefined) {

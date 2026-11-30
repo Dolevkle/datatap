@@ -2,11 +2,18 @@ import { createPipeline, RunError } from "datatap";
 import { postgres } from "datatap/postgres";
 import { restApi } from "datatap/rest";
 import { sqlite } from "datatap/sqlite";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Pool } from "pg";
+
+import { checkStep } from "./verify-checks.ts";
+import { parseState } from "./verify-report.ts";
+import type { Snapshot, StoredState, TableStats } from "./verify-report.ts";
 
 const PIPELINE = "verify";
 const START = Date.parse("2026-01-01T00:00:00Z");
@@ -22,6 +29,7 @@ const { positionals, values: options } = parseArgs({
     "page-size": { type: "string", default: "25" },
     "hang-on-page": { type: "string" },
     "fail-on-page": { type: "string" },
+    "hang-customers": { type: "boolean", default: false },
     touch: { type: "string", default: "0" },
     api: { type: "string" },
     sqlite: { type: "string" },
@@ -29,6 +37,8 @@ const { positionals, values: options } = parseArgs({
     schema: { type: "string", default: "verify" },
     "batch-size": { type: "string", default: "50" },
     "full-refresh": { type: "boolean", default: false },
+    only: { type: "string" },
+    evidence: { type: "string" },
   },
 });
 
@@ -86,12 +96,55 @@ const serve = () => {
     (left, right) => left.updated_at.localeCompare(right.updated_at) || left.id - right.id,
   );
 
+  const respondOrders = (
+    response: ServerResponse,
+    url: URL,
+    host: string | undefined,
+    page: number,
+    since: string | null,
+    rows: ReadonlyArray<unknown>,
+    matching: number,
+  ) => {
+    const next = new URL(url);
+    next.host = host ?? next.host;
+    next.searchParams.set("page", String(page + 1));
+    const hasNext = page * pageSize < matching;
+
+    console.log(`served /orders page=${page} since=${since ?? "-"} rows=${rows.length}`);
+    sendJson(response, rows, hasNext ? { link: `<${next.href}>; rel="next"` } : {});
+  };
+
+  const hanging: Array<() => void> = [];
+  let hangCustomers = options["hang-customers"];
+  let hangOrders = hangOnPage !== undefined;
+
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
 
+    if (url.pathname === "/release") {
+      console.log(`released ${hanging.length}`);
+      hangCustomers = false;
+      hangOrders = false;
+      hanging.splice(0).forEach((respond) => {
+        respond();
+      });
+      response.writeHead(200).end();
+      return;
+    }
+
     if (url.pathname === "/customers") {
-      console.log(`served /customers rows=${customers.length}`);
-      sendJson(response, customers, {});
+      const respond = () => {
+        console.log(`served /customers rows=${customers.length}`);
+        sendJson(response, customers, {});
+      };
+
+      if (hangCustomers) {
+        console.log("hanging /customers");
+        hanging.push(respond);
+      } else {
+        respond();
+      }
+
       return;
     }
 
@@ -105,8 +158,11 @@ const serve = () => {
     const matching = since === null ? all : all.filter((row) => row.updated_at >= since);
     const rows = matching.slice((page - 1) * pageSize, page * pageSize);
 
-    if (page === hangOnPage) {
+    if (hangOrders && page === hangOnPage) {
       console.log(`hanging /orders page=${page} since=${since ?? "-"}`);
+      hanging.push(() => {
+        respondOrders(response, url, request.headers.host, page, since, rows, matching.length);
+      });
       return;
     }
 
@@ -116,13 +172,7 @@ const serve = () => {
       return;
     }
 
-    const next = new URL(url);
-    next.host = request.headers.host ?? next.host;
-    next.searchParams.set("page", String(page + 1));
-    const hasNext = page * pageSize < matching.length;
-
-    console.log(`served /orders page=${page} since=${since ?? "-"} rows=${rows.length}`);
-    sendJson(response, rows, hasNext ? { link: `<${next.href}>; rel="next"` } : {});
+    respondOrders(response, url, request.headers.host, page, since, rows, matching.length);
   });
 
   server.listen(integer("port", options.port), "127.0.0.1", () => {
@@ -160,15 +210,15 @@ const run = async () => {
       retry: { maxRetries: 0 },
     },
     resources: [
-      { name: "customers", write: "replace", primaryKey: "id" },
+      { name: "customers", write: "replace", primaryKey: "id" } as const,
       {
         name: "orders",
         write: "merge",
         primaryKey: "id",
         endpoint: { path: "orders" },
         incremental: { field: "updated_at", param: "since", start: new Date(START).toISOString() },
-      },
-    ],
+      } as const,
+    ].filter((resource) => options.only === undefined || resource.name === options.only),
   });
 
   try {
@@ -196,112 +246,235 @@ const run = async () => {
 
 type Cell = string | number | bigint | boolean | null;
 
-const prettyState = (row: Readonly<Record<string, Cell | Uint8Array>> | undefined) => {
-  const resources = row?.["resources"];
-  const updatedAt = row?.["updated_at"];
-
-  return typeof resources === "string" && typeof updatedAt === "string"
-    ? `${resources} (written ${updatedAt})`
-    : "missing";
-};
-
-const counts = (table: string, cursor: string) =>
-  `SELECT count(*) AS rows, count(DISTINCT id) AS distinct_ids, count(DISTINCT _datatap_load_id) AS loads, max(${cursor}) AS max_cursor FROM ${table}`;
-
 const cursorOf = (table: string) => (table === "orders" ? "updated_at" : "id");
 
-const dumpSqlite = (path: string) => {
+const statsSql = (table: string, cursor: string) =>
+  `SELECT count(*) AS rows, count(DISTINCT id) AS distinct_ids, max(${cursor}) AS max_cursor FROM ${table}`;
+
+const loadIdsSql = (table: string) =>
+  `SELECT DISTINCT _datatap_load_id AS load_id FROM ${table} ORDER BY load_id`;
+
+const refundedSql = (table: string) =>
+  `SELECT id FROM ${table} WHERE status = 'refunded' ORDER BY id`;
+
+const sampleSql = (table: string) =>
+  `SELECT id || ' ' || status || ' ' || updated_at AS line FROM ${table} ORDER BY id LIMIT 3`;
+
+const lines = (rows: ReadonlyArray<Readonly<Record<string, Cell | Uint8Array>>>) =>
+  rows.map((row) => String(row["line"]));
+
+const toStats = (
+  counted: Readonly<Record<string, Cell | Uint8Array>> | undefined,
+  loadIds: ReadonlyArray<Readonly<Record<string, Cell | Uint8Array>>>,
+  table: string,
+): TableStats => {
+  const maxCursor = counted?.["max_cursor"];
+
+  return {
+    rows: Number(counted?.["rows"]),
+    distinctIds: Number(counted?.["distinct_ids"]),
+    loadIds: loadIds.map((row) => {
+      const loadId = row["load_id"];
+
+      return typeof loadId === "string" ? loadId : null;
+    }),
+    maxCursor:
+      maxCursor === undefined || maxCursor === null
+        ? null
+        : table === "orders"
+          ? String(maxCursor)
+          : Number(maxCursor),
+  };
+};
+
+const stateOf = (
+  row: Readonly<Record<string, Cell | Uint8Array>> | undefined,
+): StoredState | "missing" => {
+  const state = row?.["state"];
+
+  return typeof state === "string" ? parseState(state) : "missing";
+};
+
+const snapshotSqlite = (path: string): Snapshot => {
+  if (!existsSync(path)) {
+    return {
+      tables: Object.fromEntries(TABLES.map((table) => [table, "missing" as const])),
+      refunded: [],
+      sample: [],
+      state: "missing",
+    };
+  }
+
   const database = new DatabaseSync(path, { readOnly: true });
+  const all = (sql: string, ...parameters: ReadonlyArray<string>) =>
+    database.prepare(sql).all(...parameters);
   const present = new Set(
-    database
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-      .all()
-      .map((row) => row["name"]),
+    all("SELECT name FROM sqlite_master WHERE type = 'table'").map((row) => row["name"]),
   );
   const tables = Object.fromEntries(
     TABLES.map((table) => [
       table,
       present.has(table)
-        ? database.prepare(counts(`"${table}"`, cursorOf(table))).get()
-        : "missing",
+        ? toStats(
+            all(statsSql(`"${table}"`, cursorOf(table)))[0],
+            all(loadIdsSql(`"${table}"`)),
+            table,
+          )
+        : ("missing" as const),
     ]),
   );
-  const state = present.has("_datatap_state")
-    ? database
-        .prepare(
-          "SELECT json_extract(state, '$.resources') AS resources, updated_at FROM _datatap_state WHERE pipeline_name = ?",
-        )
-        .get(PIPELINE)
-    : undefined;
-  const sample = present.has("orders")
-    ? database.prepare("SELECT id, status, updated_at FROM orders ORDER BY id LIMIT 3").all()
-    : [];
+  const snapshot: Snapshot = {
+    tables,
+    refunded: present.has("orders")
+      ? all(refundedSql("orders")).map((row) => Number(row["id"]))
+      : [],
+    sample: present.has("orders") ? lines(all(sampleSql("orders"))) : [],
+    state: present.has("_datatap_state")
+      ? stateOf(all("SELECT state FROM _datatap_state WHERE pipeline_name = ?", PIPELINE)[0])
+      : "missing",
+  };
 
   database.close();
 
-  return { tables, sample, state: prettyState(state) };
+  return snapshot;
 };
 
-const dumpPostgres = async (connectionString: string, schema: string) => {
+const snapshotPostgres = async (connectionString: string, schema: string): Promise<Snapshot> => {
   const pool = new Pool({ connectionString });
-  const select = async (sql: string, parameters: ReadonlyArray<string> = []) =>
+  const all = async (sql: string, parameters: ReadonlyArray<string> = []) =>
     (await pool.query<Record<string, Cell>>(sql, [...parameters])).rows;
   const present = new Set(
     (
-      await select("SELECT table_name FROM information_schema.tables WHERE table_schema = $1", [
+      await all("SELECT table_name FROM information_schema.tables WHERE table_schema = $1", [
         schema,
       ])
     ).map((row) => row["table_name"]),
   );
-  const tables: Record<string, Readonly<Record<string, Cell>> | "missing" | undefined> = {};
+  const tables: Record<string, TableStats | "missing"> = {};
 
   for (const table of TABLES) {
+    const qualified = `"${schema}"."${table}"`;
+
     tables[table] = present.has(table)
-      ? (
-          await select(
-            `SELECT rows::int, distinct_ids::int, loads::int, max_cursor::text FROM (${counts(`"${schema}"."${table}"`, cursorOf(table))}) AS counted`,
-          )
-        )[0]
+      ? toStats(
+          (
+            await all(
+              `SELECT rows::int, distinct_ids::int, max_cursor::text FROM (${statsSql(qualified, cursorOf(table))}) AS counted`,
+            )
+          )[0],
+          await all(loadIdsSql(qualified)),
+          table,
+        )
       : "missing";
   }
 
-  const state = present.has("_datatap_state")
-    ? (
-        await select(
-          `SELECT (state -> 'resources')::text AS resources, updated_at::text FROM "${schema}"._datatap_state WHERE pipeline_name = $1`,
-          [PIPELINE],
+  const orders = `"${schema}".orders`;
+  const snapshot: Snapshot = {
+    tables,
+    refunded: present.has("orders")
+      ? (await all(refundedSql(orders))).map((row) => Number(row["id"]))
+      : [],
+    sample: present.has("orders") ? lines(await all(sampleSql(orders))) : [],
+    state: present.has("_datatap_state")
+      ? stateOf(
+          (
+            await all(
+              `SELECT state::text AS state FROM "${schema}"._datatap_state WHERE pipeline_name = $1`,
+              [PIPELINE],
+            )
+          )[0],
         )
-      )[0]
-    : undefined;
-  const sample = present.has("orders")
-    ? await select(
-        `SELECT id, status, updated_at::text FROM "${schema}".orders ORDER BY id LIMIT 3`,
-      )
-    : [];
+      : "missing",
+  };
 
   await pool.end();
 
-  return { tables, sample, state: prettyState(state) };
+  return snapshot;
 };
 
-const print = (report: {
-  readonly tables: unknown;
-  readonly sample: unknown;
-  readonly state: string;
-}) => {
-  console.log(`tables ${JSON.stringify(report.tables, null, 2)}`);
-  console.log(`sample ${JSON.stringify(report.sample)}`);
-  console.log(`state.resources ${report.state}`);
+const snapshot = async () => {
+  if (options.sqlite !== undefined) {
+    return { destination: "sqlite" as const, snapshot: snapshotSqlite(options.sqlite) };
+  }
+
+  if (options.postgres !== undefined) {
+    return {
+      destination: "postgres" as const,
+      snapshot: await snapshotPostgres(options.postgres, options.schema),
+    };
+  }
+
+  console.error("Pass --sqlite <file> or --postgres <url>");
+  return process.exit(2);
 };
 
 const dump = async () => {
-  if (options.sqlite !== undefined) {
-    print(dumpSqlite(options.sqlite));
-  } else if (options.postgres !== undefined) {
-    print(await dumpPostgres(options.postgres, options.schema));
-  } else {
-    console.error("Pass --sqlite <file> or --postgres <url>");
-    process.exitCode = 2;
+  console.log(JSON.stringify((await snapshot()).snapshot, null, 2));
+};
+
+const check = async (step: string | undefined) => {
+  const evidence = options.evidence;
+
+  if (step === undefined || evidence === undefined) {
+    console.error("Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL)");
+    process.exit(2);
+  }
+
+  const taken = await snapshot();
+  const prefix = step.replace("/", "-");
+
+  writeFileSync(
+    join(evidence, `${prefix}.dump.json`),
+    `${JSON.stringify(taken.snapshot, null, 2)}\n`,
+  );
+
+  const results = checkStep(step, {
+    ...taken,
+    log: (name) => {
+      const path = join(evidence, `${name}.log`);
+
+      return existsSync(path) ? readFileSync(path, "utf8").split("\n") : [];
+    },
+  });
+
+  for (const result of results) {
+    console.log(
+      result.pass
+        ? `PASS ${result.name}`
+        : `FAIL ${result.name}: expected ${result.expected}, got ${result.actual}`,
+    );
+  }
+
+  process.exitCode = results.every((result) => result.pass) ? 0 : 1;
+};
+
+const waitBlocked = async () => {
+  if (options.postgres === undefined) {
+    console.error("Pass --postgres <url>");
+    process.exit(2);
+  }
+
+  const pool = new Pool({ connectionString: options.postgres });
+  const deadline = Date.now() + 30_000;
+
+  try {
+    while (Date.now() < deadline) {
+      const { rows } = await pool.query<{ readonly waiting: number }>(
+        "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()",
+      );
+
+      if ((rows[0]?.waiting ?? 0) > 0) {
+        console.log("blocked: a session is waiting on a lock");
+        return;
+      }
+
+      await delay(100);
+    }
+
+    console.error("no session waited on a lock within 30s");
+    process.exitCode = 1;
+  } finally {
+    await pool.end();
   }
 };
 
@@ -313,7 +486,13 @@ if (command === "serve") {
   await run();
 } else if (command === "dump") {
   await dump();
+} else if (command === "check") {
+  await check(positionals[1]);
+} else if (command === "wait-blocked") {
+  await waitBlocked();
 } else {
-  console.error("Usage: vpx examples/verify-pipeline.ts serve|run|dump [options]");
+  console.error(
+    "Usage: node examples/verify-pipeline.ts serve|run|dump|check|wait-blocked [options]",
+  );
   process.exitCode = 2;
 }

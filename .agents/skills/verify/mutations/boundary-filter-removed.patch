@@ -1,0 +1,12 @@
+description: Records at the stored cursor value are admitted even when their key is in the boundary.
+--- a/packages/core/src/engine/incremental.ts
++++ b/packages/core/src/engine/incremental.ts
+@@ -165,7 +165,7 @@
+         return mismatch(value, start.value);
+       }
+ 
+-      if (order < 0 || (order === 0 && start.keys.has(recordKey()))) {
++      if (order < 0) {
+         return SKIP;
+       }
+     }
