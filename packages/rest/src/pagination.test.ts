@@ -49,6 +49,17 @@ describe("nextLink", () => {
     expect(nextLink("<https://a.com/?page=2>; REL=NEXT")).toBe("https://a.com/?page=2");
   });
 
+  it("reads only the parameter named rel, not rel= inside other parameters", () => {
+    expect(
+      [
+        '<https://a.com/last>; title="go to rel=next page"; rel="prev"',
+        '<https://a.com/p3>; data-rel="next"; rel="prev"',
+        String.raw`<https://a.com/p4>; title="say "rel=next"; ok"; rel=prev`,
+        '<https://a.com/p5>; title="rel=prev"; rel="last next"',
+      ].map(nextLink),
+    ).toStrictEqual([undefined, undefined, undefined, "https://a.com/p5"]);
+  });
+
   it("returns undefined without a next link", () => {
     expect(nextLink('<https://a.com/?page=1>; rel="prev"')).toBeUndefined();
     expect(nextLink(null)).toBeUndefined();

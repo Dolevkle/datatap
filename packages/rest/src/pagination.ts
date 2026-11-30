@@ -39,7 +39,9 @@ const AUTO_NEXT_PATHS = ["next", "links.next", "next_page_url"];
 
 const LINK_PART = /<([^>]*)>(.*)/;
 
-const REL_PARAM = /rel\s*=\s*"?([^";]+)"?/i;
+const LINK_PARAM = /;\s*([^\s=;"]+)\s*(?:=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;]*)))?/g;
+
+const QUOTED_PAIR = /\\(.)/g;
 
 const withParam = (url: URL, name: string, value: string | number) => {
   const next = new URL(url);
@@ -87,10 +89,20 @@ const linkValues = (header: string) => {
   return values;
 };
 
+const relationsOf = (params: string) => {
+  for (const [, name = "", quoted, token] of params.matchAll(LINK_PARAM)) {
+    if (name.toLowerCase() === "rel") {
+      return (quoted?.replaceAll(QUOTED_PAIR, "$1") ?? token ?? "").toLowerCase().split(/\s+/);
+    }
+  }
+
+  return [];
+};
+
 export const nextLink = (header: string | null) => {
   for (const value of header === null ? [] : linkValues(header)) {
     const [, target, params = ""] = LINK_PART.exec(value) ?? [];
-    const rels = REL_PARAM.exec(params)?.[1]?.toLowerCase().split(/\s+/) ?? [];
+    const rels = relationsOf(params);
 
     if (target !== undefined && rels.includes("next")) {
       return target;

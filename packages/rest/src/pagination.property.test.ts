@@ -12,7 +12,13 @@ const Link = Schema.Struct({
   query: QueryText,
   rels: Schema.Array(Rel).check(Schema.isBetweenLength(1, 3)),
   quoted: Schema.Boolean,
-  title: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z ,;]{0,8}$/))),
+  title: Schema.optionalKey(
+    Schema.Union([
+      Schema.String.check(Schema.isPattern(/^[a-z ,;="]{0,8}$/)),
+      Schema.Literals(["see rel=next", 'rel="next"', "rel=next; x"]),
+    ]),
+  ),
+  extra: Schema.optionalKey(Schema.Literals(['data-rel="next"', "xrel=next", "rel-type=next"])),
   separator: Schema.Literals([",", ", ", " ,  "]),
 });
 
@@ -23,9 +29,11 @@ const targetOf = (link: Link) => `https://api.example.com${link.path}?q=${link.q
 const formatLink = (link: Link) => {
   const relValue = link.rels.join(" ");
   const rel = link.quoted || link.rels.length > 1 ? `rel="${relValue}"` : `rel=${relValue}`;
-  const title = link.title === undefined ? "" : `; title="${link.title}"`;
+  const title =
+    link.title === undefined ? "" : `; title="${link.title.replaceAll('"', String.raw`\"`)}"`;
+  const extra = link.extra === undefined ? "" : `; ${link.extra}`;
 
-  return `<${targetOf(link)}>${title}; ${rel}`;
+  return `<${targetOf(link)}>${title}${extra}; ${rel}`;
 };
 
 const formatHeader = (links: ReadonlyArray<Link>) =>
@@ -33,7 +41,7 @@ const formatHeader = (links: ReadonlyArray<Link>) =>
 
 describe("nextLink", () => {
   it.prop(
-    "returns the target of the first link whose rel includes next, in any case, whatever commas, quotes and semicolons the links hold",
+    "returns the target of the first link whose rel includes next, in any case, whatever commas, quotes, semicolons and rel= text the other parameters hold",
     [Schema.Array(Link).check(Schema.isMaxLength(4))],
     ([links]) => {
       const next = links.find((link) => link.rels.some((rel) => rel.toLowerCase() === "next"));
