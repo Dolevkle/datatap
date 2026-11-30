@@ -32,6 +32,14 @@ export const authorize = (
       authorizedHeaders.delete(name);
     }
 
+    if (
+      auth?.type === "api-key" &&
+      auth.location === "query" &&
+      authorizedUrl.searchParams.has(auth.name)
+    ) {
+      authorizedUrl.searchParams.delete(auth.name);
+    }
+
     return { url: authorizedUrl, headers: authorizedHeaders };
   }
 

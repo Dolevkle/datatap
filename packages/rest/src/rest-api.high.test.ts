@@ -75,6 +75,61 @@ describe("credentials across redirects", () => {
   );
 });
 
+const urlsSeenOnCdn = () => {
+  const seen: Array<string> = [];
+
+  server.use(
+    http.get(`${CDN}/things`, ({ request }) => {
+      seen.push(request.url);
+
+      return HttpResponse.json([{ id: 2 }]);
+    }),
+  );
+
+  return seen;
+};
+
+describe("query api key across origins", () => {
+  const client: ClientOptions = {
+    baseUrl: API,
+    auth: { type: "api-key", location: "query", name: "key", value: "TOPSECRET" },
+    retry: { baseDelayMs: 0, maxRetries: 0 },
+  };
+
+  it("is not sent to another origin when a redirect keeps the query string", async () => {
+    const seen = urlsSeenOnCdn();
+
+    server.use(
+      http.get(`${API}/things`, ({ request }) =>
+        HttpResponse.text(null, {
+          status: 301,
+          headers: { location: `${CDN}/things${new URL(request.url).search}` },
+        }),
+      ),
+    );
+
+    await load(client, { name: "things" });
+
+    expect(seen).toStrictEqual([`${CDN}/things`]);
+  });
+
+  it("is not sent to another origin on a next link that echoes the query string", async () => {
+    const seen = urlsSeenOnCdn();
+
+    server.use(
+      http.get(`${API}/things`, ({ request }) =>
+        HttpResponse.json([{ id: 1 }], {
+          headers: { link: `<${CDN}/things${new URL(request.url).search}&page=2>; rel="next"` },
+        }),
+      ),
+    );
+
+    await load(client, { name: "things" });
+
+    expect(seen).toStrictEqual([`${CDN}/things?page=2`]);
+  });
+});
+
 const headersSeenAfterRedirect = (target: string, names: ReadonlyArray<string>) => {
   const seen: Array<Record<string, string | null>> = [];
 

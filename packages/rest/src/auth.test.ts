@@ -75,6 +75,22 @@ describe("authorize", () => {
     ]);
   });
 
+  it("removes every copy of the query API key on another origin and sets one on its own", () => {
+    const auth = { type: "api-key", name: "key", value: "k", location: "query" } as const;
+    const urlAt = (target: string) =>
+      authorize(auth, origin, new URL(target), new Headers()).url.href;
+
+    expect(urlAt("https://cdn.other.com/page2?key=k&page=2&key=old")).toBe(
+      "https://cdn.other.com/page2?page=2",
+    );
+    expect(urlAt("https://cdn.other.com/file?fields=id,title&sig=a~b")).toBe(
+      "https://cdn.other.com/file?fields=id,title&sig=a~b",
+    );
+    expect(urlAt("https://api.example.com/page2?key=old&page=2&key=old")).toBe(
+      "https://api.example.com/page2?key=k&page=2",
+    );
+  });
+
   it("leaves the original URL and headers untouched", () => {
     const headers = new Headers();
 
