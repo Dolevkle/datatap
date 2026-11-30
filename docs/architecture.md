@@ -91,7 +91,7 @@ A resource's `write` option. (The stored table schema calls it `writeDisposition
 
 ### State lives in your database
 
-Each destination keeps a `_datatap_state` table with one row per pipeline. The row holds the schema and cursors as JSON. Writing that row is part of each resource's transaction. Table schemas and cursors are both keyed by the resource's table name, which is unique in a destination, so two sources can each have a resource called `issues`. A cursor stored by an older version under the resource name is still read when the table name has no entry.
+Each destination keeps a `_datatap_state` table with one row per pipeline. The row holds the schema and cursors as JSON. Writing that row is part of each resource's transaction. Table schemas and cursors are both keyed by the resource's table name, which is unique in a destination, so two sources can each have a resource called `issues`. State written before this keying, under the resource name, is not read.
 
 Runs of one pipeline can overlap, for example a cron job that starts before the last one ends. Each resource transaction rewrites the whole state row, so the engine merges instead of overwriting: it locks the resource, re-reads the state when it starts writing rows, and before writing the row it takes a pipeline-wide lock, re-reads the row and changes only its own resource's entries. The resource lock is taken at the first batch, not at `BEGIN`, so a run whose source is still waiting does not block another run of the same resource. Runs of different resources never wait on each other except for the short state lock at the end.
 

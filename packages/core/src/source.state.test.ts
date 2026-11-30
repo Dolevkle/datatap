@@ -38,3 +38,29 @@ describe("two sources in one pipeline", () => {
     expect(result.resources[0]?.rowCount).toBe(1);
   });
 });
+
+const ids = (count: number) => Array.from({ length: count }, (_, index) => ({ id: index + 1 }));
+
+describe("resources whose name is another resource's table", () => {
+  it("does not give a resource the cursor stored for the table named like it", async () => {
+    const destination = memory();
+    const pipeline = createPipeline({ name: "crm", destination });
+    const users = defineResource({
+      name: "users",
+      tableName: "accounts",
+      incremental: { field: "id" },
+      load: () => ids(5),
+    });
+    const accounts = defineResource({
+      name: "accounts",
+      tableName: "people",
+      incremental: { field: "id" },
+      load: () => ids(105),
+    });
+
+    await pipeline.run(users);
+    const result = await pipeline.run(accounts);
+
+    expect(result.resources[0]?.rowCount).toBe(105);
+  });
+});

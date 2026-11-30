@@ -49,9 +49,6 @@ export const decodeState = (pipeline: string, stored: string | undefined) =>
         ),
       );
 
-const resourceState = (state: StoredState, resource: Resource) =>
-  state.resources[resource.tableName] ?? state.resources[resource.name];
-
 const withResource = (
   state: StoredState,
   resource: Resource,
@@ -88,7 +85,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
   const client = yield* DestinationClient;
   const progress = yield* Progress;
   const storedIncremental = (current: StoredState) =>
-    context.fullRefresh ? undefined : resourceState(current, resource)?.incremental;
+    context.fullRefresh ? undefined : current.resources[resource.tableName]?.incremental;
   const emptiesTable = resource.write === "replace" || context.fullRefresh;
   let estimatedTotal: number | undefined;
 
