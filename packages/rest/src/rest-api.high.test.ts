@@ -74,3 +74,58 @@ describe("credentials across redirects", () => {
     },
   );
 });
+
+const headersSeenAfterRedirect = (target: string, names: ReadonlyArray<string>) => {
+  const seen: Array<Record<string, string | null>> = [];
+
+  server.use(
+    http.get(`${API}/export`, () =>
+      HttpResponse.text(null, { status: 302, headers: { location: target } }),
+    ),
+    http.get(target, ({ request }) => {
+      seen.push(Object.fromEntries(names.map((name) => [name, request.headers.get(name)])));
+
+      return HttpResponse.json([{ id: 1 }]);
+    }),
+  );
+
+  return seen;
+};
+
+describe("user headers across redirects", () => {
+  const credentialHeaders = { authorization: "Token TOPSECRET", cookie: "session=TOPSECRET" };
+
+  it("drops authorization and cookie headers on a redirect to another origin", async () => {
+    const seen = headersSeenAfterRedirect(`${CDN}/export.json`, ["authorization", "cookie"]);
+
+    await load({ baseUrl: API, headers: credentialHeaders }, { name: "export" });
+
+    expect(seen).toStrictEqual([{ authorization: null, cookie: null }]);
+  });
+
+  it("drops a header named like the api-key on a redirect to another origin", async () => {
+    const seen = headersSeenAfterRedirect(`${CDN}/export.json`, ["x-api-key"]);
+
+    await load(
+      {
+        baseUrl: API,
+        auth: { type: "api-key", name: "X-Api-Key", value: "TOPSECRET" },
+        headers: { "x-api-key": "TOPSECRET" },
+      },
+      { name: "export" },
+    );
+
+    expect(seen).toStrictEqual([{ "x-api-key": null }]);
+  });
+
+  it("keeps authorization and cookie headers on a same-origin redirect", async () => {
+    const seen = headersSeenAfterRedirect(`${API}/export.json`, ["authorization", "cookie"]);
+
+    await load(
+      { baseUrl: API },
+      { name: "export", endpoint: { path: "export", headers: credentialHeaders } },
+    );
+
+    expect(seen).toStrictEqual([credentialHeaders]);
+  });
+});
