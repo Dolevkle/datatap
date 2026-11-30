@@ -11,9 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Pool } from "pg";
 
-import { checkStep } from "./verify-checks.ts";
-import { parseState } from "./verify-report.ts";
-import type { Snapshot, StoredState, TableStats } from "./verify-report.ts";
+import { checkStep } from "./checks.ts";
+import { parseState } from "./report.ts";
+import type { Snapshot, StoredState, TableStats } from "./report.ts";
 
 const PIPELINE = "verify";
 const START = Date.parse("2026-01-01T00:00:00Z");
@@ -491,8 +491,6 @@ if (command === "serve") {
 } else if (command === "wait-blocked") {
   await waitBlocked();
 } else {
-  console.error(
-    "Usage: node examples/verify-pipeline.ts serve|run|dump|check|wait-blocked [options]",
-  );
+  console.error("Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked [options]");
   process.exitCode = 2;
 }

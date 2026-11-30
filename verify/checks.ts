@@ -1,5 +1,5 @@
-import { parseRun } from "./verify-report.ts";
-import type { Incremental, Snapshot } from "./verify-report.ts";
+import { parseRun } from "./report.ts";
+import type { Incremental, Snapshot } from "./report.ts";
 
 export interface Evidence {
   readonly destination: "sqlite" | "postgres";

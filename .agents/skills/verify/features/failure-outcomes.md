@@ -13,7 +13,7 @@ When the API fails partway through a resource, `run` rejects with a `RunError` t
 
 - The app catches `RunError` from `pipeline.run()` and decides from `retryable` and `resources` whether to schedule a retry.
 
-## Driving it with verify-pipeline
+## Driving it with verify/pipeline.ts
 
 Preconditions:
 

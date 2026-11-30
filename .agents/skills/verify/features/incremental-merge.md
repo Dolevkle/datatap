@@ -13,7 +13,7 @@ A resource with `incremental` and `write: "merge"` sends its stored cursor as `s
 
 - The app runs the same pipeline on a schedule, and the API returns records updated since the last run.
 
-## Driving it with verify-pipeline
+## Driving it with verify/pipeline.ts
 
 Preconditions:
 

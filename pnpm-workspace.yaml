@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - examples
+  - verify
 
 catalogMode: strict
 savePrefix: ""

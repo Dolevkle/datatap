@@ -9,7 +9,7 @@ usage() {
 
 ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
-harness="$root/examples/verify-pipeline.ts"
+harness="$root/verify/pipeline.ts"
 sqlite_base=""
 postgres_url=""
 evidence="$root/.verify-evidence/journeys-$(date +%Y%m%d-%H%M%S)"

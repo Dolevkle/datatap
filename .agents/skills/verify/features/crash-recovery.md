@@ -12,7 +12,7 @@ When the process running a pipeline dies mid-resource, datatap keeps every earli
 
 - The app's process crashes, is OOM-killed, or is redeployed while `pipeline.run()` is in flight, and the app runs the pipeline again on restart.
 
-## Driving it with verify-pipeline
+## Driving it with verify/pipeline.ts
 
 Preconditions:
 

@@ -13,7 +13,7 @@ Two runs of one pipeline can overlap, for example a cron job that starts before 
 - The app runs the pipeline on a schedule, and a slow run is still going when the next one starts.
 - The app runs one resource of a source on one schedule and the whole source on another.
 
-## Driving it with verify-pipeline
+## Driving it with verify/pipeline.ts
 
 Preconditions:
 

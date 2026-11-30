@@ -1,0 +1,16 @@
+{
+  "name": "@datatap/verify",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Harness behind the verify agent skill: real datatap runs against a local fixture API and real SQLite and Postgres databases.",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "datatap": "workspace:*",
+    "pg": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:"
+  }
+}

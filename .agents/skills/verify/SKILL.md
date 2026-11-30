@@ -13,9 +13,9 @@ Paths below are relative to the repo root. Run everything from the repo root.
 
 | Piece                                        | What it does                                                                                                                                                                                                                                  |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `examples/verify-pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`, `check`, `wait-blocked`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
-| `examples/verify-checks.ts`                  | The expected end state of every journey step, as code. `check <journey>/<step>` runs these against the database and the step's logs.                                                                                                          |
-| `examples/verify-report.ts`                  | Parses run logs (`result`, `run-error`, `progress`) and the stored state into typed values for the checks.                                                                                                                                   |
+| `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`, `check`, `wait-blocked`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
+| `verify/checks.ts`                  | The expected end state of every journey step, as code. `check <journey>/<step>` runs these against the database and the step's logs.                                                                                                          |
+| `verify/report.ts`                  | Parses run logs (`result`, `run-error`, `progress`) and the stored state into typed values for the checks.                                                                                                                                   |
 | `.agents/skills/verify/scripts/journeys.sh`  | Runs every journey end to end against fresh databases, checks each step, and exits 1 if any check fails.                                                                                                                                      |
 | `.agents/skills/verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
 | `.agents/skills/verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
@@ -44,12 +44,12 @@ Postgres needs Docker running:
 Run this first whenever anything looks off:
 
 ```sh
-node examples/verify-pipeline.ts nope; echo "exit=$?"     # prints usage and exit=2: imports resolve and Node can run the harness
+node verify/pipeline.ts nope; echo "exit=$?"     # prints usage and exit=2: imports resolve and Node can run the harness
 .agents/skills/verify/scripts/postgres.sh doctor         # container status, image, server version, URL
 docker info --format '{{.ServerVersion}}'                # Docker is up (Postgres only)
 ```
 
-If `node` fails to import `datatap`, run `vp install`. If the harness fails to type-check, the public API changed: fix `examples/verify-pipeline.ts` first.
+If `node` fails to import `datatap`, run `vp install`. If the harness fails to type-check, the public API changed: fix `verify/pipeline.ts` first.
 
 ## Drive
 
@@ -79,23 +79,23 @@ PASS crash/kill.orders-table
 FAIL incremental/touch.outcomes: expected ["customers:loaded:5","orders:loaded:3"], got ["customers:loaded:5","orders:loaded:5"]
 ```
 
-The checks cover, per step: the run's exit code and message; the outcome list from `result` or `run-error` (`resource:status:rowCount`); `retryable`; the `/orders` requests the server logged (page, `since=`, rows served); stored rows and distinct ids per table (duplicates); the distinct `_datatap_load_id` values (which runs wrote rows); the stored cursor and boundary, and that the cursor equals the newest stored row; which resources have state; the columns and write modes in the stored schema; and, on SQLite, that timestamps are stored as UTC text with six fraction digits. [`examples/verify-checks.ts`](../../../examples/verify-checks.ts) holds every expected value.
+The checks cover, per step: the run's exit code and message; the outcome list from `result` or `run-error` (`resource:status:rowCount`); `retryable`; the `/orders` requests the server logged (page, `since=`, rows served); stored rows and distinct ids per table (duplicates); the distinct `_datatap_load_id` values (which runs wrote rows); the stored cursor and boundary, and that the cursor equals the newest stored row; which resources have state; the columns and write modes in the stored schema; and, on SQLite, that timestamps are stored as UTC text with six fraction digits. [`verify/checks.ts`](../../../verify/checks.ts) holds every expected value.
 
 On SQLite, a second writer fails at once with `database is locked` (no busy timeout). The overlap checks accept that outcome on SQLite only, and still require no duplicates, a cursor that matches the stored rows, and a clean `settle` run. On Postgres, every overlapping run must exit 0.
 
 To drive the pieces by hand, for a scenario the journeys do not cover:
 
 ```sh
-node examples/verify-pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang-on-page N] [--hang-customers] [--fail-on-page N] [--touch K]
+node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang-on-page N] [--hang-customers] [--fail-on-page N] [--touch K]
 # prints: listening http://127.0.0.1:<port>; then one line per request: served|hanging|failing /orders page=N since=...
 # GET /release answers every hanging request and stops hanging.
-node examples/verify-pipeline.ts run --api <url> (--sqlite FILE | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE]
+node verify/pipeline.ts run --api <url> (--sqlite FILE | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE]
 # prints: progress {...} per event, then result {...} or run-error {...} (exit code 1)
-node examples/verify-pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])
+node verify/pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])
 # prints the snapshot as JSON: tables (rows, distinctIds, loadIds, maxCursor), refunded ids, sample, parsed state
-node examples/verify-pipeline.ts check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL [--schema NAME])
+node verify/pipeline.ts check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL [--schema NAME])
 # reads DIR/<journey>-<step>.run.log (with an appended "exit-status N" line) and .server.log, writes .dump.json, prints PASS/FAIL lines
-node examples/verify-pipeline.ts wait-blocked --postgres URL
+node verify/pipeline.ts wait-blocked --postgres URL
 # returns once some session in the database waits on a lock (30s limit)
 ```
 

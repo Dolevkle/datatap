@@ -4,7 +4,7 @@ This directory is the maintained source for proving datatap's user-facing behavi
 
 ## Baseline preconditions
 
-- Run from the repo root after `vp install`. `node examples/verify-pipeline.ts nope` prints usage with exit code 2.
+- Run from the repo root after `vp install`. `node verify/pipeline.ts nope` prints usage with exit code 2.
 - SQLite: a database path that does not exist yet, in the scratchpad or `.verify-evidence/`.
 - Postgres: `.agents/skills/verify/scripts/postgres.sh up` printed a URL, and each run uses a fresh `--schema`.
 - The fixture API is started by this run (`serve`) and killed by this run. Never point the harness at an API or database the user owns.
@@ -26,7 +26,7 @@ This directory is the maintained source for proving datatap's user-facing behavi
 
 ## Feature entry contract
 
-Each feature file starts with an H1 title and one paragraph describing the user-visible behavior, then exactly four H2 sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify-pipeline`, `Gotchas`.
+Each feature file starts with an H1 title and one paragraph describing the user-visible behavior, then exactly four H2 sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify/pipeline.ts`, `Gotchas`.
 
 ## Features
 

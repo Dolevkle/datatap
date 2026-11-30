@@ -13,7 +13,7 @@ datatap creates tables from the records: nested objects become `parent__child` c
 
 - The app defines resources without a schema and reads the created tables. It passes `{ fullRefresh: true }` to rebuild from scratch.
 
-## Driving it with verify-pipeline
+## Driving it with verify/pipeline.ts
 
 Preconditions:
 
