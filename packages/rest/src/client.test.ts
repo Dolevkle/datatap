@@ -207,6 +207,77 @@ describe("response problems", () => {
   });
 });
 
+const runWithAuth = (auth: { readonly name: string; readonly value: string }) =>
+  createPipeline({ name: "redirects", destination: memory() }).run(
+    restApi({
+      name: "api",
+      client: {
+        baseUrl: API,
+        auth: { type: "api-key", location: "query", ...auth },
+        retry: { baseDelayMs: 0 },
+      },
+      resources: ["things"],
+    }),
+  );
+
+const redirect = (location: string, status = 302) =>
+  new HttpResponse(null, { status, headers: { location } });
+
+describe("redirects", () => {
+  it("resolves a relative Location and keeps credentials on the client's own origin", async () => {
+    const keys: Array<string | null> = [];
+
+    server.use(
+      http.get(`${API}/things`, () => redirect("/v2/things", 301)),
+      http.get(`${API}/v2/things`, ({ request }) => {
+        keys.push(new URL(request.url).searchParams.get("key"));
+
+        return redirect("https://cdn.example.net/things.json", 307);
+      }),
+      http.get("https://cdn.example.net/things.json", ({ request }) => {
+        keys.push(new URL(request.url).searchParams.get("key"));
+
+        return HttpResponse.json([{ id: 1 }]);
+      }),
+    );
+
+    const result = await runWithAuth({ name: "key", value: "TOPSECRET" });
+
+    expect(result.resources[0]?.rowCount).toBe(1);
+    expect(keys).toStrictEqual(["TOPSECRET", null]);
+  });
+
+  it("fails as a data error, without retrying, after 20 redirects", async () => {
+    let calls = 0;
+
+    server.use(
+      http.get(`${API}/things`, () => {
+        calls += 1;
+
+        return redirect(`${API}/things`);
+      }),
+    );
+
+    const error = await runErrorOf(runOnce());
+
+    expect(error.message).toBe(
+      `Resource "things" failed: GET ${API}/things redirected more than 20 times.`,
+    );
+    expect([error.kind, error.retryable, calls]).toStrictEqual(["data", false, 21]);
+  });
+
+  it("fails as a data error on a redirect without a Location header", async () => {
+    respondInOrder([() => new HttpResponse(null, { status: 303 })]);
+
+    const error = await runErrorOf(runOnce());
+
+    expect(error.message).toBe(
+      `Resource "things" failed: GET ${API}/things returned 303 without a valid Location header.`,
+    );
+    expect([error.kind, error.retryable]).toStrictEqual(["data", false]);
+  });
+});
+
 const runWith = (endpoint: { readonly dataPath?: string; readonly cursorPath?: string }) =>
   createPipeline({ name: "shape", destination: memory() }).run(
     restApi({

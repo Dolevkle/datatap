@@ -55,10 +55,42 @@ const integerParam = (url: URL, name: string, fallback: number) => {
   return Number.isSafeInteger(value) ? value : fallback;
 };
 
+const linkValues = (header: string) => {
+  const values: Array<string> = [];
+  let start = 0;
+  let inTarget = false;
+  let inQuote = false;
+
+  for (let index = 0; index < header.length; index += 1) {
+    const char = header[index];
+
+    if (inQuote) {
+      if (char === "\\") {
+        index += 1;
+      } else if (char === '"') {
+        inQuote = false;
+      }
+    } else if (inTarget) {
+      inTarget = char !== ">";
+    } else if (char === "<") {
+      inTarget = true;
+    } else if (char === '"') {
+      inQuote = true;
+    } else if (char === ",") {
+      values.push(header.slice(start, index));
+      start = index + 1;
+    }
+  }
+
+  values.push(header.slice(start));
+
+  return values;
+};
+
 export const nextLink = (header: string | null) => {
-  for (const part of header?.split(",") ?? []) {
-    const [, target, params = ""] = LINK_PART.exec(part) ?? [];
-    const rels = REL_PARAM.exec(params)?.[1]?.split(/\s+/) ?? [];
+  for (const value of header === null ? [] : linkValues(header)) {
+    const [, target, params = ""] = LINK_PART.exec(value) ?? [];
+    const rels = REL_PARAM.exec(params)?.[1]?.toLowerCase().split(/\s+/) ?? [];
 
     if (target !== undefined && rels.includes("next")) {
       return target;

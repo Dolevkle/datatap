@@ -25,6 +25,10 @@ const DEFAULT_RETRY = { maxRetries: 5, baseDelayMs: 500, maxDelayMs: 60_000 };
 
 const EXCERPT_LENGTH = 200;
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+const MAX_REDIRECTS = 20;
+
 const JsonText = Schema.fromJsonString(Schema.Json);
 
 const describe = (cause: unknown) => (Predicate.isError(cause) ? cause.message : String(cause));
@@ -90,24 +94,60 @@ export class RestClient extends Context.Service<
       const attempt = Effect.fnUntraced(function* (request: RestRequest) {
         const href = request.url.href;
 
-        yield* throttle();
+        const send = Effect.fnUntraced(function* (url: URL) {
+          yield* throttle();
 
-        const target = authorize(options.auth, origin, request.url, request.headers);
-        const response = yield* Effect.tryPromise({
-          try: (interrupt) =>
-            fetchImpl(target.url, {
-              headers: target.headers,
-              signal: AbortSignal.any(
-                request.signal === undefined ? [interrupt] : [interrupt, request.signal],
-              ),
-            }),
-          catch: (cause) =>
-            new RequestError({
-              url: href,
-              message: `GET ${href} failed: ${describe(cause)}`,
-              cause,
-            }),
+          const target = authorize(options.auth, origin, url, request.headers);
+
+          return yield* Effect.tryPromise({
+            try: (interrupt) =>
+              fetchImpl(target.url, {
+                headers: target.headers,
+                redirect: "manual",
+                signal: AbortSignal.any(
+                  request.signal === undefined ? [interrupt] : [interrupt, request.signal],
+                ),
+              }),
+            catch: (cause) =>
+              new RequestError({
+                url: href,
+                message: `GET ${url.href} failed: ${describe(cause)}`,
+                cause,
+              }),
+          });
         });
+
+        let url = request.url;
+        let response = yield* send(url);
+
+        for (let redirects = 0; REDIRECT_STATUSES.has(response.status); redirects += 1) {
+          const location = response.headers.get("location");
+
+          if (redirects === MAX_REDIRECTS) {
+            return yield* new ResponseError({
+              url: href,
+              message: `GET ${href} redirected more than ${MAX_REDIRECTS} times.`,
+              cause: location,
+            });
+          }
+
+          if (location === null || !URL.canParse(location, url)) {
+            return yield* new ResponseError({
+              url: href,
+              message: `GET ${url.href} returned ${response.status} without a valid Location header.`,
+              cause: location,
+            });
+          }
+
+          yield* Effect.tryPromise(() => response.body?.cancel() ?? Promise.resolve()).pipe(
+            Effect.ignore({
+              log: "Warn",
+              message: `Discarding the redirect body from ${url.href} failed`,
+            }),
+          );
+          url = new URL(location, url);
+          response = yield* send(url);
+        }
 
         if (!response.ok) {
           const now = yield* Clock.currentTimeMillis;
