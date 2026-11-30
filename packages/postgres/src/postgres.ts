@@ -1,6 +1,6 @@
 import type { Destination, DestinationTransaction, Row, TableSchema } from "@datatap/core";
-import { Client, Pool } from "pg";
-import type { ClientConfig, PoolClient } from "pg";
+import { Pool } from "pg";
+import type { PoolClient } from "pg";
 
 import { quote } from "./identifiers.ts";
 import { addColumnsSql, batches, createTableSql, rowValues, writeRowsSql } from "./sql.ts";
@@ -30,57 +30,41 @@ const readState = async (client: PoolClient, stateTable: string, pipeline: strin
   return result.rows[0]?.state;
 };
 
-const cancelBackend = async (config: ClientConfig, pid: number) => {
-  const canceller = new Client(config);
-
-  await canceller.connect();
-
-  try {
-    await canceller.query("SELECT pg_cancel_backend($1)", [pid]);
-  } finally {
-    await canceller.end();
-  }
-};
-
 interface Session {
   readonly client: PoolClient;
   readonly schema: string;
   readonly stateTable: string;
-  readonly cancel: () => Promise<void>;
+  readonly isDestroyed: () => boolean;
+  readonly destroy: () => void;
 }
+
+const cancelledLockWait = (signal: AbortSignal) =>
+  new Error("Cancelled while waiting for a lock.", { cause: signal.reason });
 
 const lockUntilCommit = async (
   session: Session,
   key: ReadonlyArray<string>,
   signal: AbortSignal,
 ) => {
-  let cancelFailure: Promise<unknown> = Promise.resolve(undefined);
-  const cancelOnAbort = () => {
-    cancelFailure = session.cancel().then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-  };
+  signal.addEventListener("abort", session.destroy, { once: true });
 
-  signal.addEventListener("abort", cancelOnAbort, { once: true });
+  if (signal.aborted) {
+    session.destroy();
+  }
 
   try {
     await session.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
       JSON.stringify(key),
     ]);
+  } catch (error) {
+    throw signal.aborted ? cancelledLockWait(signal) : error;
   } finally {
-    signal.removeEventListener("abort", cancelOnAbort);
-  }
-
-  const failure = await cancelFailure;
-
-  if (failure !== undefined) {
-    throw new Error("Cancelling the lock wait failed.", { cause: failure });
+    signal.removeEventListener("abort", session.destroy);
   }
 };
 
 const transaction = (session: Session): DestinationTransaction => {
-  const { client, schema, stateTable } = session;
+  const { client, schema, stateTable, isDestroyed } = session;
 
   return {
     lockResource: async ({ pipeline, resource }, signal) => {
@@ -118,7 +102,9 @@ const transaction = (session: Session): DestinationTransaction => {
       await client.query("COMMIT");
     },
     rollback: async () => {
-      await client.query("ROLLBACK");
+      if (!isDestroyed()) {
+        await client.query("ROLLBACK");
+      }
     },
   };
 };
@@ -134,11 +120,17 @@ export const postgres = (options: PostgresOptions): Destination => ({
         ? options.pool
         : new Pool({ connectionString: options.connectionString, max: 1 });
     const client = await pool.connect();
-    const clientConfig = "pool" in options ? options.pool.options : options;
-    let pid = 0;
+    let released: "no" | "destroyed" | "returned" = "no";
+
+    const releaseClient = (destroy: boolean) => {
+      if (released === "no") {
+        released = destroy ? "destroyed" : "returned";
+        client.release(destroy);
+      }
+    };
 
     const release = async (destroy: boolean) => {
-      client.release(destroy);
+      releaseClient(destroy);
 
       if (owned) {
         await pool.end();
@@ -146,10 +138,6 @@ export const postgres = (options: PostgresOptions): Destination => ({
     };
 
     try {
-      const backend = await client.query<{ readonly pid: number }>(
-        "SELECT pg_backend_pid() AS pid",
-      );
-      pid = backend.rows[0]?.pid ?? 0;
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         JSON.stringify(["datatap-setup", schema]),
@@ -174,7 +162,10 @@ export const postgres = (options: PostgresOptions): Destination => ({
           client,
           schema,
           stateTable,
-          cancel: async () => cancelBackend(clientConfig, pid),
+          isDestroyed: () => released === "destroyed",
+          destroy: () => {
+            releaseClient(true);
+          },
         });
       },
       close: async () => release(false),

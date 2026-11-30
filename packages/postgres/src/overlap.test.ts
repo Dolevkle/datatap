@@ -225,13 +225,61 @@ const eventsThenWait = (
     },
   });
 
-const waitingForLock = async (applicationName: string): Promise<void> => {
-  const { rows } = await pool.query(
-    `SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'`,
+const waitingForLock = async (applicationName: string): Promise<number> => {
+  const { rows } = await pool.query<{ readonly pid: number }>(
+    `SELECT pid FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'`,
     [applicationName],
   );
 
-  return rows.length > 0 ? undefined : waitingForLock(applicationName);
+  return rows[0]?.pid ?? waitingForLock(applicationName);
+};
+
+const backendExists = async (pid: number) =>
+  (await pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1", [pid])).rows.length > 0;
+
+const holdEventsLock = async (schema: string) => {
+  const holder = createPipeline({
+    name: "shop",
+    batchSize: 1,
+    destination: postgres({ connectionString: databaseUrl, schema }),
+  });
+  const holderHasLock = Promise.withResolvers<void>();
+  const releaseHolder = Promise.withResolvers<void>();
+  const run = statuses(
+    holder.run(
+      eventsThenWait([{ id: 1 }, { id: 2 }], async () => {
+        holderHasLock.resolve();
+        await releaseHolder.promise;
+      }),
+    ),
+  );
+
+  await holderHasLock.promise;
+
+  return {
+    finish: async () => {
+      releaseHolder.resolve();
+
+      return run;
+    },
+  };
+};
+
+const runCancelledWhileWaiting = async (waiterPool: Pool, schema: string) => {
+  const waiter = createPipeline({
+    name: "shop",
+    destination: postgres({ pool: waiterPool, schema }),
+  });
+  const controller = new AbortController();
+  const outcome = waiter.run(eventsThenWait([{ id: 3 }]), { signal: controller.signal }).then(
+    () => "loaded",
+    (error: unknown) => (error instanceof RunError ? error.kind : String(error)),
+  );
+  const waiterPid = await waitingForLock(schema);
+
+  controller.abort();
+
+  return { waiterPid, outcome: await outcome };
 };
 
 describe("cancelling a run that waits for a resource lock", () => {
@@ -275,6 +323,102 @@ describe("cancelling a run that waits for a resource lock", () => {
       waiterOutcome: "cancelled",
       holderOutcome: [["events", "loaded"]],
       rows: ["1", "2"],
+    });
+  });
+
+  it("rejects the waiting run as cancelled when no new connection can be opened", async () => {
+    const schema = freshSchema();
+    const url = new URL(databaseUrl);
+    let connections = 0;
+    const waiterPool = new Pool({
+      host: url.hostname,
+      port: Number(url.port),
+      user: decodeURIComponent(url.username),
+      database: url.pathname.slice(1),
+      application_name: schema,
+      password: async () => {
+        connections += 1;
+
+        if (connections > 1) {
+          throw new Error("The database refuses new connections.");
+        }
+
+        return decodeURIComponent(url.password);
+      },
+    });
+    const holder = await holdEventsLock(schema);
+
+    const { outcome } = await runCancelledWhileWaiting(waiterPool, schema);
+    const holderOutcome = await holder.finish();
+    await waiterPool.end();
+
+    expect({ outcome, holderOutcome, rows: await eventIds(schema) }).toStrictEqual({
+      outcome: "cancelled",
+      holderOutcome: [["events", "loaded"]],
+      rows: ["1", "2"],
+    });
+  });
+
+  it("ends the waiting connection instead of returning it to the caller's pool", async () => {
+    const schema = freshSchema();
+    const waiterPool = new Pool({
+      connectionString: databaseUrl,
+      application_name: schema,
+      max: 1,
+    });
+    const holder = await holdEventsLock(schema);
+
+    const { waiterPid, outcome } = await runCancelledWhileWaiting(waiterPool, schema);
+    const later = await waiterPool.query<{ readonly pid: number; readonly message: string }>(
+      "SELECT pg_backend_pid() AS pid, 'finished' AS message",
+    );
+    const holderOutcome = await holder.finish();
+    await waiterPool.end();
+
+    expect({
+      outcome,
+      waiterBackendAlive: await backendExists(waiterPid),
+      laterQuery: {
+        sameBackend: later.rows[0]?.pid === waiterPid,
+        message: later.rows[0]?.message,
+      },
+      holderOutcome,
+    }).toStrictEqual({
+      outcome: "cancelled",
+      waiterBackendAlive: false,
+      laterQuery: { sameBackend: false, message: "finished" },
+      holderOutcome: [["events", "loaded"]],
+    });
+  });
+
+  it("rejects a lock request whose signal is already aborted and frees nothing it does not own", async () => {
+    const schema = freshSchema();
+    const connectionString = new URL(databaseUrl);
+    connectionString.searchParams.set("application_name", schema);
+    const destination = postgres({ connectionString: connectionString.href, schema });
+    const holderConnection = await destination.connect();
+    const holder = await holderConnection.begin();
+    const waiterConnection = await destination.connect();
+    const waiter = await waiterConnection.begin();
+    const scope = { pipeline: "shop", resource: "events" };
+    await holder.lockResource(scope, new AbortController().signal);
+
+    const outcome = await waiter.lockResource(scope, AbortSignal.abort()).then(
+      () => "locked",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    await waiter.rollback();
+    await waiterConnection.close();
+    const { rows } = await pool.query<{ readonly held: boolean }>(
+      "SELECT count(*) > 0 AS held FROM pg_locks JOIN pg_stat_activity USING (pid) WHERE application_name = $1 AND locktype = 'advisory' AND granted",
+      [schema],
+    );
+    await holder.rollback();
+    await holderConnection.close();
+
+    expect({ outcome, holderStillHoldsLock: rows[0]?.held }).toStrictEqual({
+      outcome: "Cancelled while waiting for a lock.",
+      holderStillHoldsLock: true,
     });
   });
 });
