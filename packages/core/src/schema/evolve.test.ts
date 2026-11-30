@@ -154,4 +154,77 @@ describe("evolveTable", () => {
       expect(error.message).toContain('cannot switch to "merge"');
     }),
   );
+
+  it.effect("refuses two fields that map to the same column", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        evolveTable(undefined, issues, records({ id: 1, fooBar: 1, foo_bar: 2 }), "l"),
+      );
+
+      expect(error.message).toBe(
+        'Fields "fooBar" and "foo_bar" both map to column "foo_bar". Rename one of them in the resource\'s load function.',
+      );
+    }),
+  );
+
+  it.effect("names nested fields by their path when they collide", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        evolveTable(
+          undefined,
+          issues,
+          records<object>({ id: 1, author: { name: "a", Name: "b" } }),
+          "l",
+        ),
+      );
+
+      expect(error.message).toContain(
+        'Fields "author.name" and "author.Name" both map to column "author__name".',
+      );
+    }),
+  );
+
+  it.effect("refuses a field that maps to the load id column", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        evolveTable(undefined, issues, records({ id: 1, _datatap_load_id: "x" }), "l"),
+      );
+
+      expect(error.message).toContain("reserves for the load id");
+    }),
+  );
+
+  it.effect("refuses to change the primary key of a merge table", () =>
+    Effect.gen(function* () {
+      const first = yield* evolveTable(undefined, merged, records({ id: 1, org: "a" }), "l");
+      const byIdAndOrg = defineResource({
+        name: "issues",
+        write: "merge",
+        primaryKey: ["id", "org"],
+        load: () => [],
+      });
+      const error = yield* Effect.flip(
+        evolveTable(first.table, byIdAndOrg, records({ id: 1, org: "b" }), "l"),
+      );
+
+      expect(error.message).toBe(
+        'Table "issues" merges by primary key (id) and cannot change to (id, org). Drop the table to change the primary key of a "merge" table.',
+      );
+    }),
+  );
+
+  it.effect("keeps merging when the primary key is only spelled differently", () =>
+    Effect.gen(function* () {
+      const first = yield* evolveTable(undefined, merged, records({ id: 1 }), "l");
+      const spelled = defineResource({
+        name: "issues",
+        write: "merge",
+        primaryKey: "ID",
+        load: () => [],
+      });
+      const second = yield* evolveTable(first.table, spelled, records({ ID: 2 }), "l");
+
+      expect(second.rows).toStrictEqual([{ _datatap_load_id: "l", id: 2 }]);
+    }),
+  );
 });

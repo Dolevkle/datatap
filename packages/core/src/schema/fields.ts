@@ -7,7 +7,7 @@ import type { ColumnType } from "./types.ts";
 
 export type FieldValue = Row[string];
 
-export type Field =
+type Field =
   | { readonly kind: "value"; readonly type: ColumnType; readonly value: Exclude<FieldValue, null> }
   | { readonly kind: "null" }
   | { readonly kind: "unsupported"; readonly description: string };
@@ -80,20 +80,28 @@ const classify = (value: unknown): Field => {
   return { kind: "unsupported", description: `a value of type ${typeof value}` };
 };
 
+export interface FlatField {
+  readonly column: string;
+  readonly source: string;
+  readonly field: Field;
+}
+
 export function* flattenFields(
   fields: Iterable<readonly [string, unknown]>,
-  prefix = "",
+  prefix?: { readonly column: string; readonly source: string },
   depth = 0,
-): Generator<readonly [string, Field]> {
+): Generator<FlatField> {
   for (const [key, value] of fields) {
-    const column = prefix === "" ? normalizeIdentifier(key) : nestedIdentifier(prefix, key);
+    const column =
+      prefix === undefined ? normalizeIdentifier(key) : nestedIdentifier(prefix.column, key);
+    const source = prefix === undefined ? key : `${prefix.source}.${key}`;
     const isNested =
       Predicate.isObject(value) && !Predicate.isDate(value) && depth < MAX_NESTING_DEPTH;
 
     if (isNested) {
-      yield* flattenFields(Object.entries(value), column, depth + 1);
+      yield* flattenFields(Object.entries(value), { column, source }, depth + 1);
     } else {
-      yield [column, classify(value)];
+      yield { column, source, field: classify(value) };
     }
   }
 }

@@ -49,7 +49,7 @@ Effect runs the engine internally and never appears in the signatures you call. 
    1. **Extract.** Call the resource's generator with the stored cursor (`lastValue`) and an `AbortSignal`. It may yield single records or arrays (pages). The cursor passed here is a hint for the source, read at run start.
    2. **Claim the resource.** When the first batch arrives, or at the end if there is none, lock the resource's table for the rest of the transaction and read the state again. The table schema and the cursor used to filter come from this read, not from the run-start state, so a run that overlaps another run of the same resource sees what that run committed.
    3. **Filter incrementally.** Drop records older than the cursor, and records at exactly the cursor value that were already loaded. Then advance the cursor.
-   4. **Normalize in batches.** Flatten nested objects into `parent__child` columns, store arrays as JSON, convert names to `snake_case`, infer column types, and compute schema changes against the known schema.
+   4. **Normalize in batches.** Flatten nested objects into `parent__child` columns, store arrays as JSON, convert names to `snake_case` (Unicode letters and digits are kept, lowercased and NFC-normalized, so `имя` stays `имя` and `café` stays distinct from `cafè`), infer column types, and compute schema changes against the known schema.
    5. **Load.** Apply schema changes (create the table, add columns), then insert or upsert the batch.
    6. **Merge the state.** Take a short pipeline-wide lock, read the state once more, and replace only this resource's table schema and cursor in it.
    7. **Commit** the rows, the schema and the new cursor in the same transaction. Any failure rolls all of it back, so the next run retries from the old cursor.
@@ -86,6 +86,8 @@ A resource's `write` option. (The stored table schema calls it `writeDisposition
 - New fields become `add-columns` changes. Columns are never dropped or narrowed.
 - An integer value fits a `double` column. Any other type mismatch goes into a _variant column_, `<column>__v_<type>`, so no data is lost and no existing column changes type. This is dlt's rule.
 - Primary key columns cannot get variants. A mismatched or missing primary key value fails the run with a `DataError`.
+- Two fields of one record that normalize to the same column (`fooBar` and `foo_bar`, or a field named `_datatap_load_id`) fail the run with a `DataError` naming both fields and the column, instead of one silently overwriting the other.
+- A `merge` table keeps the primary key it was created with. If `primaryKey` changes to a different set of columns, the run fails with a `DataError`; drop the table to change the key.
 
 ### State lives in your database
 
@@ -118,7 +120,7 @@ Inside the package, `RestClient` is a `Context.Service` that owns `fetch`, auth,
 | `@datatap/core`     | Public API, the Effect engine, the destination interface, and `memory()`, an in-memory destination for tests.                                                                                                                                                                                                                                                                                                                                               |
 | `@datatap/sqlite`   | SQLite destination built on `node:sqlite` (Node 22.18+), with no native dependencies. Types map to `INTEGER`, `REAL` and `TEXT`. Timestamps are stored as UTC text with six fraction digits (`2026-01-02T01:04:05.000000Z`), so text order is time order. Merge tables declare their key columns `NOT NULL`, because SQLite otherwise allows NULL in a non-integer primary key. Writes read results as bigints, so integer keys above 2^53 do not overflow. |
 | `@datatap/rest`     | Declarative REST source: pagination, auth, retries, rate limiting and incremental parameters. Uses only `fetch`.                                                                                                                                                                                                                                                                                                                                            |
-| `@datatap/postgres` | Postgres destination on `pg` for Supabase, Neon, RDS or self-hosted Postgres. Native types (`bigint`, `double precision`, `boolean`, `timestamptz`, `jsonb`), a configurable schema, schema changes inside the load transaction, chunked multi-row inserts, and names over 63 characters shortened with a stable hash. Tested against a real Postgres through Testcontainers.                                                                               |
+| `@datatap/postgres` | Postgres destination on `pg` for Supabase, Neon, RDS or self-hosted Postgres. Native types (`bigint`, `double precision`, `boolean`, `timestamptz`, `jsonb`), a configurable schema, schema changes inside the load transaction, chunked multi-row inserts, and names over 63 UTF-8 bytes shortened with a stable hash. Tested against a real Postgres through Testcontainers.                                                                              |
 
 ## Roadmap
 

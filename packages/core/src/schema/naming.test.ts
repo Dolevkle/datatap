@@ -14,6 +14,11 @@ describe("normalizeIdentifier", () => {
     ["trailing_", "trailing"],
     ["2fa", "_2fa"],
     ["!!!", "_"],
+    ["имя", "имя"],
+    ["Фамилия", "фамилия"],
+    ["café", "café"],
+    ["cafe\u0301", "café"],
+    ["名前", "名前"],
   ])("normalizes %j to %j", (input, expected) => {
     expect(normalizeIdentifier(input)).toBe(expected);
   });

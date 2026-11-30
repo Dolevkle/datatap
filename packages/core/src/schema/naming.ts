@@ -1,6 +1,6 @@
 const ACRONYM_BOUNDARY = /([A-Z]+)([A-Z][a-z])/g;
 const CASE_BOUNDARY = /([a-z\d])([A-Z])/g;
-const INVALID_CHARACTERS = /[^a-z\d_]+/g;
+const INVALID_CHARACTERS = /[^\p{L}\p{M}\p{N}_]+/gu;
 const REPEATED_UNDERSCORES = /_+/g;
 const TRAILING_UNDERSCORES = /_+$/;
 const LEADING_DIGIT = /^\d/;
@@ -11,6 +11,7 @@ export const LOAD_ID_COLUMN = "_datatap_load_id";
 
 export const normalizeIdentifier = (identifier: string) => {
   const snake = identifier
+    .normalize("NFC")
     .replaceAll(ACRONYM_BOUNDARY, "$1_$2")
     .replaceAll(CASE_BOUNDARY, "$1_$2")
     .toLowerCase()
