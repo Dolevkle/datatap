@@ -98,6 +98,31 @@ describe("incremental cursor ordering", () => {
   });
 });
 
+describe("incremental cursor values that are not a number or a date", () => {
+  it.each([
+    ["a MySQL zero date-time", "0000-00-00 00:00:00", "2026-01-01 10:00:00", "2026-01-02 10:00:00"],
+    ["a MySQL zero date", "0000-00-00", "2026-01-01", "2026-01-02"],
+    ["an empty string", "", "2026-01-01", "2026-01-02"],
+    ["an empty string among zoned timestamps", "", "2026-01-01T10:00:00Z", "2026-01-02T10:00:00Z"],
+    ["a month that does not exist", "2026-13-01", "2026-01-01", "2026-01-02"],
+    ["February 30", "2026-02-30", "2026-02-28", "2026-03-01T12:00:00Z"],
+    ["April 31", "2026-04-31T10:00:00Z", "2026-04-01T10:00:00Z", "2026-04-30T12:00:00Z"],
+    ["hour 24", "2026-01-01T24:00", "2026-01-01T10:00:00Z", "2026-01-01T23:00:00Z"],
+  ])(
+    "loads a record whose cursor is %s and still keeps later records",
+    async (_label, sentinel, first, later) => {
+      const firstRun = [
+        { id: 1, cursor: sentinel },
+        { id: 2, cursor: first },
+      ];
+
+      await expect(
+        twoRuns(firstRun, [...firstRun, { id: 3, cursor: later }]),
+      ).resolves.toStrictEqual([1, 2, 3]);
+    },
+  );
+});
+
 const permutations = <T>(values: ReadonlyArray<T>): ReadonlyArray<ReadonlyArray<T>> =>
   values.length <= 1
     ? [values]
@@ -127,7 +152,7 @@ const storedCursorAndRerunRows = async (cursors: ReadonlyArray<string>) => {
 
 describe("incremental cursor ordering across kinds of values", () => {
   it.each([
-    ["numbers and text", ["2", "10", "1a"], "1a"],
+    ["numbers and text", ["2", "10", "1a"], "10"],
     [
       "zoned and unzoned timestamps",
       ["2026-01-01T10:00:00+05:00", "2026-01-01T06:00:00Z", "2026-01-01T07:00:00"],

@@ -90,22 +90,22 @@ const instantMicrosReadingUtc = (value: string) => {
 };
 
 type StringCursor =
-  | { readonly kind: "decimal"; readonly rank: 0; readonly match: RegExpExecArray }
-  | { readonly kind: "timestamp"; readonly rank: 1; readonly micros: bigint }
-  | { readonly kind: "text"; readonly rank: 2; readonly text: string };
+  | { readonly kind: "text"; readonly rank: 0; readonly text: string }
+  | { readonly kind: "decimal"; readonly rank: 1; readonly match: RegExpExecArray }
+  | { readonly kind: "timestamp"; readonly rank: 2; readonly micros: bigint };
 
 const classify = (value: string): StringCursor => {
   const micros = instantMicrosReadingUtc(value);
 
   if (micros !== undefined) {
-    return { kind: "timestamp", rank: 1, micros };
+    return { kind: "timestamp", rank: 2, micros };
   }
 
   const match = CANONICAL_DECIMAL.exec(value);
 
   return match === null
-    ? { kind: "text", rank: 2, text: value }
-    : { kind: "decimal", rank: 0, match };
+    ? { kind: "text", rank: 0, text: value }
+    : { kind: "decimal", rank: 1, match };
 };
 
 const compareStrings = (left: string, right: string): Order => {

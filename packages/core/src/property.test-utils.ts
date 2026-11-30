@@ -97,8 +97,24 @@ const OtherText = Schema.String.check(Schema.isPattern(/^[\d a-z.:+-]{0,5}$/));
 
 const DateOnlyText = Schema.String.check(Schema.isPattern(/^20\d{2}-[01]\d-[0-3]\d$/));
 
+export const NotACursorText = Schema.Literals([
+  "",
+  "0000-00-00",
+  "0000-00-00 00:00:00",
+  "0000-00-00T00:00:00Z",
+  "2026-13-01",
+  "2026-02-30",
+  "2025-02-29",
+  "2026-04-31T10:00:00Z",
+  "2026-01-01T24:00",
+  "2026-01-01T24:00:00Z",
+  "n/a",
+  "null",
+]);
+
 export const CursorString = Schema.Union([
   TimestampSpelling,
+  NotACursorText,
   DecimalText,
   LargeIntegerText,
   OtherText,
