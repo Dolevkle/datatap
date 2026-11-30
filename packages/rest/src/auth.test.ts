@@ -52,6 +52,29 @@ describe("authorize", () => {
     expect(result.headers.has("authorization")).toBe(false);
   });
 
+  it("drops configured credential headers on another origin and keeps them on its own", () => {
+    const auth = { type: "api-key", name: "x-api-key", value: "k" } as const;
+    const configured = new Headers({
+      authorization: "Bearer user",
+      cookie: "sid=1",
+      "proxy-authorization": "Basic p",
+      "x-api-key": "user-key",
+      "x-trace": "abc",
+    });
+    const headersAt = (target: string) => [
+      ...authorize(auth, origin, new URL(target), configured).headers.entries(),
+    ];
+
+    expect(headersAt("https://cdn.other.com/page2")).toStrictEqual([["x-trace", "abc"]]);
+    expect(headersAt("https://api.example.com/page2")).toStrictEqual([
+      ["authorization", "Bearer user"],
+      ["cookie", "sid=1"],
+      ["proxy-authorization", "Basic p"],
+      ["x-api-key", "k"],
+      ["x-trace", "abc"],
+    ]);
+  });
+
   it("leaves the original URL and headers untouched", () => {
     const headers = new Headers();
 

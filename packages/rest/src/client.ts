@@ -29,8 +29,6 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const MAX_REDIRECTS = 20;
 
-const CROSS_ORIGIN_DROPPED_HEADERS = ["authorization", "cookie", "proxy-authorization"];
-
 const JsonText = Schema.fromJsonString(Schema.Json);
 
 const describe = (cause: unknown) => (Predicate.isError(cause) ? cause.message : String(cause));
@@ -52,19 +50,6 @@ export class RestClient extends Context.Service<
     Layer.sync(RestClient, () => {
       const fetchImpl = options.fetch ?? globalThis.fetch;
       const origin = new URL(options.baseUrl).origin;
-      const credentialHeaders =
-        options.auth?.type === "api-key" && options.auth.location !== "query"
-          ? [...CROSS_ORIGIN_DROPPED_HEADERS, options.auth.name]
-          : CROSS_ORIGIN_DROPPED_HEADERS;
-      const withoutCredentials = (headers: Headers) => {
-        const stripped = new Headers(headers);
-
-        for (const name of credentialHeaders) {
-          stripped.delete(name);
-        }
-
-        return stripped;
-      };
       const retry = {
         maxRetries: options.retry?.maxRetries ?? DEFAULT_RETRY.maxRetries,
         baseDelayMs: options.retry?.baseDelayMs ?? DEFAULT_RETRY.baseDelayMs,
@@ -109,10 +94,10 @@ export class RestClient extends Context.Service<
       const attempt = Effect.fnUntraced(function* (request: RestRequest) {
         const href = request.url.href;
 
-        const send = Effect.fnUntraced(function* (url: URL, headers: Headers) {
+        const send = Effect.fnUntraced(function* (url: URL) {
           yield* throttle();
 
-          const target = authorize(options.auth, origin, url, headers);
+          const target = authorize(options.auth, origin, url, request.headers);
 
           return yield* Effect.tryPromise({
             try: (interrupt) =>
@@ -133,8 +118,7 @@ export class RestClient extends Context.Service<
         });
 
         let url = request.url;
-        let headers = request.headers;
-        let response = yield* send(url, headers);
+        let response = yield* send(url);
 
         for (let redirects = 0; REDIRECT_STATUSES.has(response.status); redirects += 1) {
           const location = response.headers.get("location");
@@ -161,14 +145,8 @@ export class RestClient extends Context.Service<
               message: `Discarding the redirect body from ${url.href} failed`,
             }),
           );
-          const next = new URL(location, url);
-
-          if (next.origin !== url.origin) {
-            headers = withoutCredentials(headers);
-          }
-
-          url = next;
-          response = yield* send(url, headers);
+          url = new URL(location, url);
+          response = yield* send(url);
         }
 
         if (!response.ok) {

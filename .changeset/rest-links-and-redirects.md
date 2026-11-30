@@ -2,4 +2,4 @@
 "@datatap/rest": patch
 ---
 
-Follow `Link` header next URLs that contain commas, and match `rel` case-insensitively. Follow redirects inside the client so credentials, including API keys in a header or the query, are never sent to another origin after a redirect. As with `fetch`'s own redirects, `authorization`, `cookie` and `proxy-authorization` headers you set in `headers`, and a header with the `api-key` auth's name, are dropped once a redirect leaves the origin.
+Follow `Link` header next URLs that contain commas, and match `rel` case-insensitively. Follow redirects inside the client. Every request, including next pages and each redirect hop, gets its headers from the configuration and its own URL: the `auth` credentials and the `authorization`, `cookie` and `proxy-authorization` headers you set in `headers` (plus a header with the `api-key` auth's name) are sent only to the client's own origin, and sent again when a redirect chain returns there. Put any other secret header in `auth` as an `api-key` so it is scoped the same way.
