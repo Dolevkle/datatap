@@ -137,8 +137,8 @@ export const postgres = (options: PostgresOptions): Destination => ({
     const clientConfig = "pool" in options ? options.pool.options : options;
     let pid = 0;
 
-    const close = async () => {
-      client.release();
+    const release = async (destroy: boolean) => {
+      client.release(destroy);
 
       if (owned) {
         await pool.end();
@@ -150,12 +150,17 @@ export const postgres = (options: PostgresOptions): Destination => ({
         "SELECT pg_backend_pid() AS pid",
       );
       pid = backend.rows[0]?.pid ?? 0;
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        JSON.stringify(["datatap-setup", schema]),
+      ]);
       await client.query(`CREATE SCHEMA IF NOT EXISTS ${quote(schema)}`);
       await client.query(
         `CREATE TABLE IF NOT EXISTS ${stateTable} (pipeline_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,
       );
+      await client.query("COMMIT");
     } catch (error) {
-      await close();
+      await release(true);
 
       throw error;
     }
@@ -172,7 +177,7 @@ export const postgres = (options: PostgresOptions): Destination => ({
           cancel: async () => cancelBackend(clientConfig, pid),
         });
       },
-      close,
+      close: async () => release(false),
     };
   },
 });

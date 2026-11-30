@@ -193,6 +193,23 @@ describe("overlapping runs of one pipeline", () => {
 
     expect(await eventIds(schema)).toStrictEqual(["1", "2", "3"]);
   });
+
+  it("lets runs that start together on a fresh schema all connect", async () => {
+    const schema = freshSchema();
+    const events = defineResource({ name: "events", load: () => [{ id: 1 }] });
+    const runs = Array.from({ length: 8 }, () =>
+      statuses(
+        createPipeline({
+          name: "shop",
+          destination: postgres({ connectionString: databaseUrl, schema }),
+        }).run(events),
+      ),
+    );
+
+    expect(await Promise.all(runs)).toStrictEqual(
+      Array.from({ length: 8 }, () => [["events", "loaded"]]),
+    );
+  });
 });
 
 const eventsThenWait = (
