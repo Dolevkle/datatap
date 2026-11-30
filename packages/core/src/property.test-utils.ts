@@ -1,0 +1,80 @@
+import { Schema } from "effect";
+
+export const intBetween = (minimum: number, maximum: number) =>
+  Schema.Int.check(Schema.isBetween({ minimum, maximum }));
+
+export const Spelling = Schema.Struct({
+  offsetMinutes: Schema.Literals([0, -300, -240, 60, 120, 345]),
+  extraZeros: intBetween(0, 3),
+});
+
+export type Spelling = typeof Spelling.Type;
+
+export const Instant = Schema.Struct({
+  halfHours: intBetween(-4, 4),
+  micros: Schema.Literals([0, 1, 500_000, 999_999]),
+});
+
+export type Instant = typeof Instant.Type;
+
+export const TimestampSpelling = Schema.Struct({ instant: Instant, spelling: Spelling });
+
+const BASE_MILLIS = 1_793_500_200_000;
+
+const epochMicrosOf = ({ halfHours, micros }: Instant) =>
+  (BASE_MILLIS + halfHours * 1_800_000) * 1000 + micros;
+
+const twoDigits = (value: number) => String(value).padStart(2, "0");
+
+const zoneOf = (offsetMinutes: number) => {
+  if (offsetMinutes === 0) {
+    return "Z";
+  }
+
+  const sign = offsetMinutes < 0 ? "-" : "+";
+  const minutes = Math.abs(offsetMinutes);
+
+  return `${sign}${twoDigits(Math.floor(minutes / 60))}:${twoDigits(minutes % 60)}`;
+};
+
+export const spellEpochMicros = (epochMicros: number, spelling: Spelling) => {
+  const micros = epochMicros % 1_000_000;
+  const seconds = (epochMicros - micros) / 1_000_000;
+  const local = new Date((seconds + spelling.offsetMinutes * 60) * 1000).toISOString().slice(0, 19);
+  const fraction =
+    String(micros).padStart(6, "0").replace(/0+$/, "") + "0".repeat(spelling.extraZeros);
+
+  return `${local}${fraction === "" ? "" : `.${fraction}`}${zoneOf(spelling.offsetMinutes)}`;
+};
+
+export const spellInstant = (instant: Instant, spelling: Spelling) =>
+  spellEpochMicros(epochMicrosOf(instant), spelling);
+
+const DecimalText = Schema.String.check(Schema.isPattern(/^-?(?:0|[1-9]\d{0,2})(?:\.\d{1,2})?$/));
+
+const LargeIntegerText = Schema.String.check(Schema.isPattern(/^[1-9]\d{15,24}$/));
+
+const OtherText = Schema.String.check(Schema.isPattern(/^[\d a-z.:+-]{0,5}$/));
+
+const DateOnlyText = Schema.String.check(Schema.isPattern(/^20\d{2}-[01]\d-[0-3]\d$/));
+
+const CursorString = Schema.Union([
+  TimestampSpelling,
+  DecimalText,
+  LargeIntegerText,
+  OtherText,
+  DateOnlyText,
+]);
+
+export const CursorValue = Schema.Union([CursorString, Schema.Finite]);
+
+const isTimestampSpelling = Schema.is(TimestampSpelling);
+
+export const cursorOf = (value: typeof CursorValue.Type) =>
+  isTimestampSpelling(value) ? spellInstant(value.instant, value.spelling) : value;
+
+export const shuffled = <A>(items: ReadonlyArray<A>, ranks: ReadonlyArray<number>) =>
+  items
+    .map((item, index) => ({ item, index, rank: ranks[index % Math.max(ranks.length, 1)] ?? 0 }))
+    .toSorted((left, right) => left.rank - right.rank || left.index - right.index)
+    .map(({ item }) => item);

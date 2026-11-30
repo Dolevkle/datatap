@@ -35,9 +35,11 @@
   },
   "devDependencies": {
     "@datatap/core": "workspace:*",
+    "@effect/vitest": "catalog:",
     "@testcontainers/postgresql": "catalog:",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
+    "effect": "catalog:",
     "vite-plus": "catalog:"
   },
   "peerDependencies": {
