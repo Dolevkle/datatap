@@ -64,3 +64,47 @@ describe("incremental cursor ordering", () => {
     ]);
   });
 });
+
+const permutations = <T>(values: ReadonlyArray<T>): ReadonlyArray<ReadonlyArray<T>> =>
+  values.length <= 1
+    ? [values]
+    : values.flatMap((value, index) =>
+        permutations(values.toSpliced(index, 1)).map((rest) => [value, ...rest]),
+      );
+
+const storedCursorAndRerunRows = async (cursors: ReadonlyArray<string>) => {
+  const pipeline = createPipeline({ name: "ordering", destination: memory() });
+  const records = cursors.map((cursor, index) => ({ id: index, cursor }));
+  let seenLastValue: unknown;
+  const items = defineResource({
+    name: "items",
+    incremental: { field: "cursor" },
+    load: ({ lastValue }) => {
+      seenLastValue = lastValue;
+
+      return records;
+    },
+  });
+
+  await pipeline.run(items);
+  const rerun = await pipeline.run(items);
+
+  return { cursor: seenLastValue, rerunRows: rerun.resources[0]?.rowCount };
+};
+
+describe("incremental cursor ordering across kinds of values", () => {
+  it.each([
+    ["numbers and text", ["2", "10", "1a"], "1a"],
+    [
+      "zoned and unzoned timestamps",
+      ["2026-01-01T10:00:00+05:00", "2026-01-01T06:00:00Z", "2026-01-01T07:00:00"],
+      "2026-01-01T07:00:00",
+    ],
+  ])("stores the same cursor for %s in any order", async (_kinds, values, highest) => {
+    const outcomes = await Promise.all(permutations(values).map(storedCursorAndRerunRows));
+
+    expect(outcomes).toStrictEqual(
+      permutations(values).map(() => ({ cursor: highest, rerunRows: 0 })),
+    );
+  });
+});

@@ -67,16 +67,9 @@ const orderOf = <T extends string | number | bigint>(left: T, right: T): Order =
 
 const CANONICAL_DECIMAL = /^(-?(?:0|[1-9]\d*))(?:\.(\d+))?$/;
 
-const compareDecimals = (left: string, right: string): Order | undefined => {
-  const leftMatch = CANONICAL_DECIMAL.exec(left);
-  const rightMatch = CANONICAL_DECIMAL.exec(right);
-
-  if (leftMatch === null || rightMatch === null) {
-    return undefined;
-  }
-
-  const [, leftInteger = "", leftFraction = ""] = leftMatch;
-  const [, rightInteger = "", rightFraction = ""] = rightMatch;
+const compareDecimals = (left: RegExpExecArray, right: RegExpExecArray): Order => {
+  const [, leftInteger = "", leftFraction = ""] = left;
+  const [, rightInteger = "", rightFraction = ""] = right;
   const scale = Math.max(leftFraction.length, rightFraction.length);
   const scaled = (integer: string, fraction: string) =>
     BigInt(integer + fraction.padEnd(scale, "0"));
@@ -84,13 +77,42 @@ const compareDecimals = (left: string, right: string): Order | undefined => {
   return orderOf(scaled(leftInteger, leftFraction), scaled(rightInteger, rightFraction));
 };
 
-const compareTimestamps = (left: string, right: string): Order | undefined => {
-  const leftMicros = parseIsoTimestampMicros(left);
-  const rightMicros = parseIsoTimestampMicros(right);
+type StringCursor =
+  | { readonly kind: "decimal"; readonly rank: 0; readonly match: RegExpExecArray }
+  | { readonly kind: "timestamp"; readonly rank: 1; readonly micros: bigint }
+  | { readonly kind: "text"; readonly rank: 2; readonly text: string };
 
-  return leftMicros === undefined || rightMicros === undefined
-    ? undefined
-    : orderOf(leftMicros, rightMicros);
+const classify = (value: string): StringCursor => {
+  const micros = parseIsoTimestampMicros(value);
+
+  if (micros !== undefined) {
+    return { kind: "timestamp", rank: 1, micros };
+  }
+
+  const match = CANONICAL_DECIMAL.exec(value);
+
+  return match === null
+    ? { kind: "text", rank: 2, text: value }
+    : { kind: "decimal", rank: 0, match };
+};
+
+const compareStrings = (left: string, right: string): Order => {
+  const leftCursor = classify(left);
+  const rightCursor = classify(right);
+
+  if (leftCursor.kind === "decimal" && rightCursor.kind === "decimal") {
+    return compareDecimals(leftCursor.match, rightCursor.match);
+  }
+
+  if (leftCursor.kind === "timestamp" && rightCursor.kind === "timestamp") {
+    return orderOf(leftCursor.micros, rightCursor.micros);
+  }
+
+  if (leftCursor.kind === "text" && rightCursor.kind === "text") {
+    return orderOf(leftCursor.text, rightCursor.text);
+  }
+
+  return orderOf(leftCursor.rank, rightCursor.rank);
 };
 
 const compare = (left: IncrementalValue, right: IncrementalValue): Order | undefined => {
@@ -99,7 +121,7 @@ const compare = (left: IncrementalValue, right: IncrementalValue): Order | undef
   }
 
   if (Predicate.isString(left) && Predicate.isString(right)) {
-    return compareTimestamps(left, right) ?? compareDecimals(left, right) ?? orderOf(left, right);
+    return compareStrings(left, right);
   }
 
   return undefined;
