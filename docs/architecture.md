@@ -67,6 +67,8 @@ Every error has a `kind` (`auth`, `rate-limit`, `transient`, `data`, `cancelled`
 
 A resource declares `incremental: { field: "updated_at", start }`. State stores the highest value of that field seen so far (internally, the _cursor_) plus the keys of the records at exactly that value (the _boundary_). On the next run, a record is dropped if its cursor is lower than the stored value, or equal to it and already in the boundary. This handles APIs that return the boundary record again (`since=` is often inclusive) without losing records that share a timestamp. Boundary keys are the primary key when there is one, and otherwise a stable hash of the record.
 
+Cursor values are compared by meaning, not by text, so the stored state keeps the raw value. Two ISO 8601 date-times with a zone (the same strings schema inference types as `timestamp`) compare by instant at microsecond precision, so offsets across a DST change and trimmed zero fractions order correctly. Two strings that both spell the same instant are equal, and the boundary keys decide. Two canonical decimal strings such as `"9"` and `"10"` compare as exact numbers, including integers beyond `Number.MAX_SAFE_INTEGER`. Numbers compare numerically, and any other pair of strings compares as text.
+
 ### Write modes
 
 A resource's `write` option. (The stored table schema calls it `writeDisposition`, dlt's name, which destinations read.)

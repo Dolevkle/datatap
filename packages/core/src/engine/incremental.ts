@@ -1,6 +1,7 @@
 import { Predicate } from "effect";
 
 import type { IncrementalValue, Resource } from "../resource.ts";
+import { parseIsoTimestampMicros } from "../schema/timestamp.ts";
 import type { DataRecord } from "../schema/types.ts";
 import { canonicalJson, fingerprint } from "./fingerprint.ts";
 
@@ -54,16 +55,54 @@ const toIncrementalValue = (value: unknown): IncrementalValue | undefined => {
   return undefined;
 };
 
-const compare = (left: IncrementalValue, right: IncrementalValue) => {
-  if (typeof left !== typeof right) {
-    return undefined;
-  }
+type Order = -1 | 0 | 1;
 
+const orderOf = <T extends string | number | bigint>(left: T, right: T): Order => {
   if (left === right) {
     return 0;
   }
 
   return left < right ? -1 : 1;
+};
+
+const CANONICAL_DECIMAL = /^(-?(?:0|[1-9]\d*))(?:\.(\d+))?$/;
+
+const compareDecimals = (left: string, right: string): Order | undefined => {
+  const leftMatch = CANONICAL_DECIMAL.exec(left);
+  const rightMatch = CANONICAL_DECIMAL.exec(right);
+
+  if (leftMatch === null || rightMatch === null) {
+    return undefined;
+  }
+
+  const [, leftInteger = "", leftFraction = ""] = leftMatch;
+  const [, rightInteger = "", rightFraction = ""] = rightMatch;
+  const scale = Math.max(leftFraction.length, rightFraction.length);
+  const scaled = (integer: string, fraction: string) =>
+    BigInt(integer + fraction.padEnd(scale, "0"));
+
+  return orderOf(scaled(leftInteger, leftFraction), scaled(rightInteger, rightFraction));
+};
+
+const compareTimestamps = (left: string, right: string): Order | undefined => {
+  const leftMicros = parseIsoTimestampMicros(left);
+  const rightMicros = parseIsoTimestampMicros(right);
+
+  return leftMicros === undefined || rightMicros === undefined
+    ? undefined
+    : orderOf(leftMicros, rightMicros);
+};
+
+const compare = (left: IncrementalValue, right: IncrementalValue): Order | undefined => {
+  if (Predicate.isNumber(left) && Predicate.isNumber(right)) {
+    return orderOf(left, right);
+  }
+
+  if (Predicate.isString(left) && Predicate.isString(right)) {
+    return compareTimestamps(left, right) ?? compareDecimals(left, right) ?? orderOf(left, right);
+  }
+
+  return undefined;
 };
 
 const startingBoundary = (
