@@ -58,7 +58,7 @@ const OtherText = Schema.String.check(Schema.isPattern(/^[\d a-z.:+-]{0,5}$/));
 
 const DateOnlyText = Schema.String.check(Schema.isPattern(/^20\d{2}-[01]\d-[0-3]\d$/));
 
-const CursorString = Schema.Union([
+export const CursorString = Schema.Union([
   TimestampSpelling,
   DecimalText,
   LargeIntegerText,
