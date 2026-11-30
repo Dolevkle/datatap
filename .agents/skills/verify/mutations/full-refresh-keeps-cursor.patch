@@ -1,12 +1,14 @@
 description: fullRefresh empties the table but still filters with the stored cursor.
+diff --git a/packages/core/src/engine/load.ts b/packages/core/src/engine/load.ts
+index 3d7ffa7..ec78267 100644
 --- a/packages/core/src/engine/load.ts
 +++ b/packages/core/src/engine/load.ts
-@@ -88,7 +88,7 @@
+@@ -85,7 +85,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
    const client = yield* DestinationClient;
    const progress = yield* Progress;
    const storedIncremental = (current: StoredState) =>
--    context.fullRefresh ? undefined : resourceState(current, resource)?.incremental;
-+    resourceState(current, resource)?.incremental;
+-    context.fullRefresh ? undefined : current.resources[resource.tableName]?.incremental;
++    current.resources[resource.tableName]?.incremental;
    const emptiesTable = resource.write === "replace" || context.fullRefresh;
    let estimatedTotal: number | undefined;
  

@@ -1,10 +1,12 @@
 description: write: replace no longer empties the table (only fullRefresh does).
+diff --git a/packages/core/src/engine/load.ts b/packages/core/src/engine/load.ts
+index 3d7ffa7..1ddc8d6 100644
 --- a/packages/core/src/engine/load.ts
 +++ b/packages/core/src/engine/load.ts
-@@ -89,7 +89,7 @@
+@@ -86,7 +86,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
    const progress = yield* Progress;
    const storedIncremental = (current: StoredState) =>
-     context.fullRefresh ? undefined : resourceState(current, resource)?.incremental;
+     context.fullRefresh ? undefined : current.resources[resource.tableName]?.incremental;
 -  const emptiesTable = resource.write === "replace" || context.fullRefresh;
 +  const emptiesTable = context.fullRefresh;
    let estimatedTotal: number | undefined;

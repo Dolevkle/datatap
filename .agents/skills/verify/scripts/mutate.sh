@@ -93,7 +93,7 @@ for name in $selected; do
   description="$(sed -n 's/^description: //p' "$patch_file")"
   where="$(location "$patch_file")"
   echo "== $name ($where)"
-  if ! (cd "$work" && patch -p1 --forward --quiet <"$patch_file") >>"$log" 2>&1; then
+  if ! (cd "$work" && git apply -p1 "$patch_file") >>"$log" 2>&1; then
     printf '%s\t%s\t%s\tSTALE\tpatch no longer applies\t\t\t\t\n' "$name" "$description" "$where" >>"$rows"
     rsync -a --exclude node_modules "$root/packages/" "$work/packages/"
     echo "   STALE: patch no longer applies"
