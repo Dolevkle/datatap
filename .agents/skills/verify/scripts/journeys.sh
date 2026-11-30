@@ -7,7 +7,7 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent"
+ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
@@ -232,6 +232,53 @@ journey_overlap_concurrent() {
   stop "$server_pid"
   check overlap-concurrent/race
   plain_step overlap-concurrent settle
+}
+
+stop_run() {
+  kill -TERM "$1" 2>/dev/null || true
+  wait_for "$evidence/$2.log" '^run-error \|^result ' "$1" || true
+  if grep -q '^run-error \|^result ' "$evidence/$2.log"; then
+    echo stopped-before-release
+  else
+    echo still-running-at-release
+  fi >"$evidence/$3.log"
+}
+
+journey_cancel() {
+  serve cancel-abort.server --hang-on-page 4
+  run_later cancel-abort.run "$api"
+  wait_for "$evidence/cancel-abort.server.log" '^hanging /orders' "$run_pid" || true
+  stop_run "$run_pid" cancel-abort.run cancel-abort.release
+  release "$api"
+  finish "$run_pid" cancel-abort.run
+  stop "$server_pid"
+  check cancel/abort
+  plain_step cancel rerun
+}
+
+journey_cancel_lock() {
+  serve cancel-lock-race.server-b --hang-on-page 4
+  server_b=$server_pid
+  api_b=$api
+  run_later cancel-lock-race.run-b "$api_b"
+  holder_pid=$run_pid
+  wait_for "$evidence/cancel-lock-race.server-b.log" '^hanging /orders' "$holder_pid" || true
+  serve cancel-lock-race.server-a
+  run_later cancel-lock-race.run-a "$api"
+  waiting_pid=$run_pid
+  if [ -n "$postgres_url" ]; then
+    node "$harness" wait-blocked --postgres "$postgres_url" >"$evidence/cancel-lock-race.blocked.log" 2>&1 || true
+    stop_run "$waiting_pid" cancel-lock-race.run-a cancel-lock-race.release
+  else
+    wait_for "$evidence/cancel-lock-race.run-a.log" '^result \|^run-error ' "$waiting_pid" || true
+  fi
+  release "$api_b"
+  finish "$holder_pid" cancel-lock-race.run-b
+  finish "$waiting_pid" cancel-lock-race.run-a
+  stop "$server_pid"
+  stop "$server_b"
+  check cancel-lock/race
+  plain_step cancel-lock settle
 }
 
 for journey in $journeys; do

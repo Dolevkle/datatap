@@ -221,12 +221,16 @@ const run = async () => {
     ].filter((resource) => options.only === undefined || resource.name === options.only),
   });
 
+  const controller = new AbortController();
+  process.once("SIGTERM", () => controller.abort());
+
   try {
     const result = await createPipeline({
       name: PIPELINE,
       destination: destination(),
       batchSize: integer("batch-size", options["batch-size"]),
     }).run(source, {
+      signal: controller.signal,
       fullRefresh: options["full-refresh"],
       onProgress: (event) => console.log(`progress ${JSON.stringify(event)}`),
     });
@@ -238,7 +242,7 @@ const run = async () => {
     }
 
     console.log(
-      `run-error ${JSON.stringify({ message: error.message, retryable: error.retryable, resources: error.resources })}`,
+      `run-error ${JSON.stringify({ message: error.message, retryable: error.retryable, loadId: error.loadId, resources: error.resources })}`,
     );
     process.exitCode = 1;
   }

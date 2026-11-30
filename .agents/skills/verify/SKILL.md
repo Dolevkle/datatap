@@ -15,6 +15,7 @@ Paths below are relative to the repo root. Run everything from the repo root.
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`, `check`, `wait-blocked`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
 | `verify/checks.ts`                  | The expected end state of every journey step, as code. `check <journey>/<step>` runs these against the database and the step's logs.                                                                                                          |
+| `verify/checker.ts`                 | The check primitives (`Checker`): rows and distinct ids, load ids, cursor, state resources, exit codes, the cancelled outcome.                                                                                                                |
 | `verify/report.ts`                  | Parses run logs (`result`, `run-error`, `progress`) and the stored state into typed values for the checks.                                                                                                                                   |
 | `.agents/skills/verify/scripts/journeys.sh`  | Runs every journey end to end against fresh databases, checks each step, and exits 1 if any check fails.                                                                                                                                      |
 | `.agents/skills/verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
@@ -23,7 +24,7 @@ Paths below are relative to the repo root. Run everything from the repo root.
 The pipeline is named `verify` and has two resources from source `shop`:
 
 - `customers`: 5 records, `write: "replace"`, `primaryKey: "id"`, a nested `address` object (flattens to `address__city`, `address__zip`).
-- `orders`: 250 records by default, `write: "merge"`, `primaryKey: "id"`, `incremental: { field: "updated_at", param: "since" }`, `Link`-header pagination, 25 per page. Ids come in pairs that share an `updated_at`, so the boundary logic is exercised. `items` is an array (becomes a `json` column).
+- `orders`: 250 records by default, `write: "merge"`, `primaryKey: "id"`, `incremental: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00.000Z" }`, `Link`-header pagination, 25 per page. Ids come in pairs that share an `updated_at`, so the boundary logic is exercised. `items` is an array (becomes a `json` column).
 
 The pipeline uses `batchSize: 50` (override with `run --batch-size N`), so the crash at page 4 lands after one 50-row batch was written inside the open `orders` transaction. Client retries are off (`maxRetries: 0`), so an injected failure fails the run at once.
 
@@ -71,6 +72,8 @@ Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `
 | `overlap-subset`     | `race`, `settle`       | Run B (`--only customers`) waits on `/customers` while run A loads everything; then B finishes. A must not lose its `orders` cursor.   |
 | `overlap-locked`     | `race`, `settle`       | Run B holds the `orders` transaction (page 4 hangs) while run A reaches `orders`; B is released once A waits on a lock.                |
 | `overlap-concurrent` | `race`, `settle`       | Two full runs start together on a fresh database.                                                                                      |
+| `cancel`             | `abort`, `rerun`       | `SIGTERM` while orders page 4 hangs, after one batch was written; then a clean rerun.                                                   |
+| `cancel-lock`        | `race`, `settle`       | Run B holds the `orders` lock (page 4 hangs); run A waits on it (Postgres) and gets `SIGTERM`; then B is released.                      |
 
 After each step, `journeys.sh` runs `check <journey>/<step>`, which prints one line per check and exits 1 on any FAIL:
 
@@ -79,7 +82,7 @@ PASS crash/kill.orders-table
 FAIL incremental/touch.outcomes: expected ["customers:loaded:5","orders:loaded:3"], got ["customers:loaded:5","orders:loaded:5"]
 ```
 
-The checks cover, per step: the run's exit code and message; the outcome list from `result` or `run-error` (`resource:status:rowCount`); `retryable`; the `/orders` requests the server logged (page, `since=`, rows served); stored rows and distinct ids per table (duplicates); the distinct `_datatap_load_id` values (which runs wrote rows); the stored cursor and boundary, and that the cursor equals the newest stored row; which resources have state; the columns and write modes in the stored schema; and, on SQLite, that timestamps are stored as UTC text with six fraction digits. [`verify/checks.ts`](../../../verify/checks.ts) holds every expected value.
+The checks cover, per step: the run's exit code and message; the outcome list from `result` or `run-error` (`resource:status:rowCount`); `retryable`; the `/orders` requests the server logged (page, `since=`, rows served); stored rows and distinct ids per table (duplicates); the distinct `_datatap_load_id` values (which runs wrote rows); the stored cursor and boundary, and that the cursor equals the newest stored row; which resources have state; whether a cancelled run finished before the hanging page was released; the columns and write modes in the stored schema; and, on SQLite, that timestamps are stored as UTC text with six fraction digits. [`verify/checks.ts`](../../../verify/checks.ts) holds every expected value.
 
 On SQLite, a second writer fails at once with `database is locked` (no busy timeout). The overlap checks accept that outcome on SQLite only, and still require no duplicates, a cursor that matches the stored rows, and a clean `settle` run. On Postgres, every overlapping run must exit 0.
 
@@ -91,6 +94,7 @@ node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang
 # GET /release answers every hanging request and stops hanging.
 node verify/pipeline.ts run --api <url> (--sqlite FILE | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE]
 # prints: progress {...} per event, then result {...} or run-error {...} (exit code 1)
+# SIGTERM aborts the run's signal, as an app would; SIGKILL is a crash
 node verify/pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])
 # prints the snapshot as JSON: tables (rows, distinctIds, loadIds, maxCursor), refunded ids, sample, parsed state
 node verify/pipeline.ts check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL [--schema NAME])
@@ -111,7 +115,7 @@ The [feature map](features/README.md) lists every journey and the end state that
 .agents/skills/verify/scripts/mutate.sh --out "$SCRATCH/verify-trust" [--postgres URL] [--mutation NAME]...
 ```
 
-It copies the repo (without `.git` and with `node_modules` linked) to a temporary directory, runs `journeys.sh` on the unmutated copy first and stops if that fails, then for each `mutations/<name>.patch` applies the patch with `patch -p1`, runs `journeys.sh` on SQLite (and Postgres with `--postgres`), restores the copy and checks it matches the repo again. It writes `matrix.json` (mutation, description, `file:line`, CAUGHT or MISSED, the first FAIL line per destination), `runs/<mutation>.log`, and `baseline.log`, a final unmutated run. Your working tree is never patched. A patch that no longer applies is reported `STALE`: regenerate it against the current source.
+It copies the repo (without `.git` and with `node_modules` linked) to a temporary directory, runs `journeys.sh` on the unmutated copy first and stops if that fails, then for each `mutations/<name>.patch` applies the patch with `git apply -p1`, runs `journeys.sh` on SQLite (and Postgres with `--postgres`), restores the copy's `packages/` from the repo and checks it matches again. Only `packages/` is restored, so a mutation patch must touch only files under `packages/`. It writes `matrix.json` (mutation, description, `file:line`, CAUGHT or MISSED, the first FAIL line per destination), `runs/<mutation>.log`, and `baseline.log`, a final unmutated run. Your working tree is never patched. A patch that no longer applies is reported `STALE`: regenerate it against the current source.
 
 When you change a check, rerun `mutate.sh`. When you fix a bug the journeys did not catch, add a journey step that fails without the fix, and add the bug as a patch in `mutations/`.
 

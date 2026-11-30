@@ -1,11 +1,11 @@
 # Schema and write modes
 
-datatap creates tables from the records: nested objects become `parent__child` columns, arrays become JSON, ISO timestamps become timestamps, and every row records the load that wrote it. `write: "replace"` empties the table on each run, and `fullRefresh` reloads incremental resources from their start value.
+datatap creates tables from the records: nested objects become `parent__child` columns, arrays become JSON, ISO timestamps become timestamps, and every row records the load that wrote it. `write: "replace"` empties the table on each run. `fullRefresh` empties every table it loads, `merge` tables included, and reloads incremental resources from their start value.
 
 ## Sub-features
 
 - `schema-flatten` `customers.address` becomes `address__city` and `address__zip`.
-- `schema-types` `id` bigint (primary key), `items` json, `updated_at` timestamp, `_datatap_load_id` text.
+- `schema-types` `id` bigint, `items` json, `updated_at` timestamp, `_datatap_load_id` text. `id` is the primary key in the stored schema (`id:bigint:pk`) of both tables, but only the `merge` table `orders` gets a `PRIMARY KEY` constraint in the database.
 - `write-replace` `customers` has 5 rows from 1 load after any number of runs.
 - `full-refresh` `--full-refresh` requests `since=<start>` and reloads all 250 orders.
 

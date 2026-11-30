@@ -20,8 +20,8 @@ Preconditions:
 
 - **Whole journey.** Run `.agents/skills/verify/scripts/journeys.sh --journey crash --sqlite <file>` or `--postgres <url>`. It exits 1 if any check fails and prints the evidence folder last.
 - **`crash/kill` checks.** `run-exit` is 137. `killed-while-orders-page-4-hangs`: the server's last `hanging` line is `/orders page=4`. `batch-written-before-kill`: the last `progress` line is `batch-loaded:orders:50`, so one batch was written inside the uncommitted transaction. Then `customers-rows` and `customers-distinct-ids` are 5, `orders-table` is `missing`, and `state-resources` is `["customers"]`.
-- **`crash/rerun` checks.** `run-exit` 0, `outcomes` `customers:loaded:5` and `orders:loaded:250`, `orders-rows` and `orders-distinct-ids` 250, `orders-load-ids` only the rerun's load id, `orders-state-cursor` `lastValue` `2026-01-01T02:04:00.000Z` with boundary `["[249]","[250]"]`, and `orders-cursor-matches-max-row`.
-- **Other kill points.** Drive by hand with `serve --hang-on-page 1` (kill before any orders page arrives) or `--hang-on-page 10` (kill at the last page). The expected end states are the same.
+- **`crash/rerun` checks.** `run-exit` 0, `outcomes` `customers:loaded:5` and `orders:loaded:250`, `orders-rows` and `orders-distinct-ids` 250, `orders-load-ids` only the rerun's load id, `orders-state-cursor` `lastValue` `2026-01-01T02:04:00.000Z` with boundary `["[249]","[250]"]`, `orders-cursor-matches-max-row`, and `state-resources` `["customers","orders"]`. `customers-rows` and `customers-distinct-ids` are 5 and `customers-load-ids` is the rerun's. On SQLite, `orders-timestamps-stored-as-utc-micros` also runs.
+- **Other kill points.** Drive by hand with `serve --hang-on-page 1` (kill before any orders page arrives) or `--hang-on-page 10` (kill at the last page), then `dump`. The stored end state is the same: 5 `customers` rows, no `orders` table, and state only for `customers`. `check crash/kill` does not fit these runs: `killed-while-orders-page-4-hangs` fails for any page but 4, and at page 1 `batch-written-before-kill` fails too, because no batch is written before the kill.
 
 ## Gotchas
 

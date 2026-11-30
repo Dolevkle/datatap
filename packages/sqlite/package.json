@@ -30,6 +30,9 @@
     "dev": "vp pack --watch",
     "test": "vp test"
   },
+  "dependencies": {
+    "effect": "catalog:"
+  },
   "devDependencies": {
     "@datatap/core": "workspace:*",
     "@types/node": "catalog:",

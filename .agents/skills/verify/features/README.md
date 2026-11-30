@@ -35,3 +35,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Failure outcomes](./failure-outcomes.md): an API failure rejects with a `RunError` that lists per-resource outcomes and leaves the failed resource rolled back.
 - [Schema and write modes](./schema-and-write-modes.md): inferred column types, flattening, `replace` and `fullRefresh`.
 - [Overlapping runs](./overlapping-runs.md): two runs of one pipeline at once keep each other's cursors and never duplicate rows.
+- [Cancellation](./cancellation.md): aborting the run's `signal` rejects with a retryable `RunError`, rolls back the resource in progress, and stops a Postgres lock wait at once.
