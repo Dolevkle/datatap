@@ -1,10 +1,10 @@
 description: The Postgres destination's lockResource does nothing.
 diff --git a/packages/postgres/src/postgres.ts b/packages/postgres/src/postgres.ts
-index b35cee2..381aca6 100644
+index 600a815..53da792 100644
 --- a/packages/postgres/src/postgres.ts
 +++ b/packages/postgres/src/postgres.ts
-@@ -83,9 +83,7 @@ const transaction = (session: Session): DestinationTransaction => {
-   const { client, schema, stateTable } = session;
+@@ -67,9 +67,7 @@ const transaction = (session: Session): DestinationTransaction => {
+   const { client, schema, stateTable, isDestroyed } = session;
  
    return {
 -    lockResource: async ({ pipeline, resource }, signal) => {
