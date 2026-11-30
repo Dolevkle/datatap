@@ -237,11 +237,23 @@ const waitingForLock = async (applicationName: string): Promise<number> => {
 const backendExists = async (pid: number) =>
   (await pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1", [pid])).rows.length > 0;
 
-const holdEventsLock = async (schema: string) => {
+const backendEnded = async (pid: number): Promise<true> =>
+  (await backendExists(pid)) ? backendEnded(pid) : true;
+
+const holdsAdvisoryLock = async (applicationName: string) => {
+  const { rows } = await pool.query<{ readonly held: boolean }>(
+    "SELECT count(*) > 0 AS held FROM pg_locks JOIN pg_stat_activity USING (pid) WHERE application_name = $1 AND locktype = 'advisory' AND granted",
+    [applicationName],
+  );
+
+  return rows[0]?.held;
+};
+
+const holdEventsLock = async (schema: string, connectionString = databaseUrl) => {
   const holder = createPipeline({
     name: "shop",
     batchSize: 1,
-    destination: postgres({ connectionString: databaseUrl, schema }),
+    destination: postgres({ connectionString, schema }),
   });
   const holderHasLock = Promise.withResolvers<void>();
   const releaseHolder = Promise.withResolvers<void>();
@@ -359,16 +371,21 @@ describe("cancelling a run that waits for a resource lock", () => {
     });
   });
 
-  it("ends the waiting connection instead of returning it to the caller's pool", async () => {
+  it("ends the waiting backend while the holder still holds the lock, and frees the caller's pool", async () => {
     const schema = freshSchema();
+    const holderName = `${schema}_holder`;
+    const holderUrl = new URL(databaseUrl);
+    holderUrl.searchParams.set("application_name", holderName);
     const waiterPool = new Pool({
       connectionString: databaseUrl,
       application_name: schema,
       max: 1,
     });
-    const holder = await holdEventsLock(schema);
+    const holder = await holdEventsLock(schema, holderUrl.href);
 
     const { waiterPid, outcome } = await runCancelledWhileWaiting(waiterPool, schema);
+    const waiterBackendEnded = await backendEnded(waiterPid);
+    const holderStillHoldsLock = await holdsAdvisoryLock(holderName);
     const later = await waiterPool.query<{ readonly pid: number; readonly message: string }>(
       "SELECT pg_backend_pid() AS pid, 'finished' AS message",
     );
@@ -377,7 +394,8 @@ describe("cancelling a run that waits for a resource lock", () => {
 
     expect({
       outcome,
-      waiterBackendAlive: await backendExists(waiterPid),
+      waiterBackendEnded,
+      holderStillHoldsLock,
       laterQuery: {
         sameBackend: later.rows[0]?.pid === waiterPid,
         message: later.rows[0]?.message,
@@ -385,7 +403,8 @@ describe("cancelling a run that waits for a resource lock", () => {
       holderOutcome,
     }).toStrictEqual({
       outcome: "cancelled",
-      waiterBackendAlive: false,
+      waiterBackendEnded: true,
+      holderStillHoldsLock: true,
       laterQuery: { sameBackend: false, message: "finished" },
       holderOutcome: [["events", "loaded"]],
     });

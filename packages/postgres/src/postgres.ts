@@ -34,9 +34,14 @@ interface Session {
   readonly client: PoolClient;
   readonly schema: string;
   readonly stateTable: string;
+  readonly checksClosedConnections: boolean;
   readonly isDestroyed: () => boolean;
   readonly destroy: () => void;
 }
+
+const CLOSED_CONNECTION_CHECK_INTERVAL = "1s";
+
+const FIRST_VERSION_CHECKING_CLOSED_CONNECTIONS = 140_000;
 
 const cancelledLockWait = (signal: AbortSignal) =>
   new Error("Cancelled while waiting for a lock.", { cause: signal.reason });
@@ -46,6 +51,12 @@ const lockUntilCommit = async (
   key: ReadonlyArray<string>,
   signal: AbortSignal,
 ) => {
+  if (session.checksClosedConnections) {
+    await session.client.query(
+      `SET LOCAL client_connection_check_interval = '${CLOSED_CONNECTION_CHECK_INTERVAL}'`,
+    );
+  }
+
   signal.addEventListener("abort", session.destroy, { once: true });
 
   if (signal.aborted) {
@@ -137,7 +148,14 @@ export const postgres = (options: PostgresOptions): Destination => ({
       }
     };
 
+    let checksClosedConnections = false;
+
     try {
+      const version = await client.query<{ readonly version: number }>(
+        "SELECT current_setting('server_version_num')::int AS version",
+      );
+      checksClosedConnections =
+        (version.rows[0]?.version ?? 0) >= FIRST_VERSION_CHECKING_CLOSED_CONNECTIONS;
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         JSON.stringify(["datatap-setup", schema]),
@@ -162,6 +180,7 @@ export const postgres = (options: PostgresOptions): Destination => ({
           client,
           schema,
           stateTable,
+          checksClosedConnections,
           isDestroyed: () => released === "destroyed",
           destroy: () => {
             releaseClient(true);
