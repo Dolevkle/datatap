@@ -15,11 +15,13 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./internal": "./src/internal.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
     "exports": {
       ".": "./dist/index.js",
+      "./internal": "./dist/internal.js",
       "./package.json": "./package.json"
     },
     "access": "public",

@@ -1,4 +1,7 @@
-import type { Destination, DestinationTransaction, Row, TableSchema } from "@datatap/core";
+import type { Destination, Row, TableSchema } from "@datatap/core";
+import { attempt, fromEffect } from "@datatap/core/internal";
+import type { EffectTransaction } from "@datatap/core/internal";
+import { DateTime, Effect } from "effect";
 import { DatabaseSync } from "node:sqlite";
 
 import { addColumnSql, createTableSql, quote, toSqlValues, writeRowsSql } from "./sql.ts";
@@ -20,80 +23,69 @@ const prepareWrite = (database: DatabaseSync, sql: string) => {
   return statement;
 };
 
-const writeRows = (
-  database: DatabaseSync,
-  table: TableSchema,
-  rows: ReadonlyArray<Row>,
-  mode: "insert" | "upsert",
-) => {
-  const statement = prepareWrite(database, writeRowsSql(table, mode));
+const session = (database: DatabaseSync) => {
+  const exec = (sql: string) => attempt(() => database.exec(sql));
 
-  for (const row of rows) {
-    statement.run(...toSqlValues(table, row));
-  }
-};
+  const readState = (pipeline: string) =>
+    attempt(() => {
+      const state = database.prepare(READ_STATE).get(pipeline)?.["state"];
 
-const readState = (database: DatabaseSync, pipeline: string) => {
-  const state = database.prepare(READ_STATE).get(pipeline)?.["state"];
+      return typeof state === "string" ? state : undefined;
+    });
 
-  return typeof state === "string" ? state : undefined;
-};
+  const writeRows = (table: TableSchema, rows: ReadonlyArray<Row>, mode: "insert" | "upsert") =>
+    attempt(() => {
+      const statement = prepareWrite(database, writeRowsSql(table, mode));
 
-const transaction = (database: DatabaseSync): DestinationTransaction => ({
-  lockResource: async () => {},
-  lockState: async () => {},
-  readState: async (pipeline) => readState(database, pipeline),
-  applySchemaChanges: async (changes) => {
-    for (const change of changes) {
-      if (change.kind === "create-table") {
-        database.exec(createTableSql(change.table));
-      } else {
-        for (const column of change.columns) {
-          database.exec(addColumnSql(change.table, column));
-        }
+      for (const row of rows) {
+        statement.run(...toSqlValues(table, row));
       }
-    }
-  },
-  truncate: async (table) => {
-    database.exec(`DELETE FROM ${quote(table.name)}`);
-  },
-  insert: async (table, rows) => {
-    writeRows(database, table, rows, "insert");
-  },
-  upsert: async (table, rows) => {
-    writeRows(database, table, rows, "upsert");
-  },
-  writeState: async (pipeline, state) => {
-    prepareWrite(database, WRITE_STATE).run(pipeline, state, new Date().toISOString());
-  },
-  commit: async () => {
-    database.exec("COMMIT");
-  },
-  rollback: async () => {
-    database.exec("ROLLBACK");
-  },
-});
+    });
 
-export const sqlite = (options: SqliteOptions): Destination => ({
-  name: "sqlite",
-  connect: async () => {
-    const owned = "path" in options;
-    const database = "path" in options ? new DatabaseSync(options.path) : options.database;
+  const transaction: EffectTransaction = {
+    lockResource: () => Effect.void,
+    lockState: () => Effect.void,
+    readState,
+    applySchemaChanges: (changes) =>
+      Effect.forEach(
+        changes.flatMap((change) =>
+          change.kind === "create-table"
+            ? [createTableSql(change.table)]
+            : change.columns.map((column) => addColumnSql(change.table, column)),
+        ),
+        exec,
+        { discard: true },
+      ),
+    truncate: (table) => exec(`DELETE FROM ${quote(table.name)}`),
+    insert: (table, rows) => writeRows(table, rows, "insert"),
+    upsert: (table, rows) => writeRows(table, rows, "upsert"),
+    writeState: (pipeline, state) =>
+      Effect.flatMap(DateTime.now, (now) =>
+        attempt(() => {
+          prepareWrite(database, WRITE_STATE).run(pipeline, state, DateTime.formatIso(now));
+        }),
+      ),
+    commit: exec("COMMIT"),
+    rollback: exec("ROLLBACK"),
+  };
 
-    database.exec(CREATE_STATE_TABLE);
+  return { readState, begin: exec("BEGIN IMMEDIATE").pipe(Effect.as(transaction)) };
+};
 
-    return {
-      readState: async (pipeline) => readState(database, pipeline),
-      begin: async () => {
-        database.exec("BEGIN IMMEDIATE");
+export const sqlite = (options: SqliteOptions): Destination =>
+  fromEffect(
+    "sqlite",
+    Effect.gen(function* () {
+      const database =
+        "path" in options
+          ? yield* Effect.acquireRelease(
+              attempt(() => new DatabaseSync(options.path)),
+              (owned) => Effect.sync(() => owned.close()),
+            )
+          : options.database;
 
-        return transaction(database);
-      },
-      close: async () => {
-        if (owned) {
-          database.close();
-        }
-      },
-    };
-  },
-});
+      yield* attempt(() => database.exec(CREATE_STATE_TABLE));
+
+      return session(database);
+    }),
+  );

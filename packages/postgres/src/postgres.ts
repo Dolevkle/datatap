@@ -1,6 +1,9 @@
-import type { Destination, DestinationTransaction, Row, TableSchema } from "@datatap/core";
+import type { Destination, Row, TableSchema } from "@datatap/core";
+import { attemptPromise, fromEffect } from "@datatap/core/internal";
+import type { EffectTransaction } from "@datatap/core/internal";
+import { Effect, Exit } from "effect";
 import { Pool } from "pg";
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
 
 import { quote } from "./identifiers.ts";
 import { addColumnsSql, batches, createTableSql, rowValues, writeRowsSql } from "./sql.ts";
@@ -9,185 +12,112 @@ export type PostgresOptions =
   | { readonly connectionString: string; readonly schema?: string | undefined }
   | { readonly pool: Pool; readonly schema?: string | undefined };
 
-const writeRows = async (
-  client: PoolClient,
-  schema: string,
-  table: TableSchema,
-  rows: ReadonlyArray<Row>,
-  mode: "insert" | "upsert",
-) => {
-  for (const batch of batches(table, rows)) {
-    await client.query(writeRowsSql(schema, table, batch.length, mode), rowValues(table, batch));
-  }
-};
-
-const readState = async (client: PoolClient, stateTable: string, pipeline: string) => {
-  const result = await client.query<{ readonly state: string }>(
-    `SELECT state::text AS state FROM ${stateTable} WHERE pipeline_name = $1`,
-    [pipeline],
-  );
-
-  return result.rows[0]?.state;
-};
-
-interface Session {
-  readonly client: PoolClient;
-  readonly schema: string;
-  readonly stateTable: string;
-  readonly checksClosedConnections: boolean;
-  readonly isDestroyed: () => boolean;
-  readonly destroy: () => void;
-}
-
 const CLOSED_CONNECTION_CHECK_INTERVAL = "1s";
 
 const FIRST_VERSION_CHECKING_CLOSED_CONNECTIONS = 140_000;
 
-const cancelledLockWait = (signal: AbortSignal) =>
-  new Error("Cancelled while waiting for a lock.", { cause: signal.reason });
+const LOCK = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 
-const lockUntilCommit = async (
-  session: Session,
-  key: ReadonlyArray<string>,
-  signal: AbortSignal,
-) => {
-  if (session.checksClosedConnections) {
-    await session.client.query(
-      `SET LOCAL client_connection_check_interval = '${CLOSED_CONNECTION_CHECK_INTERVAL}'`,
-    );
-  }
+const session = Effect.fnUntraced(function* (pool: Pool, schema: string) {
+  let released: "no" | "returned" | "destroyed" = "no";
+  const release = (connected: PoolClient, destroy: boolean) => {
+    if (released === "no") {
+      released = destroy ? "destroyed" : "returned";
+      connected.release(destroy);
+    }
+  };
+  const client = yield* Effect.acquireRelease(
+    attemptPromise(() => pool.connect()),
+    (connected, exit) => Effect.sync(() => release(connected, Exit.isFailure(exit))),
+  );
+  const query = <R extends QueryResultRow = QueryResultRow>(sql: string, values?: Array<unknown>) =>
+    attemptPromise(() => client.query<R>(sql, values));
+  const stateTable = `${quote(schema)}.${quote("_datatap_state")}`;
 
-  signal.addEventListener("abort", session.destroy, { once: true });
+  const version = yield* query<{ readonly version: number }>(
+    "SELECT current_setting('server_version_num')::int AS version",
+  );
+  const checksClosedConnections =
+    (version.rows[0]?.version ?? 0) >= FIRST_VERSION_CHECKING_CLOSED_CONNECTIONS;
 
-  if (signal.aborted) {
-    session.destroy();
-  }
+  yield* query("BEGIN");
+  yield* query(LOCK, [JSON.stringify(["datatap-setup", schema])]);
+  yield* query(`CREATE SCHEMA IF NOT EXISTS ${quote(schema)}`);
+  yield* query(
+    `CREATE TABLE IF NOT EXISTS ${stateTable} (pipeline_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,
+  );
+  yield* query("COMMIT");
 
-  try {
-    await session.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-      JSON.stringify(key),
-    ]);
-  } catch (error) {
-    throw signal.aborted ? cancelledLockWait(signal) : error;
-  } finally {
-    signal.removeEventListener("abort", session.destroy);
-  }
-};
-
-const transaction = (session: Session): DestinationTransaction => {
-  const { client, schema, stateTable, isDestroyed } = session;
-
-  return {
-    lockResource: async ({ pipeline, resource }, signal) => {
-      await lockUntilCommit(session, ["datatap-resource", schema, pipeline, resource], signal);
-    },
-    lockState: async (pipeline, signal) => {
-      await lockUntilCommit(session, ["datatap-state", schema, pipeline], signal);
-    },
-    readState: async (pipeline) => readState(client, stateTable, pipeline),
-    applySchemaChanges: async (changes) => {
-      for (const change of changes) {
-        await client.query(
-          change.kind === "create-table"
-            ? createTableSql(schema, change.table)
-            : addColumnsSql(schema, change.table, change.columns),
+  const lockUntilCommit = (key: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      if (checksClosedConnections) {
+        yield* query(
+          `SET LOCAL client_connection_check_interval = '${CLOSED_CONNECTION_CHECK_INTERVAL}'`,
         );
       }
-    },
-    truncate: async (table) => {
-      await client.query(`DELETE FROM ${quote(schema)}.${quote(table.name)}`);
-    },
-    insert: async (table, rows) => {
-      await writeRows(client, schema, table, rows, "insert");
-    },
-    upsert: async (table, rows) => {
-      await writeRows(client, schema, table, rows, "upsert");
-    },
-    writeState: async (pipeline, state) => {
-      await client.query(
+
+      yield* query(LOCK, [JSON.stringify(key)]);
+    }).pipe(Effect.onInterrupt(() => Effect.sync(() => release(client, true))));
+
+  const readState = (pipeline: string) =>
+    query<{ readonly state: string }>(
+      `SELECT state::text AS state FROM ${stateTable} WHERE pipeline_name = $1`,
+      [pipeline],
+    ).pipe(Effect.map((result) => result.rows[0]?.state));
+
+  const writeRows = (table: TableSchema, rows: ReadonlyArray<Row>, mode: "insert" | "upsert") =>
+    Effect.forEach(
+      batches(table, rows),
+      (batch) => query(writeRowsSql(schema, table, batch.length, mode), rowValues(table, batch)),
+      { discard: true },
+    );
+
+  const transaction: EffectTransaction = {
+    lockResource: ({ pipeline, resource }) =>
+      lockUntilCommit(["datatap-resource", schema, pipeline, resource]),
+    lockState: (pipeline) => lockUntilCommit(["datatap-state", schema, pipeline]),
+    readState,
+    applySchemaChanges: (changes) =>
+      Effect.forEach(
+        changes,
+        (change) =>
+          query(
+            change.kind === "create-table"
+              ? createTableSql(schema, change.table)
+              : addColumnsSql(schema, change.table, change.columns),
+          ),
+        { discard: true },
+      ),
+    truncate: (table) =>
+      query(`DELETE FROM ${quote(schema)}.${quote(table.name)}`).pipe(Effect.asVoid),
+    insert: (table, rows) => writeRows(table, rows, "insert"),
+    upsert: (table, rows) => writeRows(table, rows, "upsert"),
+    writeState: (pipeline, state) =>
+      query(
         `INSERT INTO ${stateTable} (pipeline_name, state, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (pipeline_name) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at`,
         [pipeline, state],
-      );
-    },
-    commit: async () => {
-      await client.query("COMMIT");
-    },
-    rollback: async () => {
-      if (!isDestroyed()) {
-        await client.query("ROLLBACK");
-      }
-    },
+      ).pipe(Effect.asVoid),
+    commit: query("COMMIT").pipe(Effect.asVoid),
+    rollback: Effect.suspend(() =>
+      released === "destroyed" ? Effect.void : query("ROLLBACK").pipe(Effect.asVoid),
+    ),
   };
-};
 
-export const postgres = (options: PostgresOptions): Destination => ({
-  name: "postgres",
-  connect: async () => {
-    const schema = options.schema ?? "public";
-    const stateTable = `${quote(schema)}.${quote("_datatap_state")}`;
-    const owned = "connectionString" in options;
-    const pool =
-      "pool" in options
-        ? options.pool
-        : new Pool({ connectionString: options.connectionString, max: 1 });
-    const client = await pool.connect();
-    let released: "no" | "destroyed" | "returned" = "no";
-
-    const releaseClient = (destroy: boolean) => {
-      if (released === "no") {
-        released = destroy ? "destroyed" : "returned";
-        client.release(destroy);
-      }
-    };
-
-    const release = async (destroy: boolean) => {
-      releaseClient(destroy);
-
-      if (owned) {
-        await pool.end();
-      }
-    };
-
-    let checksClosedConnections = false;
-
-    try {
-      const version = await client.query<{ readonly version: number }>(
-        "SELECT current_setting('server_version_num')::int AS version",
-      );
-      checksClosedConnections =
-        (version.rows[0]?.version ?? 0) >= FIRST_VERSION_CHECKING_CLOSED_CONNECTIONS;
-      await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-        JSON.stringify(["datatap-setup", schema]),
-      ]);
-      await client.query(`CREATE SCHEMA IF NOT EXISTS ${quote(schema)}`);
-      await client.query(
-        `CREATE TABLE IF NOT EXISTS ${stateTable} (pipeline_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,
-      );
-      await client.query("COMMIT");
-    } catch (error) {
-      await release(true);
-
-      throw error;
-    }
-
-    return {
-      readState: async (pipeline) => readState(client, stateTable, pipeline),
-      begin: async () => {
-        await client.query("BEGIN");
-
-        return transaction({
-          client,
-          schema,
-          stateTable,
-          checksClosedConnections,
-          isDestroyed: () => released === "destroyed",
-          destroy: () => {
-            releaseClient(true);
-          },
-        });
-      },
-      close: async () => release(false),
-    };
-  },
+  return { readState, begin: query("BEGIN").pipe(Effect.as(transaction)) };
 });
+
+export const postgres = (options: PostgresOptions): Destination =>
+  fromEffect(
+    "postgres",
+    Effect.gen(function* () {
+      const pool =
+        "pool" in options
+          ? options.pool
+          : yield* Effect.acquireRelease(
+              Effect.sync(() => new Pool({ connectionString: options.connectionString, max: 1 })),
+              (owned) => Effect.promise(() => owned.end()),
+            );
+
+      return yield* session(pool, options.schema ?? "public");
+    }),
+  );

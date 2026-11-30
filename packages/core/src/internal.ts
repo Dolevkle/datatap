@@ -1,0 +1,90 @@
+import { Effect, Exit, Schema, Scope } from "effect";
+
+import { whenAborted } from "./abort.ts";
+import type { Destination, ResourceScope, Row, SchemaChange } from "./destination.ts";
+import type { TableSchema } from "./schema/types.ts";
+
+export class DriverError extends Schema.TaggedError<
+  DriverError,
+  { readonly brand: unique symbol }
+>()("DriverError", { cause: Schema.Defect() }) {}
+
+export const attempt = <A>(run: () => A) =>
+  Effect.try({ try: run, catch: (cause) => new DriverError({ cause }) });
+
+export const attemptPromise = <A>(run: () => PromiseLike<A>) =>
+  Effect.tryPromise({ try: run, catch: (cause) => new DriverError({ cause }) });
+
+type Operation<A> = Effect.Effect<A, DriverError>;
+
+export interface EffectTransaction {
+  readonly lockResource: (scope: ResourceScope) => Operation<void>;
+  readonly lockState: (pipeline: string) => Operation<void>;
+  readonly readState: (pipeline: string) => Operation<string | undefined>;
+  readonly applySchemaChanges: (changes: ReadonlyArray<SchemaChange>) => Operation<void>;
+  readonly truncate: (table: TableSchema) => Operation<void>;
+  readonly insert: (table: TableSchema, rows: ReadonlyArray<Row>) => Operation<void>;
+  readonly upsert: (table: TableSchema, rows: ReadonlyArray<Row>) => Operation<void>;
+  readonly writeState: (pipeline: string, state: string) => Operation<void>;
+  readonly commit: Operation<void>;
+  readonly rollback: Operation<void>;
+}
+
+export interface EffectConnection {
+  readonly readState: (pipeline: string) => Operation<string | undefined>;
+  readonly begin: Operation<EffectTransaction>;
+}
+
+const run = <A>(operation: Operation<A>) =>
+  Effect.runPromise(operation.pipe(Effect.mapError(({ cause }) => cause)));
+
+const lock = (operation: Operation<void>, signal: AbortSignal) =>
+  run(
+    operation.pipe(
+      Effect.raceFirst(
+        whenAborted(
+          signal,
+          () =>
+            new DriverError({
+              cause: new Error("Cancelled while waiting for a lock.", { cause: signal.reason }),
+            }),
+        ),
+      ),
+    ),
+  );
+
+export const fromEffect = (
+  name: string,
+  connect: Effect.Effect<EffectConnection, DriverError, Scope.Scope>,
+): Destination => ({
+  name,
+  connect: async () => {
+    const scope = Scope.makeUnsafe();
+    const connection = await run(
+      Scope.provide(scope)(connect).pipe(
+        Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+      ),
+    );
+
+    return {
+      readState: (pipeline) => run(connection.readState(pipeline)),
+      begin: async () => {
+        const transaction = await run(connection.begin);
+
+        return {
+          lockResource: (resource, signal) => lock(transaction.lockResource(resource), signal),
+          lockState: (pipeline, signal) => lock(transaction.lockState(pipeline), signal),
+          readState: (pipeline) => run(transaction.readState(pipeline)),
+          applySchemaChanges: (changes) => run(transaction.applySchemaChanges(changes)),
+          truncate: (table) => run(transaction.truncate(table)),
+          insert: (table, rows) => run(transaction.insert(table, rows)),
+          upsert: (table, rows) => run(transaction.upsert(table, rows)),
+          writeState: (pipeline, state) => run(transaction.writeState(pipeline, state)),
+          commit: () => run(transaction.commit),
+          rollback: () => run(transaction.rollback),
+        };
+      },
+      close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+    };
+  },
+});

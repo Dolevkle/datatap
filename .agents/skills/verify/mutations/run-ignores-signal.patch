@@ -1,0 +1,12 @@
+description: The engine never notices that the run's signal was aborted.
+--- a/packages/core/src/engine/run.ts
++++ b/packages/core/src/engine/run.ts
+@@ -47,7 +47,7 @@
+ 
+ const whenCancelled = (pipeline: string, signal: AbortSignal | undefined) =>
+   whenAborted(
+-    signal,
++    undefined,
+     () => new CancelledError({ pipeline, message: `Pipeline "${pipeline}" was cancelled.` }),
+   );
+ 

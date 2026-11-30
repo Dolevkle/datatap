@@ -31,6 +31,7 @@
     "test": "vp test"
   },
   "dependencies": {
+    "effect": "catalog:",
     "pg": "catalog:"
   },
   "devDependencies": {
@@ -39,7 +40,6 @@
     "@testcontainers/postgresql": "catalog:",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
-    "effect": "catalog:",
     "vite-plus": "catalog:"
   },
   "peerDependencies": {

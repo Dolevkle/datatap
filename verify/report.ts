@@ -136,7 +136,7 @@ export const parseRun = (lines: ReadonlyArray<string>): RunReport => {
 
   return {
     exit: status === undefined ? undefined : Number(status.slice("exit-status ".length)),
-    loadId: read(isString, result, "loadId"),
+    loadId: read(isString, result ?? error, "loadId"),
     outcomes: outcomes.map((outcome) =>
       joined(
         read(isString, outcome, "resource"),

@@ -3,6 +3,7 @@ import { Clock, Effect, Random } from "effect";
 import type { PipelineError } from "../run-error.ts";
 import type { LoadedResource, ResourceOutcome } from "../outcomes.ts";
 import type { Resource } from "../resource.ts";
+import { whenAborted } from "../abort.ts";
 import { CancelledError, RunError } from "../run-error.ts";
 import { DestinationClient } from "./client.ts";
 import { decodeState, loadResource } from "./load.ts";
@@ -45,29 +46,10 @@ export const makeLoadId = Effect.gen(function* () {
 });
 
 const whenCancelled = (pipeline: string, signal: AbortSignal | undefined) =>
-  signal === undefined
-    ? Effect.never
-    : Effect.callback<never, CancelledError>((resume) => {
-        const cancel = () => {
-          resume(
-            Effect.fail(
-              new CancelledError({ pipeline, message: `Pipeline "${pipeline}" was cancelled.` }),
-            ),
-          );
-        };
-
-        if (signal.aborted) {
-          cancel();
-
-          return;
-        }
-
-        signal.addEventListener("abort", cancel, { once: true });
-
-        return Effect.sync(() => {
-          signal.removeEventListener("abort", cancel);
-        });
-      });
+  whenAborted(
+    signal,
+    () => new CancelledError({ pipeline, message: `Pipeline "${pipeline}" was cancelled.` }),
+  );
 
 export const runPipeline = Effect.fn("runPipeline")(function* (
   context: LoadContext,

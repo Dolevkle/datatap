@@ -1,20 +1,6 @@
-import { parseRun } from "./report.ts";
-import type { Incremental, Snapshot } from "./report.ts";
-
-export interface Evidence {
-  readonly destination: "sqlite" | "postgres";
-  readonly snapshot: Snapshot;
-  readonly log: (name: string) => ReadonlyArray<string>;
-}
-
-interface CheckResult {
-  readonly name: string;
-  readonly pass: boolean;
-  readonly expected: string;
-  readonly actual: string;
-}
-
-type RunReport = ReturnType<typeof parseRun>;
+import { Checker } from "./checker.ts";
+import type { Evidence } from "./checker.ts";
+import type { Incremental } from "./report.ts";
 
 const START = "2026-01-01T00:00:00.000Z";
 const FIRST_CURSOR: Incremental = {
@@ -43,154 +29,12 @@ const ORDER_COLUMNS = [
   "items:json",
   "updated_at:timestamp",
 ];
-const LOCKED = "database is locked";
-const UTC_MICROS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
-
-const show = (value: unknown) => JSON.stringify(value === undefined ? null : value);
+const FAILING_URL = /GET http:\/\/127\.0\.0\.1:\d+\/orders\?\S*page=3 /;
 
 const servedOrders = (lines: ReadonlyArray<string>) =>
   lines.flatMap((line) =>
     line.startsWith("served /orders ") ? [line.slice("served /orders ".length)] : [],
   );
-
-const toInstant = (value: string | number | null) =>
-  typeof value === "string" && !Number.isNaN(Date.parse(value))
-    ? new Date(Date.parse(value)).toISOString()
-    : value;
-
-const exitAndMessage = (run: RunReport) =>
-  run.message === undefined ? { exit: run.exit } : { exit: run.exit, message: run.message };
-
-class Checker {
-  readonly results: Array<CheckResult> = [];
-  readonly step: string;
-  readonly evidence: Evidence;
-
-  constructor(step: string, evidence: Evidence) {
-    this.step = step;
-    this.evidence = evidence;
-  }
-
-  equal(name: string, actual: unknown, expected: unknown) {
-    this.results.push({
-      name: `${this.step}.${name}`,
-      pass: show(actual) === show(expected),
-      expected: show(expected),
-      actual: show(actual),
-    });
-  }
-
-  holds(name: string, pass: boolean, expected: string, actual: unknown) {
-    this.results.push({ name: `${this.step}.${name}`, pass, expected, actual: show(actual) });
-  }
-
-  run(name: string) {
-    return parseRun(this.evidence.log(name));
-  }
-
-  server(name: string) {
-    return this.evidence.log(name);
-  }
-
-  table(name: string) {
-    return this.evidence.snapshot.tables[name] ?? "missing";
-  }
-
-  get state() {
-    return this.evidence.snapshot.state;
-  }
-
-  exit(label: string, run: RunReport, code: number) {
-    this.holds(`${label}-exit`, run.exit === code, `exit ${code}`, exitAndMessage(run));
-  }
-
-  exitOrLocked(label: string, run: RunReport) {
-    const lockedOut = run.exit === 1 && (run.message ?? "").includes(LOCKED);
-
-    if (this.evidence.destination === "sqlite") {
-      this.holds(
-        `${label}-exit`,
-        run.exit === 0 || lockedOut,
-        `exit 0, or exit 1 with "${LOCKED}"`,
-        exitAndMessage(run),
-      );
-    } else {
-      this.equal(`${label}-exit`, exitAndMessage(run), { exit: 0 });
-    }
-  }
-
-  rows(name: string, rows: number) {
-    const stats = this.table(name);
-
-    this.equal(`${name}-rows`, stats === "missing" ? "missing" : stats.rows, rows);
-    this.equal(`${name}-distinct-ids`, stats === "missing" ? "missing" : stats.distinctIds, rows);
-  }
-
-  missing(name: string) {
-    this.equal(`${name}-table`, this.table(name) === "missing" ? "missing" : "present", "missing");
-  }
-
-  loadIds(name: string, expected: ReadonlyArray<string | undefined>) {
-    const stats = this.table(name);
-
-    this.equal(
-      `${name}-load-ids`,
-      stats === "missing" ? "missing" : stats.loadIds,
-      expected.toSorted((left = "", right = "") => left.localeCompare(right)),
-    );
-  }
-
-  loadCount(name: string, count: number) {
-    const stats = this.table(name);
-
-    this.equal(`${name}-loads`, stats === "missing" ? "missing" : stats.loadIds.length, count);
-  }
-
-  stateResources(expected: ReadonlyArray<string>) {
-    this.equal(
-      "state-resources",
-      this.state === "missing" ? "missing" : Object.keys(this.state.resources).toSorted(),
-      expected,
-    );
-  }
-
-  cursor(expected: Incremental) {
-    const stats = this.table("orders");
-
-    this.equal(
-      "orders-state-cursor",
-      this.state === "missing" ? "missing" : this.state.resources["orders"],
-      expected,
-    );
-    this.equal(
-      "orders-cursor-matches-max-row",
-      stats === "missing" ? "missing" : toInstant(stats.maxCursor),
-      expected.lastValue,
-    );
-  }
-
-  sqliteTimestamps() {
-    const stats = this.table("orders");
-    const stored = stats === "missing" ? "missing" : stats.maxCursor;
-
-    this.holds(
-      "orders-timestamps-stored-as-utc-micros",
-      typeof stored === "string" && UTC_MICROS.test(stored),
-      "UTC text with six fraction digits",
-      stored,
-    );
-  }
-
-  healthyOrders(cursor: Incremental) {
-    if (this.evidence.destination === "sqlite") {
-      this.sqliteTimestamps();
-    }
-
-    this.rows("orders", 250);
-    this.cursor(cursor);
-    this.stateResources(["customers", "orders"]);
-  }
-}
 
 type Step = (check: Checker) => void;
 
@@ -284,6 +128,12 @@ const failureFail: Step = (check) => {
     "message-names-503",
     (run.message ?? "").includes("returned 503 Service Unavailable"),
     "a message containing: returned 503 Service Unavailable",
+    run.message,
+  );
+  check.holds(
+    "message-names-url",
+    FAILING_URL.test(run.message ?? ""),
+    `a message matching ${String(FAILING_URL)}`,
     run.message,
   );
   check.rows("customers", 5);
@@ -416,6 +266,36 @@ const concurrentRace: Step = (check) => {
   check.loadCount("customers", 1);
 };
 
+const cancelAbort: Step = (check) => {
+  const run = check.run("run");
+
+  check.cancelled("run", run);
+  check.equal("batch-written-before-cancel", run.progress.includes("batch-loaded:orders:50"), true);
+  check.equal("retryable", run.retryable, true);
+  check.rows("customers", 5);
+  check.loadIds("customers", [run.loadId]);
+  check.missing("orders");
+  check.stateResources(["customers"]);
+};
+
+const cancelLockRace: Step = (check) => {
+  const waiting = check.run("run-a");
+  const holder = check.run("run-b");
+  const sqlite = check.evidence.destination === "sqlite";
+
+  check.exit("holder-run", holder, 0);
+  check.equal("holder-outcomes", holder.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
+  if (sqlite) {
+    check.exitOrLocked("waiting-run", waiting);
+  } else {
+    check.cancelled("waiting-run", waiting);
+  }
+  check.healthyOrders(FIRST_CURSOR);
+  check.loadIds("orders", [holder.loadId]);
+  check.rows("customers", 5);
+  check.loadIds("customers", [sqlite ? holder.loadId : waiting.loadId]);
+};
+
 const STEPS = new Map<string, Step>([
   ["crash/kill", crashKill],
   ["crash/rerun", crashRerun],
@@ -433,6 +313,10 @@ const STEPS = new Map<string, Step>([
   ["overlap-locked/settle", settle],
   ["overlap-concurrent/race", concurrentRace],
   ["overlap-concurrent/settle", settle],
+  ["cancel/abort", cancelAbort],
+  ["cancel/rerun", crashRerun],
+  ["cancel-lock/race", cancelLockRace],
+  ["cancel-lock/settle", settle],
 ]);
 
 export const checkStep = (step: string, evidence: Evidence) => {
