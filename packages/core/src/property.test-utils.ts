@@ -50,6 +50,45 @@ export const spellEpochMicros = (epochMicros: number, spelling: Spelling) => {
 export const spellInstant = (instant: Instant, spelling: Spelling) =>
   spellEpochMicros(epochMicrosOf(instant), spelling);
 
+export const WrittenInstant = Schema.Struct({
+  instant: Instant,
+  days: intBetween(-2, 2),
+  form: Schema.Literals(["zoned", "zone-less", "zone-less with a space", "date", "Date"]),
+  spelling: Spelling,
+});
+
+export type WrittenInstant = typeof WrittenInstant.Type;
+
+const MICROS_PER_DAY = 86_400_000_000;
+
+const UTC: Spelling = { offsetMinutes: 0, extraZeros: 0 };
+
+export const writeInstant = ({ instant, days, form, spelling }: WrittenInstant) => {
+  const epochMicros = epochMicrosOf(instant) + days * MICROS_PER_DAY;
+
+  switch (form) {
+    case "zoned":
+      return { epochMicros, value: spellEpochMicros(epochMicros, spelling) };
+    case "zone-less":
+      return { epochMicros, value: spellEpochMicros(epochMicros, UTC).slice(0, -1) };
+    case "zone-less with a space":
+      return {
+        epochMicros,
+        value: spellEpochMicros(epochMicros, UTC).slice(0, -1).replace("T", " "),
+      };
+    case "date": {
+      const midnight = epochMicros - (epochMicros % MICROS_PER_DAY);
+
+      return { epochMicros: midnight, value: spellEpochMicros(midnight, UTC).slice(0, 10) };
+    }
+    case "Date": {
+      const millis = Math.floor(epochMicros / 1000);
+
+      return { epochMicros: millis * 1000, value: new Date(millis) };
+    }
+  }
+};
+
 const DecimalText = Schema.String.check(Schema.isPattern(/^-?(?:0|[1-9]\d{0,2})(?:\.\d{1,2})?$/));
 
 const LargeIntegerText = Schema.String.check(Schema.isPattern(/^[1-9]\d{15,24}$/));

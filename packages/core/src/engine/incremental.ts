@@ -77,13 +77,25 @@ const compareDecimals = (left: RegExpExecArray, right: RegExpExecArray): Order =
   return orderOf(scaled(leftInteger, leftFraction), scaled(rightInteger, rightFraction));
 };
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+const ZONELESS_ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?$/i;
+
+const instantMicrosReadingUtc = (value: string) => {
+  if (ISO_DATE.test(value)) {
+    return parseIsoTimestampMicros(`${value}T00:00:00Z`);
+  }
+
+  return parseIsoTimestampMicros(ZONELESS_ISO_DATE_TIME.test(value) ? `${value}Z` : value);
+};
+
 type StringCursor =
   | { readonly kind: "decimal"; readonly rank: 0; readonly match: RegExpExecArray }
   | { readonly kind: "timestamp"; readonly rank: 1; readonly micros: bigint }
   | { readonly kind: "text"; readonly rank: 2; readonly text: string };
 
 const classify = (value: string): StringCursor => {
-  const micros = parseIsoTimestampMicros(value);
+  const micros = instantMicrosReadingUtc(value);
 
   if (micros !== undefined) {
     return { kind: "timestamp", rank: 1, micros };

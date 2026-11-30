@@ -63,6 +63,39 @@ describe("incremental cursor ordering", () => {
       9, 10,
     ]);
   });
+
+  it.each(["2026-01-01", "2026-01-01T00:00:00", "2026-01-01 00:00:00"])(
+    "keeps zoned records after a start written as %s, read as UTC",
+    async (start) => {
+      await expect(
+        twoRuns(
+          [
+            { id: 1, cursor: "2025-12-31T23:59:59Z" },
+            { id: 2, cursor: "2026-01-01T00:00:00+00:00" },
+            { id: 3, cursor: "2026-01-01T01:30:00+01:00" },
+            { id: 4, cursor: "2026-03-01T00:00:00Z" },
+          ],
+          [],
+          start,
+        ),
+      ).resolves.toStrictEqual([2, 3, 4]);
+    },
+  );
+
+  it.each([
+    ["a date", "2020-01-01"],
+    ["a zone-less date-time", "2024-06-02T00:00:00"],
+  ])("keeps a later zoned record after a run that loaded %s", async (_form, cursor) => {
+    await expect(
+      twoRuns(
+        [
+          { id: 1, cursor: "2024-06-01T00:00:00Z" },
+          { id: 2, cursor },
+        ],
+        [{ id: 3, cursor: "2024-07-01T00:00:00Z" }],
+      ),
+    ).resolves.toStrictEqual([1, 2, 3]);
+  });
 });
 
 const permutations = <T>(values: ReadonlyArray<T>): ReadonlyArray<ReadonlyArray<T>> =>

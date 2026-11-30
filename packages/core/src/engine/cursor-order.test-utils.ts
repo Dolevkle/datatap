@@ -1,3 +1,5 @@
+import { Predicate } from "effect";
+
 import type { IncrementalValue } from "../resource.ts";
 import { defineResource } from "../resource.ts";
 import { makeCursorTracker } from "./incremental.ts";
@@ -9,7 +11,12 @@ const events = defineResource({
   load: () => [],
 });
 
-const recordAt = (cursor: IncrementalValue) =>
+type CursorInput = IncrementalValue | Date;
+
+const storedFormOf = (value: CursorInput): IncrementalValue =>
+  Predicate.isDate(value) ? value.toISOString() : value;
+
+const recordAt = (cursor: CursorInput) =>
   new Map<string, unknown>([
     ["id", 1],
     ["cursor", cursor],
@@ -23,18 +30,16 @@ const loadedBoundary = (() => {
   return firstRun?.state()?.boundary ?? [];
 })();
 
-const admission = (
-  value: IncrementalValue,
-  stored: IncrementalValue,
-  boundary: ReadonlyArray<string>,
-) =>
-  makeCursorTracker(events, { cursor: "cursor", lastValue: stored, boundary })?.admit(
-    recordAt(value),
-  ).kind;
+const admission = (value: CursorInput, stored: CursorInput, boundary: ReadonlyArray<string>) =>
+  makeCursorTracker(events, {
+    cursor: "cursor",
+    lastValue: storedFormOf(stored),
+    boundary,
+  })?.admit(recordAt(value)).kind;
 
 export type CursorOrder = -1 | 0 | 1 | "incomparable";
 
-export const cursorOrder = (left: IncrementalValue, right: IncrementalValue): CursorOrder => {
+export const cursorOrder = (left: CursorInput, right: CursorInput): CursorOrder => {
   const unseen = admission(left, right, []);
   const alreadyLoaded = admission(left, right, loadedBoundary);
 
