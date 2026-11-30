@@ -207,6 +207,160 @@ describe("response problems", () => {
   });
 });
 
+const runWithAuth = (auth: { readonly name: string; readonly value: string }) =>
+  createPipeline({ name: "redirects", destination: memory() }).run(
+    restApi({
+      name: "api",
+      client: {
+        baseUrl: API,
+        auth: { type: "api-key", location: "query", ...auth },
+        retry: { baseDelayMs: 0 },
+      },
+      resources: ["things"],
+    }),
+  );
+
+const CDN = "https://cdn.example.net";
+
+const runWithHeaders = (headers: Readonly<Record<string, string>>) =>
+  createPipeline({ name: "credentials", destination: memory() }).run(
+    restApi({
+      name: "api",
+      client: { baseUrl: API, headers, retry: { baseDelayMs: 0, maxRetries: 0 } },
+      resources: ["things"],
+    }),
+  );
+
+const redirect = (location: string, status = 302) =>
+  new HttpResponse(null, { status, headers: { location } });
+
+describe("redirects", () => {
+  it("resolves a relative Location and keeps credentials on the client's own origin", async () => {
+    const keys: Array<string | null> = [];
+
+    server.use(
+      http.get(`${API}/things`, () => redirect("/v2/things", 301)),
+      http.get(`${API}/v2/things`, ({ request }) => {
+        keys.push(new URL(request.url).searchParams.get("key"));
+
+        return redirect("https://cdn.example.net/things.json", 307);
+      }),
+      http.get("https://cdn.example.net/things.json", ({ request }) => {
+        keys.push(new URL(request.url).searchParams.get("key"));
+
+        return HttpResponse.json([{ id: 1 }]);
+      }),
+    );
+
+    const result = await runWithAuth({ name: "key", value: "TOPSECRET" });
+
+    expect(result.resources[0]?.rowCount).toBe(1);
+    expect(keys).toStrictEqual(["TOPSECRET", null]);
+  });
+
+  it("sends configured headers again when a redirect chain returns to the client's own origin", async () => {
+    const seen: Array<{ readonly host: string; readonly authorization: string | null }> = [];
+    const record = (request: Request) => {
+      seen.push({
+        host: new URL(request.url).host,
+        authorization: request.headers.get("authorization"),
+      });
+    };
+
+    server.use(
+      http.get(`${API}/things`, ({ request }) => {
+        record(request);
+
+        return redirect(`${CDN}/hop`);
+      }),
+      http.get(`${CDN}/hop`, ({ request }) => {
+        record(request);
+
+        return redirect(`${API}/final`);
+      }),
+      http.get(`${API}/final`, ({ request }) => {
+        record(request);
+
+        return HttpResponse.json([{ id: 1 }]);
+      }),
+    );
+
+    await runWithHeaders({ authorization: "Bearer user-secret" });
+
+    expect(seen).toStrictEqual([
+      { host: "api.example.com", authorization: "Bearer user-secret" },
+      { host: "cdn.example.net", authorization: null },
+      { host: "api.example.com", authorization: "Bearer user-secret" },
+    ]);
+  });
+
+  it("fails as a data error, without retrying, after 20 redirects", async () => {
+    let calls = 0;
+
+    server.use(
+      http.get(`${API}/things`, () => {
+        calls += 1;
+
+        return redirect(`${API}/things`);
+      }),
+    );
+
+    const error = await runErrorOf(runOnce());
+
+    expect(error.message).toBe(
+      `Resource "things" failed: GET ${API}/things redirected more than 20 times.`,
+    );
+    expect([error.kind, error.retryable, calls]).toStrictEqual(["data", false, 21]);
+  });
+
+  it("fails as a data error on a redirect without a Location header", async () => {
+    respondInOrder([() => new HttpResponse(null, { status: 303 })]);
+
+    const error = await runErrorOf(runOnce());
+
+    expect(error.message).toBe(
+      `Resource "things" failed: GET ${API}/things returned 303 without a valid Location header.`,
+    );
+    expect([error.kind, error.retryable]).toStrictEqual(["data", false]);
+  });
+});
+
+describe("credentials on another origin", () => {
+  it("drops credential headers but keeps other configured headers on a next page at another origin", async () => {
+    const seen: Array<Record<string, string | null>> = [];
+
+    server.use(
+      http.get(`${API}/things`, () =>
+        HttpResponse.json([{ id: 1 }], { headers: { link: `<${CDN}/things?page=2>; rel="next"` } }),
+      ),
+      http.get(`${CDN}/things`, ({ request }) => {
+        seen.push(
+          Object.fromEntries(
+            ["authorization", "cookie", "proxy-authorization", "x-trace"].map((name) => [
+              name,
+              request.headers.get(name),
+            ]),
+          ),
+        );
+
+        return HttpResponse.json([{ id: 2 }]);
+      }),
+    );
+
+    const result = await runWithHeaders({
+      authorization: "Bearer user-secret",
+      cookie: "sid=user-secret",
+      "proxy-authorization": "Basic user-secret",
+      "x-trace": "abc",
+    });
+
+    expect(result.resources[0]?.rowCount).toBe(2);
+    expect(seen).toStrictEqual([
+      { authorization: null, cookie: null, "proxy-authorization": null, "x-trace": "abc" },
+    ]);
+  });
+});
+
 const runWith = (endpoint: { readonly dataPath?: string; readonly cursorPath?: string }) =>
   createPipeline({ name: "shape", destination: memory() }).run(
     restApi({

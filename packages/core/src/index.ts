@@ -2,6 +2,7 @@ export type {
   Destination,
   DestinationConnection,
   DestinationTransaction,
+  ResourceScope,
   Row,
   SchemaChange,
 } from "./destination.ts";

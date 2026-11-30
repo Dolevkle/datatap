@@ -1,6 +1,7 @@
 import { Predicate } from "effect";
 
 import type { IncrementalValue, Resource } from "../resource.ts";
+import { parseIsoTimestampMicros } from "../schema/timestamp.ts";
 import type { DataRecord } from "../schema/types.ts";
 import { canonicalJson, fingerprint } from "./fingerprint.ts";
 
@@ -54,16 +55,88 @@ const toIncrementalValue = (value: unknown): IncrementalValue | undefined => {
   return undefined;
 };
 
-const compare = (left: IncrementalValue, right: IncrementalValue) => {
-  if (typeof left !== typeof right) {
-    return undefined;
-  }
+type Order = -1 | 0 | 1;
 
+const orderOf = <T extends string | number | bigint>(left: T, right: T): Order => {
   if (left === right) {
     return 0;
   }
 
   return left < right ? -1 : 1;
+};
+
+const CANONICAL_DECIMAL = /^(-?(?:0|[1-9]\d*))(?:\.(\d+))?$/;
+
+const compareDecimals = (left: RegExpExecArray, right: RegExpExecArray): Order => {
+  const [, leftInteger = "", leftFraction = ""] = left;
+  const [, rightInteger = "", rightFraction = ""] = right;
+  const scale = Math.max(leftFraction.length, rightFraction.length);
+  const scaled = (integer: string, fraction: string) =>
+    BigInt(integer + fraction.padEnd(scale, "0"));
+
+  return orderOf(scaled(leftInteger, leftFraction), scaled(rightInteger, rightFraction));
+};
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+const ZONELESS_ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?$/i;
+
+const instantMicrosReadingUtc = (value: string) => {
+  if (ISO_DATE.test(value)) {
+    return parseIsoTimestampMicros(`${value}T00:00:00Z`);
+  }
+
+  return parseIsoTimestampMicros(ZONELESS_ISO_DATE_TIME.test(value) ? `${value}Z` : value);
+};
+
+type StringCursor =
+  | { readonly kind: "text"; readonly rank: 0; readonly text: string }
+  | { readonly kind: "decimal"; readonly rank: 1; readonly match: RegExpExecArray }
+  | { readonly kind: "timestamp"; readonly rank: 2; readonly micros: bigint };
+
+const classify = (value: string): StringCursor => {
+  const micros = instantMicrosReadingUtc(value);
+
+  if (micros !== undefined) {
+    return { kind: "timestamp", rank: 2, micros };
+  }
+
+  const match = CANONICAL_DECIMAL.exec(value);
+
+  return match === null
+    ? { kind: "text", rank: 0, text: value }
+    : { kind: "decimal", rank: 1, match };
+};
+
+const compareStrings = (left: string, right: string): Order => {
+  const leftCursor = classify(left);
+  const rightCursor = classify(right);
+
+  if (leftCursor.kind === "decimal" && rightCursor.kind === "decimal") {
+    return compareDecimals(leftCursor.match, rightCursor.match);
+  }
+
+  if (leftCursor.kind === "timestamp" && rightCursor.kind === "timestamp") {
+    return orderOf(leftCursor.micros, rightCursor.micros);
+  }
+
+  if (leftCursor.kind === "text" && rightCursor.kind === "text") {
+    return orderOf(leftCursor.text, rightCursor.text);
+  }
+
+  return orderOf(leftCursor.rank, rightCursor.rank);
+};
+
+const compare = (left: IncrementalValue, right: IncrementalValue): Order | undefined => {
+  if (Predicate.isNumber(left) && Predicate.isNumber(right)) {
+    return orderOf(left, right);
+  }
+
+  if (Predicate.isString(left) && Predicate.isString(right)) {
+    return compareStrings(left, right);
+  }
+
+  return undefined;
 };
 
 const startingBoundary = (

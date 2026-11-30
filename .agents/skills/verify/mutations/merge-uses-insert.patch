@@ -1,0 +1,14 @@
+description: merge resources insert rows instead of upserting them.
+--- a/packages/core/src/engine/load.ts
++++ b/packages/core/src/engine/load.ts
+@@ -142,9 +142,7 @@
+       yield* transaction.applySchemaChanges(evolution.changes);
+     }
+ 
+-    yield* resource.write === "merge"
+-      ? transaction.upsert(evolution.table, lastRowPerKey(evolution.rows, evolution.table))
+-      : transaction.insert(evolution.table, evolution.rows);
++    yield* transaction.insert(evolution.table, evolution.rows);
+ 
+     const next: LoadTotals = {
+       tracker: totals.tracker,

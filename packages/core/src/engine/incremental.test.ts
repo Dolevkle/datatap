@@ -151,4 +151,62 @@ describe("makeCursorTracker", () => {
 
     expect(tracker?.admit(record({ updated_at: "x" })).kind).toBe("invalid");
   });
+
+  it("orders timestamps beyond millisecond precision", () => {
+    const tracker = makeCursorTracker(
+      resourceWith({ primaryKey: "id", start: "2026-01-01T00:00:00.000100Z" }),
+      undefined,
+    );
+
+    expect(
+      admitAll(tracker, [
+        { id: 1, updated_at: "2026-01-01T00:00:00.0000999Z" },
+        { id: 2, updated_at: "2026-01-01T00:00:00.0001001Z" },
+      ]),
+    ).toStrictEqual(["skip", "keep"]);
+  });
+
+  it("treats two spellings of one instant as the same boundary", () => {
+    const stored: IncrementalState = {
+      cursor: "updated_at",
+      lastValue: "2026-01-01T10:00:00Z",
+      boundary: ["[1]"],
+    };
+    const tracker = makeCursorTracker(resourceWith({ primaryKey: "id" }), stored);
+
+    expect(
+      admitAll(tracker, [
+        { id: 1, updated_at: "2026-01-01T12:00:00.000+02:00" },
+        { id: 2, updated_at: "2026-01-01T12:00:00.000+02:00" },
+      ]),
+    ).toStrictEqual(["skip", "keep"]);
+    expect(tracker?.state()?.boundary).toStrictEqual(["[1]", "[2]"]);
+  });
+
+  it("orders integer strings beyond the safe range and decimal strings exactly", () => {
+    const tracker = makeCursorTracker(
+      resourceWith({ primaryKey: "id", start: "9007199254740993" }),
+      undefined,
+    );
+
+    expect(
+      admitAll(tracker, [
+        { id: 1, updated_at: "9007199254740992" },
+        { id: 2, updated_at: "9007199254740994" },
+      ]),
+    ).toStrictEqual(["skip", "keep"]);
+
+    const decimals = makeCursorTracker(
+      resourceWith({ primaryKey: "id", start: "-1.5" }),
+      undefined,
+    );
+
+    expect(
+      admitAll(decimals, [
+        { id: 1, updated_at: "-1.25" },
+        { id: 2, updated_at: "-1.75" },
+        { id: 3, updated_at: "2" },
+      ]),
+    ).toStrictEqual(["keep", "skip", "keep"]);
+  });
 });

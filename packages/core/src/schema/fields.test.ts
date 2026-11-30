@@ -3,7 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { flattenFields } from "./fields.ts";
 
 const flatten = <Fields extends object>(record: Fields) =>
-  Object.fromEntries(flattenFields(Object.entries(record)));
+  Object.fromEntries(
+    Array.from(flattenFields(Object.entries(record)), ({ column, field }) => [column, field]),
+  );
 
 describe("flattenFields", () => {
   it("classifies primitive values", () => {

@@ -1,0 +1,12 @@
+description: Transient failures (503) are classified as not retryable.
+--- a/packages/core/src/failure.ts
++++ b/packages/core/src/failure.ts
+@@ -14,7 +14,7 @@
+ const RETRYABLE_KINDS: Readonly<Record<FailureKind, boolean>> = {
+   auth: false,
+   "rate-limit": true,
+-  transient: true,
++  transient: false,
+   data: false,
+   cancelled: true,
+   unknown: false,

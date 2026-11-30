@@ -35,6 +35,7 @@
   },
   "devDependencies": {
     "@datatap/core": "workspace:*",
+    "@effect/vitest": "catalog:",
     "msw": "catalog:",
     "vite-plus": "catalog:"
   },

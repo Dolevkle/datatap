@@ -2,11 +2,12 @@ import { Predicate } from "effect";
 
 import type { Row } from "../destination.ts";
 import { nestedIdentifier, normalizeIdentifier } from "./naming.ts";
+import { isIsoTimestamp } from "./timestamp.ts";
 import type { ColumnType } from "./types.ts";
 
 export type FieldValue = Row[string];
 
-export type Field =
+type Field =
   | { readonly kind: "value"; readonly type: ColumnType; readonly value: Exclude<FieldValue, null> }
   | { readonly kind: "null" }
   | { readonly kind: "unsupported"; readonly description: string };
@@ -15,11 +16,8 @@ const MAX_NESTING_DEPTH = 5;
 
 const NULL_FIELD: Field = { kind: "null" };
 
-const ISO_TIMESTAMP =
-  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
-
 const classifyString = (value: string): Field =>
-  ISO_TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value))
+  isIsoTimestamp(value)
     ? { kind: "value", type: "timestamp", value }
     : { kind: "value", type: "text", value };
 
@@ -82,20 +80,28 @@ const classify = (value: unknown): Field => {
   return { kind: "unsupported", description: `a value of type ${typeof value}` };
 };
 
+export interface FlatField {
+  readonly column: string;
+  readonly source: string;
+  readonly field: Field;
+}
+
 export function* flattenFields(
   fields: Iterable<readonly [string, unknown]>,
-  prefix = "",
+  prefix?: { readonly column: string; readonly source: string },
   depth = 0,
-): Generator<readonly [string, Field]> {
+): Generator<FlatField> {
   for (const [key, value] of fields) {
-    const column = prefix === "" ? normalizeIdentifier(key) : nestedIdentifier(prefix, key);
+    const column =
+      prefix === undefined ? normalizeIdentifier(key) : nestedIdentifier(prefix.column, key);
+    const source = prefix === undefined ? key : `${prefix.source}.${key}`;
     const isNested =
       Predicate.isObject(value) && !Predicate.isDate(value) && depth < MAX_NESTING_DEPTH;
 
     if (isNested) {
-      yield* flattenFields(Object.entries(value), column, depth + 1);
+      yield* flattenFields(Object.entries(value), { column, source }, depth + 1);
     } else {
-      yield [column, classify(value)];
+      yield { column, source, field: classify(value) };
     }
   }
 }

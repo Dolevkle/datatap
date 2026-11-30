@@ -13,19 +13,19 @@ A resource with `incremental` and `write: "merge"` sends its stored cursor as `s
 
 - The app runs the same pipeline on a schedule, and the API returns records updated since the last run.
 
-## Driving it with verify-pipeline
+## Driving it with verify/pipeline.ts
 
 Preconditions:
 
-- A database that already holds a complete first run (step 2 of `crash-rerun.sh`, or one plain `run`).
+- An empty SQLite path, or a Postgres URL from `postgres.sh up`. The journey seeds its own first run.
 
-- **Update the API.** Run `node examples/verify-pipeline.ts serve --touch 3` and read the URL. Orders 1–3 now have `status: "refunded"` and `updated_at` `2026-06-01T00:0N:00Z`.
-- **Run again.** Run `node examples/verify-pipeline.ts run --api <url> --sqlite <file>`. The server logs one request, `served /orders page=1 since=2026-01-01T02:04:00.000Z rows=5`: ids 249 and 250 at the boundary plus ids 1–3. `result` shows `orders` `rowCount` 3.
-- **Proof.** `dump` shows `orders` `rows` 250, `distinct_ids` 250, `loads` 2, `sample` ids 1–3 `refunded`, and `state.resources.orders.incremental` with `lastValue` `2026-06-01T00:03:00.000Z` and `boundary` `["[3]"]`.
-- **No-change run.** Run once more against a server with `--touch 3`. Expect `rowCount` 0 and an unchanged dump apart from `written`.
+- **Whole journey.** Run `.agents/skills/verify/scripts/journeys.sh --journey incremental --sqlite <file>` or `--postgres <url>`.
+- **`incremental/seed` checks.** Ten `/orders` requests, the first `page=1 since=2026-01-01T00:00:00.000Z rows=25`, and 250 orders stored once.
+- **`incremental/touch` checks.** The server runs with `--touch 3`: orders 1–3 get `status: "refunded"` and `updated_at` `2026-06-01T00:0N:00Z`. `orders-requests` is exactly `page=1 since=2026-01-01T02:04:00.000Z rows=5` (ids 249 and 250 at the boundary plus ids 1–3). `outcomes` has `orders:loaded:3`. `orders-rows` and `orders-distinct-ids` stay 250, `orders-load-ids` holds the seed's and this run's load ids, `refunded-ids` is `[1,2,3]`, and `orders-state-cursor` is `lastValue` `2026-06-01T00:03:00.000Z` with boundary `["[3]"]`.
+- **`incremental/repeat` checks.** Against the same `--touch 3` server: one request `page=1 since=2026-06-01T00:03:00.000Z rows=1`, `orders:loaded:0`, still two load ids and the same cursor.
 
 ## Gotchas
 
-- `crash-rerun.sh` step 3 is this journey. Read `server-3.log` for the `since=` value.
-- `rowCount` 3 rather than 5 is correct: the engine dropped the two boundary records. A `rowCount` of 5 is a boundary bug.
-- Postgres prints timestamps as `2026-06-01 00:03:00+00` and ids as strings in `sample`. SQLite prints `2026-06-01T00:03:00.000000Z` and numbers. Both are correct.
+- `rowCount` 3 rather than 5 is correct: the engine dropped the two boundary records. `outcomes` fails with `orders:loaded:5` on a boundary bug.
+- The stored rows alone cannot show a missing `since=`: the engine filters old records either way. `orders-requests` catches it from the server log.
+- Postgres prints timestamps as `2026-06-01 00:03:00+00` and SQLite as `2026-06-01T00:03:00.000000Z`. The checks compare instants, and on SQLite also check the six-digit UTC format the destination documents.

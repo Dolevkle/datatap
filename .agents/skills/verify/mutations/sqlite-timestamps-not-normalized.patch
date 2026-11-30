@@ -1,0 +1,12 @@
+description: SQLite stores timestamp strings as received instead of UTC text with six fraction digits.
+--- a/packages/sqlite/src/sql.ts
++++ b/packages/sqlite/src/sql.ts
+@@ -60,7 +60,7 @@
+     }
+ 
+     if (type === "timestamp" && typeof value === "string") {
+-      return toUtcTimestamp(value);
++      return value;
+     }
+ 
+     return value;

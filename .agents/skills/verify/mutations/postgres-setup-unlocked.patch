@@ -1,0 +1,15 @@
+description: Revert of the fresh-schema fix: the Postgres destination creates its schema and state table without the setup lock.
+diff --git a/packages/postgres/src/postgres.ts b/packages/postgres/src/postgres.ts
+index b047327..0120547 100644
+--- a/packages/postgres/src/postgres.ts
++++ b/packages/postgres/src/postgres.ts
+@@ -157,9 +157,6 @@ export const postgres = (options: PostgresOptions): Destination => ({
+       checksClosedConnections =
+         (version.rows[0]?.version ?? 0) >= FIRST_VERSION_CHECKING_CLOSED_CONNECTIONS;
+       await client.query("BEGIN");
+-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+-        JSON.stringify(["datatap-setup", schema]),
+-      ]);
+       await client.query(`CREATE SCHEMA IF NOT EXISTS ${quote(schema)}`);
+       await client.query(
+         `CREATE TABLE IF NOT EXISTS ${stateTable} (pipeline_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,

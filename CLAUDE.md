@@ -10,6 +10,7 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 - `packages/postgres`: the Postgres destination on `pg`, published as `@datatap/postgres`. Its tests start a real Postgres 17 with Testcontainers from `src/container.test-utils.ts` (Vitest global setup), so **Docker must be running** for `vp test`. Each test uses its own random schema.
 - `packages/rest`: the declarative REST source (`restApi`), published as `@datatap/rest`. Runtime-agnostic: it uses only `fetch`. Effect runs inside, with the `RestClient` service in `client.ts` handling fetch, auth, retries and throttling. Tests use MSW through `src/msw.test-utils.ts`.
 - `examples`: private workspace package of runnable programs that hit real APIs and files (`vpx examples/<name>.ts`). They are type-checked and linted but not run in tests, because they need the network. Update them when a public API changes, and add one for each new source or destination.
+- `verify`: private workspace package holding the harness behind the `verify` skill (`node verify/pipeline.ts serve|run|dump|check`). It is a test tool, not an example. It lives outside `examples` and `.agents` so `vp check` type-checks it against the public API and knip covers it. When a public API changes, fix it together with the examples.
 - `docs/architecture.md`: concepts, the run lifecycle, design decisions and the roadmap. Read it before changing the engine, and update it when a decision changes.
 - Package `exports` point at `src` for workspace development. `vp pack` (tsdown `devExports`) writes the `dist` exports into `publishConfig`, so publish with pnpm.
 - New packages go in `packages/<name>` with their own `package.json`, `tsconfig.json` (extending `../../tsconfig.base.json`) and `vite.config.ts` (`pack` + `test` blocks). Copy `packages/core` as the template.
@@ -33,11 +34,21 @@ While you work, run `vp test --since-last-run` after each change. It reruns only
 
 Run all of these and make them pass before saying a change is finished: `vp check`, `vp test`, `vp run knip`. The full `vp test` is required here: `--since-last-run` is for the inner loop, not for sign-off. CI runs the same commands, plus tests on Node 22, 24 and 26 and a package build.
 
+Tests, lint and knip check the code. They do not show what an app developer sees, so a change to `packages/core`, a destination or `datatap/rest` also needs a real run through the `verify` skill (`.agents/skills/verify`). It runs real pipelines against a local fixture API and real SQLite and Postgres databases, kills or fails them mid-run, and dumps the stored rows, cursors and state:
+
+1. Read `.agents/skills/verify/SKILL.md` and the feature map in `.agents/skills/verify/features/`.
+2. Run every journey the change touches, or all of them with `.agents/skills/verify/scripts/journeys.sh --sqlite <new file>` and, when the change touches the engine or a destination, `--postgres "$(.agents/skills/verify/scripts/postgres.sh up)"`. Each journey checks its own end state and prints `PASS` or `FAIL` per check; the script exits non-zero on any `FAIL`.
+3. Quote the run output and the `dump` output in your report or PR. A green test suite alone is not a proof.
+4. If no journey covers the changed behavior, add one to the feature map in the same change, then run it.
+
+A change that only touches docs, tests or examples can skip `verify`. Say that you skipped it and why.
+
 ## Project skills
 
-Two required skills live in `.agents/skills`, which Codex and other agents read. Each one is symlinked into `.claude/skills` for Claude Code. They are copied from [obra/superpowers](https://github.com/obra/superpowers) at commit `22f0b46` (MIT, see `.agents/skills/LICENSE-superpowers`). To add a shared skill, put its folder in `.agents/skills/<name>` and run `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A Claude-only skill can go directly in `.claude/skills`.
+Three required skills live in `.agents/skills`, which Codex and other agents read. Each one is symlinked into `.claude/skills` for Claude Code. `systematic-debugging` and `verification-before-completion` are copied from [obra/superpowers](https://github.com/obra/superpowers) at commit `22f0b46` (MIT, see `.agents/skills/LICENSE-superpowers`). To add a shared skill, put its folder in `.agents/skills/<name>` and run `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A Claude-only skill can go directly in `.claude/skills`.
 
-- `verification-before-completion`: before claiming anything is done, fixed or passing, run the command that proves it and read the output. Here that means `vp check`, `vp test` and `vp run knip`.
+- `verification-before-completion`: before claiming anything is done, fixed or passing, run the command that proves it and read the output. Here that means `vp check`, `vp test`, `vp run knip`, and the `verify` journeys the change touches.
+- `verify`: drives datatap the way an app developer does, with real runs against a local fixture API and real SQLite and Postgres databases. Written for this repo, not copied from superpowers. See the definition of done for when it is required.
 - `systematic-debugging`: for any bug or failing test, find the root cause before changing code. In this repo the lint rules win over its supporting docs: run tests with `vp test`, and await real signals or use `TestClock` instead of polling with timeouts.
 
 ## Rules

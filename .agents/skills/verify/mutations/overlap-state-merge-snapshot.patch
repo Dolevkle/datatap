@@ -1,0 +1,12 @@
+description: Revert of the overlapping-runs fix: the state row is rebuilt from the run-start snapshot instead of re-read under the state lock.
+--- a/packages/core/src/engine/load.ts
++++ b/packages/core/src/engine/load.ts
+@@ -180,7 +180,7 @@
+     yield* transaction.lockState(context.pipeline);
+ 
+     const updated = withResource(
+-      yield* readCurrentState(transaction),
++      state,
+       resource,
+       totals.table,
+       totals.tracker?.state(),

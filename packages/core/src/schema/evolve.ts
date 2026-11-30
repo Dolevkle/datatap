@@ -51,6 +51,19 @@ export const evolveTable = Effect.fnUntraced(function* (
     );
   }
 
+  const storedKey = (current?.columns ?? [])
+    .filter((column) => column.primaryKey)
+    .map(({ name }) => name);
+  const changesKey =
+    current?.writeDisposition === "merge" &&
+    (storedKey.length !== keyColumns.size || storedKey.some((name) => !keyColumns.has(name)));
+
+  if (changesKey) {
+    return yield* fail(
+      `Table "${resource.tableName}" merges by primary key (${storedKey.join(", ")}) and cannot change to (${[...keyColumns].join(", ")}). Drop the table to change the primary key of a "merge" table.`,
+    );
+  }
+
   const columns = new Map((current?.columns ?? [LOAD_ID]).map((column) => [column.name, column]));
   const added: Array<ColumnSchema> = [];
   const rows: Array<Row> = [];
@@ -66,8 +79,25 @@ export const evolveTable = Effect.fnUntraced(function* (
 
   for (const record of records) {
     const row = new Map<string, FieldValue>([[LOAD_ID_COLUMN, loadId]]);
+    const sources = new Map<string, string>();
 
-    for (const [name, field] of flattenFields(record)) {
+    for (const { column: name, source, field } of flattenFields(record)) {
+      const claimant = sources.get(name);
+
+      if (name === LOAD_ID_COLUMN) {
+        return yield* fail(
+          `Field "${source}" maps to column "${name}", which datatap reserves for the load id. Rename it in the resource's load function.`,
+        );
+      }
+
+      if (claimant !== undefined) {
+        return yield* fail(
+          `Fields "${claimant}" and "${source}" both map to column "${name}". Rename one of them in the resource's load function.`,
+        );
+      }
+
+      sources.set(name, source);
+
       if (field.kind === "unsupported") {
         return yield* fail(`Field "${name}" holds ${field.description}.`);
       }

@@ -110,7 +110,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["examples/**"],
+        files: ["examples/**", "verify/**"],
         rules: {
           "no-console": "off",
         },

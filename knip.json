@@ -6,6 +6,9 @@
     },
     "examples": {
       "entry": ["*.ts"]
+    },
+    "verify": {
+      "entry": ["pipeline.ts"]
     }
   },
   "ignore": [".agents/**"],

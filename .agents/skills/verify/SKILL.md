@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Drive datatap the way an app developer does and prove behavior with real runs. Runs a real REST-to-SQLite or REST-to-Postgres pipeline against a local fixture API, can SIGKILL a run mid-resource or inject a 503, reruns it, and dumps stored rows, cursors and state. Use to prove a change to the engine, a destination or datatap/rest works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
+description: Drive datatap the way an app developer does and prove behavior with real runs. Runs a real REST-to-SQLite or REST-to-Postgres pipeline against a local fixture API, can SIGKILL a run mid-resource, inject a 503 or overlap two runs, and checks the stored rows, cursors and state itself (one PASS or FAIL line per check, non-zero exit on any FAIL). Use to prove a change to the engine, a destination or datatap/rest works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
 ---
 
 # Verify datatap
@@ -11,11 +11,14 @@ Paths below are relative to the repo root. Run everything from the repo root.
 
 ## Pieces
 
-| Piece                                          | What it does                                                                                                                                                                                                                                         |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `examples/verify-pipeline.ts`                  | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself.                              |
-| `.agents/skills/verify/scripts/crash-rerun.sh` | The main journey, end to end: crash, dump, rerun, dump, incremental update, dump. Writes all logs and dumps to an evidence folder.                                                                                                                   |
-| `.agents/skills/verify/scripts/postgres.sh`    | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                         |
+| Piece                                        | What it does                                                                                                                                                                                                                                  |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`, `check`, `wait-blocked`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
+| `verify/checks.ts`                  | The expected end state of every journey step, as code. `check <journey>/<step>` runs these against the database and the step's logs.                                                                                                          |
+| `verify/report.ts`                  | Parses run logs (`result`, `run-error`, `progress`) and the stored state into typed values for the checks.                                                                                                                                   |
+| `.agents/skills/verify/scripts/journeys.sh`  | Runs every journey end to end against fresh databases, checks each step, and exits 1 if any check fails.                                                                                                                                      |
+| `.agents/skills/verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
+| `.agents/skills/verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
 
 The pipeline is named `verify` and has two resources from source `shop`:
 
@@ -34,80 +37,97 @@ Postgres needs Docker running:
 .agents/skills/verify/scripts/postgres.sh up      # prints the connection URL once Postgres accepts TCP connections
 ```
 
-`up` waits for `pg_isready` over TCP inside the container. The image's init phase listens only on a Unix socket, so this does not report ready until init has finished. `up` refuses if the container already exists: another agent may be using it. Set `DATATAP_VERIFY_PG=<other-name>` to run a second one side by side. `crash-rerun.sh` gives each Postgres run its own schema (`verify_<epoch>`), so runs in one container do not interfere either.
+`up` waits for `pg_isready` over TCP inside the container. The image's init phase listens only on a Unix socket, so this does not report ready until init has finished. `up` refuses if the container already exists: another agent may be using it. Set `DATATAP_VERIFY_PG=<other-name>` to run a second one side by side. `journeys.sh` gives each journey its own schema (`verify_<epoch>_<pid>_<journey>`), so runs in one container do not interfere either.
 
 ## Doctor
 
 Run this first whenever anything looks off:
 
 ```sh
-node examples/verify-pipeline.ts nope; echo "exit=$?"     # prints usage and exit=2: imports resolve and Node can run the harness
+node verify/pipeline.ts nope; echo "exit=$?"     # prints usage and exit=2: imports resolve and Node can run the harness
 .agents/skills/verify/scripts/postgres.sh doctor         # container status, image, server version, URL
 docker info --format '{{.ServerVersion}}'                # Docker is up (Postgres only)
 ```
 
-If `node` fails to import `datatap`, run `vp install`. If the harness fails to type-check, the public API changed: fix `examples/verify-pipeline.ts` first.
+If `node` fails to import `datatap`, run `vp install`. If the harness fails to type-check, the public API changed: fix `verify/pipeline.ts` first.
 
 ## Drive
 
-The whole crash journey, one command:
+All journeys, one command per destination:
 
 ```sh
-.agents/skills/verify/scripts/crash-rerun.sh --sqlite "$SCRATCH/verify.db"
-.agents/skills/verify/scripts/crash-rerun.sh --postgres "$(.agents/skills/verify/scripts/postgres.sh url)"
+.agents/skills/verify/scripts/journeys.sh --sqlite "$SCRATCH/verify/verify.db"
+.agents/skills/verify/scripts/journeys.sh --postgres "$(.agents/skills/verify/scripts/postgres.sh url)"
 ```
 
-Options: `--evidence DIR` (default `.verify-evidence/<timestamp>/`), `--hang-on-page N` (default 4), `--schema NAME` (Postgres only, default `verify_<epoch>`).
+Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `.verify-evidence/journeys-<timestamp>/`). With `--sqlite`, each journey gets its own file next to the one you name (`verify-crash.db`, `verify-incremental.db`, ...), and the script refuses a path that already exists.
 
-What it does:
+| Journey              | Steps                  | What it drives                                                                                                                         |
+| -------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `crash`              | `kill`, `rerun`        | `kill -9` while orders page 4 hangs, after one batch was written; then a clean rerun.                                                  |
+| `incremental`        | `seed`, `touch`, `repeat` | A full load; the API updates orders 1–3 (`--touch 3`); a run with no new data.                                                       |
+| `failure`            | `fail`, `recover`      | Orders page 3 answers 503 after one batch was written; then a clean run.                                                               |
+| `schema`             | `first`, `replace`, `full-refresh` | Inferred columns and types; a second run (replace empties `customers`); `--full-refresh`.                                 |
+| `overlap-subset`     | `race`, `settle`       | Run B (`--only customers`) waits on `/customers` while run A loads everything; then B finishes. A must not lose its `orders` cursor.   |
+| `overlap-locked`     | `race`, `settle`       | Run B holds the `orders` transaction (page 4 hangs) while run A reaches `orders`; B is released once A waits on a lock.                |
+| `overlap-concurrent` | `race`, `settle`       | Two full runs start together on a fresh database.                                                                                      |
 
-1. Starts `serve --hang-on-page 4`, starts `run`, waits until the server logs `hanging /orders page=4`, then `kill -9`s the run. The kill lands mid-transaction on `orders`, after `customers` committed and after the first 50 orders were written (`batch-loaded rows=50`) but not committed.
-2. Restarts the server without the hang and reruns against the same database.
-3. Restarts the server with `--touch 3` (orders 1–3 get a newer `updated_at` and `status: "refunded"`) and runs again.
+After each step, `journeys.sh` runs `check <journey>/<step>`, which prints one line per check and exits 1 on any FAIL:
 
-It runs `dump` after each step.
+```
+PASS crash/kill.orders-table
+FAIL incremental/touch.outcomes: expected ["customers:loaded:5","orders:loaded:3"], got ["customers:loaded:5","orders:loaded:5"]
+```
 
-To drive the pieces by hand, for a scenario the script does not cover:
+The checks cover, per step: the run's exit code and message; the outcome list from `result` or `run-error` (`resource:status:rowCount`); `retryable`; the `/orders` requests the server logged (page, `since=`, rows served); stored rows and distinct ids per table (duplicates); the distinct `_datatap_load_id` values (which runs wrote rows); the stored cursor and boundary, and that the cursor equals the newest stored row; which resources have state; the columns and write modes in the stored schema; and, on SQLite, that timestamps are stored as UTC text with six fraction digits. [`verify/checks.ts`](../../../verify/checks.ts) holds every expected value.
+
+On SQLite, a second writer fails at once with `database is locked` (no busy timeout). The overlap checks accept that outcome on SQLite only, and still require no duplicates, a cursor that matches the stored rows, and a clean `settle` run. On Postgres, every overlapping run must exit 0.
+
+To drive the pieces by hand, for a scenario the journeys do not cover:
 
 ```sh
-node examples/verify-pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang-on-page N] [--fail-on-page N] [--touch K]
+node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang-on-page N] [--hang-customers] [--fail-on-page N] [--touch K]
 # prints: listening http://127.0.0.1:<port>; then one line per request: served|hanging|failing /orders page=N since=...
-node examples/verify-pipeline.ts run --api <url> (--sqlite FILE | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh]
+# GET /release answers every hanging request and stops hanging.
+node verify/pipeline.ts run --api <url> (--sqlite FILE | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE]
 # prints: progress {...} per event, then result {...} or run-error {...} (exit code 1)
-node examples/verify-pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])
-# prints: tables {...}, sample [...], state.resources {...} (written <time>)
+node verify/pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])
+# prints the snapshot as JSON: tables (rows, distinctIds, loadIds, maxCursor), refunded ids, sample, parsed state
+node verify/pipeline.ts check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL [--schema NAME])
+# reads DIR/<journey>-<step>.run.log (with an appended "exit-status N" line) and .server.log, writes .dump.json, prints PASS/FAIL lines
+node verify/pipeline.ts wait-blocked --postgres URL
+# returns once some session in the database waits on a lock (30s limit)
 ```
 
 Start `serve` in the background, read the URL from its `listening` line, and kill the server PID you started when done. Wait for log lines (`listening`, `hanging`) rather than sleeping for a fixed time.
 
-`--fail-on-page N` answers page N with a 503. Expect a `run-error` with `retryable: true`, `customers` `loaded` and `orders` `failed`.
-
 The [feature map](features/README.md) lists every journey and the end state that proves it.
+
+## Trusting the checks
+
+`mutate.sh` reintroduces one known bug at a time and shows which check catches it:
+
+```sh
+.agents/skills/verify/scripts/mutate.sh --out "$SCRATCH/verify-trust" [--postgres URL] [--mutation NAME]...
+```
+
+It copies the repo (without `.git` and with `node_modules` linked) to a temporary directory, runs `journeys.sh` on the unmutated copy first and stops if that fails, then for each `mutations/<name>.patch` applies the patch with `patch -p1`, runs `journeys.sh` on SQLite (and Postgres with `--postgres`), restores the copy and checks it matches the repo again. It writes `matrix.json` (mutation, description, `file:line`, CAUGHT or MISSED, the first FAIL line per destination), `runs/<mutation>.log`, and `baseline.log`, a final unmutated run. Your working tree is never patched. A patch that no longer applies is reported `STALE`: regenerate it against the current source.
+
+When you change a check, rerun `mutate.sh`. When you fix a bug the journeys did not catch, add a journey step that fails without the fix, and add the bug as a patch in `mutations/`.
 
 ## Evidence
 
-A proof is the command, the run output, and the dump of the database after it. A green test alone is not a proof.
+A proof is the command, the run output, the database after it, and the check lines. A green test alone is not a proof.
 
-- Capture the action (server log showing what was served or where it hung, run log with `progress`/`result`/`run-error`, the exit status) and the stored state (`dump`).
-- Check the stored state itself, not just `result.rowCount`: `rows` vs `distinct_ids` (duplicates), `max_cursor` vs `state.resources.orders.incremental.lastValue` (cursor ahead of data), `loads` (which runs wrote rows), and the `sample` values.
+- `journeys.sh` writes, per step, `<journey>-<step>.server.log`, `.run.log` (or `.run-a.log`, `.run-b.log`), `.dump.json` and `.checks.txt`, plus `checks.log` with every check line. It prints the pass and fail counts and the evidence path last. `.verify-evidence/` is git-ignored. Quote FAIL lines and the matching files in your report.
 - Leave the fixture server in place. It is a real HTTP server, and `datatap/rest` really fetches from it. Do not swap in MSW or `memory()` for a proof.
-- `crash-rerun.sh` writes `server-N.log`, `run-N.log` and `dump-N-*.txt` into the evidence folder and prints its path last. `.verify-evidence/` is git-ignored. Quote from those files in your report.
-
-Expected healthy results (SQLite and Postgres, defaults):
-
-| After            | `customers` | `orders`                                       | `state.resources.orders`                          |
-| ---------------- | ----------- | ---------------------------------------------- | ------------------------------------------------- |
-| crash (step 1)   | 5 rows      | `missing` (table creation rolled back too)     | absent                                            |
-| rerun (step 2)   | 5 rows      | 250 rows, 250 distinct ids, 1 load             | `lastValue` `2026-01-01T02:04:00.000Z`, boundary `[249]`,`[250]` |
-| touch (step 3)   | 5 rows      | 250 rows, 250 distinct ids, 2 loads, ids 1–3 `refunded` | `lastValue` `2026-06-01T00:03:00.000Z`, boundary `[3]` |
-
-Any deviation is a finding. Reproduce it once more, then report it with the evidence folder.
+- A FAIL is a finding. Rerun that journey once with `--journey NAME`, then report it with the evidence folder.
 
 ## Cleanup
 
 ```sh
 .agents/skills/verify/scripts/postgres.sh down     # removes only the datatap-verify-pg container (or $DATATAP_VERIFY_PG)
-rm -f "$SCRATCH"/verify.db "$SCRATCH"/verify.db-journal
+rm -rf "$SCRATCH"/verify
 ```
 
-`crash-rerun.sh` kills the server and run PIDs it started, on exit and on failure. When driving by hand, kill the PIDs you started. Never `pkill node`. Cleanup never deletes `.verify-evidence/`: the evidence outlives the instances.
+`journeys.sh` kills the server and run PIDs it started, on exit and on failure. `mutate.sh` deletes its temporary copy on exit. When driving by hand, kill the PIDs you started. Never `pkill node`. Cleanup never deletes `.verify-evidence/`: the evidence outlives the instances.

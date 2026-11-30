@@ -11,11 +11,39 @@ export type Auth =
 const encodeBase64 = (text: string) =>
   btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCodePoint(byte)).join(""));
 
-export const authorize = (auth: Auth | undefined, origin: string, url: URL, headers: Headers) => {
-  const authorizedUrl = new URL(url);
-  const authorizedHeaders = new Headers(headers);
+const CREDENTIAL_HEADERS = ["authorization", "cookie", "proxy-authorization"];
 
-  if (auth === undefined || authorizedUrl.origin !== origin) {
+const credentialHeadersOf = (auth: Auth | undefined) =>
+  auth?.type === "api-key" && auth.location !== "query"
+    ? [...CREDENTIAL_HEADERS, auth.name]
+    : CREDENTIAL_HEADERS;
+
+export const authorize = (
+  auth: Auth | undefined,
+  origin: string,
+  url: URL,
+  configuredHeaders: Headers,
+) => {
+  const authorizedUrl = new URL(url);
+  const authorizedHeaders = new Headers(configuredHeaders);
+
+  if (authorizedUrl.origin !== origin) {
+    for (const name of credentialHeadersOf(auth)) {
+      authorizedHeaders.delete(name);
+    }
+
+    if (
+      auth?.type === "api-key" &&
+      auth.location === "query" &&
+      authorizedUrl.searchParams.has(auth.name)
+    ) {
+      authorizedUrl.searchParams.delete(auth.name);
+    }
+
+    return { url: authorizedUrl, headers: authorizedHeaders };
+  }
+
+  if (auth === undefined) {
     return { url: authorizedUrl, headers: authorizedHeaders };
   }
 

@@ -28,6 +28,38 @@ describe("nextLink", () => {
     ).toBe("https://a.com/?page=3");
   });
 
+  it("keeps commas inside a link target", () => {
+    expect(
+      nextLink(
+        '<https://a.com/?fields=id,title&page=2>; rel="next", <https://a.com/?fields=id,title&page=9>; rel="last"',
+      ),
+    ).toBe("https://a.com/?fields=id,title&page=2");
+  });
+
+  it("keeps commas inside quoted parameters", () => {
+    expect(
+      nextLink(
+        String.raw`<https://a.com/?page=1>; title="a, \"b, c"; rel="prev", <https://a.com/?page=2>; rel=next`,
+      ),
+    ).toBe("https://a.com/?page=2");
+  });
+
+  it("matches the relation type case-insensitively", () => {
+    expect(nextLink('<https://a.com/?page=2>; rel="Next"')).toBe("https://a.com/?page=2");
+    expect(nextLink("<https://a.com/?page=2>; REL=NEXT")).toBe("https://a.com/?page=2");
+  });
+
+  it("reads only the parameter named rel, not rel= inside other parameters", () => {
+    expect(
+      [
+        '<https://a.com/last>; title="go to rel=next page"; rel="prev"',
+        '<https://a.com/p3>; data-rel="next"; rel="prev"',
+        String.raw`<https://a.com/p4>; title="say "rel=next"; ok"; rel=prev`,
+        '<https://a.com/p5>; title="rel=prev"; rel="last next"',
+      ].map(nextLink),
+    ).toStrictEqual([undefined, undefined, undefined, "https://a.com/p5"]);
+  });
+
   it("returns undefined without a next link", () => {
     expect(nextLink('<https://a.com/?page=1>; rel="prev"')).toBeUndefined();
     expect(nextLink(null)).toBeUndefined();

@@ -1,0 +1,12 @@
+description: Postgres upsert uses ON CONFLICT DO NOTHING, so updated records keep their old values.
+--- a/packages/postgres/src/sql.ts
++++ b/packages/postgres/src/sql.ts
+@@ -63,7 +63,7 @@
+   const updates = table.columns
+     .filter((column) => !column.primaryKey)
+     .map(({ name }) => `${quote(name)} = EXCLUDED.${quote(name)}`);
+-  const action = updates.length > 0 ? `DO UPDATE SET ${updates.join(", ")}` : "DO NOTHING";
++  const action = updates.length > 0 ? "DO NOTHING" : "DO NOTHING";
+ 
+   return `${insert} ON CONFLICT (${keyColumns(table).join(", ")}) ${action}`;
+ };
