@@ -33,7 +33,16 @@ const writeRows = (
   }
 };
 
+const readState = (database: DatabaseSync, pipeline: string) => {
+  const state = database.prepare(READ_STATE).get(pipeline)?.["state"];
+
+  return typeof state === "string" ? state : undefined;
+};
+
 const transaction = (database: DatabaseSync): DestinationTransaction => ({
+  lockResource: async () => {},
+  lockState: async () => {},
+  readState: async (pipeline) => readState(database, pipeline),
   applySchemaChanges: async (changes) => {
     for (const change of changes) {
       if (change.kind === "create-table") {
@@ -74,11 +83,7 @@ export const sqlite = (options: SqliteOptions): Destination => ({
     database.exec(CREATE_STATE_TABLE);
 
     return {
-      readState: async (pipeline) => {
-        const state = database.prepare(READ_STATE).get(pipeline)?.["state"];
-
-        return typeof state === "string" ? state : undefined;
-      },
+      readState: async (pipeline) => readState(database, pipeline),
       begin: async () => {
         database.exec("BEGIN IMMEDIATE");
 

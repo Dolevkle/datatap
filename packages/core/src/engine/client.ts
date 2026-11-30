@@ -1,6 +1,12 @@
 import { Context, Effect, Exit, Layer } from "effect";
 
-import type { Destination, DestinationTransaction, Row, SchemaChange } from "../destination.ts";
+import type {
+  Destination,
+  DestinationTransaction,
+  ResourceScope,
+  Row,
+  SchemaChange,
+} from "../destination.ts";
 import { DestinationError } from "../errors.ts";
 import { classifyCause, describeCause } from "../failure.ts";
 import type { TableSchema } from "../schema/types.ts";
@@ -19,6 +25,9 @@ const callDestination = <A>(destination: Destination, operation: string, run: ()
   }).pipe(Effect.withSpan(`DestinationClient.${operation}`));
 
 export interface TransactionClient {
+  readonly lockResource: (scope: ResourceScope) => Effect.Effect<void, DestinationError>;
+  readonly lockState: (pipeline: string) => Effect.Effect<void, DestinationError>;
+  readonly readState: (pipeline: string) => Effect.Effect<string | undefined, DestinationError>;
   readonly applySchemaChanges: (
     changes: ReadonlyArray<SchemaChange>,
   ) => Effect.Effect<void, DestinationError>;
@@ -56,6 +65,12 @@ export class DestinationClient extends Context.Service<
         );
 
         const wrap = (transaction: DestinationTransaction): TransactionClient => ({
+          lockResource: (scope) =>
+            callDestination(destination, "lock a resource", () => transaction.lockResource(scope)),
+          lockState: (pipeline) =>
+            callDestination(destination, "lock state", () => transaction.lockState(pipeline)),
+          readState: (pipeline) =>
+            callDestination(destination, "read state", () => transaction.readState(pipeline)),
           applySchemaChanges: (changes) =>
             callDestination(destination, "apply schema changes", () =>
               transaction.applySchemaChanges(changes),

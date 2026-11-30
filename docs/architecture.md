@@ -44,13 +44,15 @@ Effect runs the engine internally and never appears in the signatures you call. 
 
 ## One run, step by step
 
-1. **Connect** to the destination and read the pipeline's stored state (schema and cursors). The state is decoded with Effect `Schema`, because it comes from outside the process.
+1. **Connect** to the destination and read the pipeline's stored state (schema and cursors). The state is decoded with Effect `Schema`, because it comes from outside the process. A broken state fails the run here, before any resource starts.
 2. For each resource, **in its own transaction**:
-   1. **Extract.** Call the resource's generator with the stored cursor (`lastValue`) and an `AbortSignal`. It may yield single records or arrays (pages).
-   2. **Filter incrementally.** Drop records older than the cursor, and records at exactly the cursor value that were already loaded. Then advance the cursor.
-   3. **Normalize in batches.** Flatten nested objects into `parent__child` columns, store arrays as JSON, convert names to `snake_case`, infer column types, and compute schema changes against the known schema.
-   4. **Load.** Apply schema changes (create the table, add columns), then insert or upsert the batch.
-   5. **Commit** the rows, the schema and the new cursor in the same transaction. Any failure rolls all of it back, so the next run retries from the old cursor.
+   1. **Extract.** Call the resource's generator with the stored cursor (`lastValue`) and an `AbortSignal`. It may yield single records or arrays (pages). The cursor passed here is a hint for the source, read at run start.
+   2. **Claim the resource.** When the first batch arrives, or at the end if there is none, lock the resource's table for the rest of the transaction and read the state again. The table schema and the cursor used to filter come from this read, not from the run-start state, so a run that overlaps another run of the same resource sees what that run committed.
+   3. **Filter incrementally.** Drop records older than the cursor, and records at exactly the cursor value that were already loaded. Then advance the cursor.
+   4. **Normalize in batches.** Flatten nested objects into `parent__child` columns, store arrays as JSON, convert names to `snake_case`, infer column types, and compute schema changes against the known schema.
+   5. **Load.** Apply schema changes (create the table, add columns), then insert or upsert the batch.
+   6. **Merge the state.** Take a short pipeline-wide lock, read the state once more, and replace only this resource's table schema and cursor in it.
+   7. **Commit** the rows, the schema and the new cursor in the same transaction. Any failure rolls all of it back, so the next run retries from the old cursor.
 3. Return a `LoadResult` with the load ID and, per resource, the status `loaded`, the table, row count and schema changes.
 
 A failing resource stops the run. Resources that finished earlier stay committed. The run rejects with a `RunError` that lists every resource as `loaded`, `failed` or `skipped`, with the load ID, so the caller knows what landed. A failure before any resource starts, such as an unreadable state or a refused connection, lists every resource as `skipped`.
@@ -85,11 +87,13 @@ A resource's `write` option. (The stored table schema calls it `writeDisposition
 
 ### State lives in your database
 
-Each destination keeps a `_datatap_state` table with one row per pipeline. The row holds the schema and cursors as JSON. Writing that row is part of each resource's transaction.
+Each destination keeps a `_datatap_state` table with one row per pipeline. The row holds the schema and cursors as JSON. Writing that row is part of each resource's transaction. Table schemas and cursors are both keyed by the resource's table name, which is unique in a destination, so two sources can each have a resource called `issues`. A cursor stored by an older version under the resource name is still read when the table name has no entry.
+
+Runs of one pipeline can overlap, for example a cron job that starts before the last one ends. Each resource transaction rewrites the whole state row, so the engine merges instead of overwriting: it locks the resource, re-reads the state when it starts writing rows, and before writing the row it takes a pipeline-wide lock, re-reads the row and changes only its own resource's entries. The resource lock is taken at the first batch, not at `BEGIN`, so a run whose source is still waiting does not block another run of the same resource. Runs of different resources never wait on each other except for the short state lock at the end.
 
 ### Destinations are small and dumb
 
-The engine computes everything: schema diffs, normalized rows, and when to truncate. A destination only has to execute those operations inside a transaction. That keeps new destinations easy to write, and keeps the logic that has to be correct in one well-tested place.
+The engine computes everything: schema diffs, normalized rows, when to truncate, and how to merge the state row. A destination only has to execute those operations inside a transaction, and provide two locks that last until the transaction ends: `lockResource({ pipeline, resource })` and `lockState(pipeline)`. Postgres uses `pg_advisory_xact_lock` on a hash of the schema, pipeline and resource. SQLite needs nothing, because `BEGIN IMMEDIATE` already allows one writer at a time, and the memory destination allows one open transaction. That keeps new destinations easy to write, and keeps the logic that has to be correct in one well-tested place.
 
 ### The REST source describes an API instead of coding it
 

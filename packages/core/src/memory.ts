@@ -68,6 +68,9 @@ export const memory = (): MemoryDestination => {
     };
 
     return {
+      lockResource: async () => {},
+      lockState: async () => {},
+      readState: async (pipeline) => states.get(pipeline),
       applySchemaChanges: async (changes) => {
         for (const change of changes) {
           applyChange(tables, change);

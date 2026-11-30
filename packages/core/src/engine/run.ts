@@ -1,14 +1,11 @@
-import { Clock, Effect, Random, Schema } from "effect";
+import { Clock, Effect, Random } from "effect";
 
-import { StateError } from "../errors.ts";
 import type { PipelineError } from "../run-error.ts";
 import type { LoadedResource, ResourceOutcome } from "../outcomes.ts";
 import type { Resource } from "../resource.ts";
 import { CancelledError, RunError } from "../run-error.ts";
-import type { StoredState } from "../schema/types.ts";
-import { StateJson } from "../state.ts";
 import { DestinationClient } from "./client.ts";
-import { loadResource } from "./load.ts";
+import { decodeState, loadResource } from "./load.ts";
 import type { LoadContext } from "./load.ts";
 import { Progress } from "./progress.ts";
 
@@ -39,22 +36,6 @@ export const runFailed = (
         },
     ),
   });
-
-const EMPTY_STATE: StoredState = { version: 1, tables: {}, resources: {} };
-
-const decodeState = (pipeline: string, stored: string | undefined) =>
-  stored === undefined
-    ? Effect.succeed(EMPTY_STATE)
-    : Schema.decodeEffect(StateJson)(stored).pipe(
-        Effect.mapError(
-          (cause) =>
-            new StateError({
-              pipeline,
-              message: `The stored state of pipeline "${pipeline}" is not valid datatap state.`,
-              cause,
-            }),
-        ),
-      );
 
 export const makeLoadId = Effect.gen(function* () {
   const millis = yield* Clock.currentTimeMillis;

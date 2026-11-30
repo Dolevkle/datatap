@@ -21,11 +21,33 @@ const writeRows = async (
   }
 };
 
+const readState = async (client: PoolClient, stateTable: string, pipeline: string) => {
+  const result = await client.query<{ readonly state: string }>(
+    `SELECT state::text AS state FROM ${stateTable} WHERE pipeline_name = $1`,
+    [pipeline],
+  );
+
+  return result.rows[0]?.state;
+};
+
+const lockUntilCommit = async (client: PoolClient, key: ReadonlyArray<string>) => {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+    JSON.stringify(key),
+  ]);
+};
+
 const transaction = (
   client: PoolClient,
   schema: string,
   stateTable: string,
 ): DestinationTransaction => ({
+  lockResource: async ({ pipeline, resource }) => {
+    await lockUntilCommit(client, ["datatap-resource", schema, pipeline, resource]);
+  },
+  lockState: async (pipeline) => {
+    await lockUntilCommit(client, ["datatap-state", schema, pipeline]);
+  },
+  readState: async (pipeline) => readState(client, stateTable, pipeline),
   applySchemaChanges: async (changes) => {
     for (const change of changes) {
       await client.query(
@@ -90,14 +112,7 @@ export const postgres = (options: PostgresOptions): Destination => ({
     }
 
     return {
-      readState: async (pipeline) => {
-        const result = await client.query<{ readonly state: string }>(
-          `SELECT state::text AS state FROM ${stateTable} WHERE pipeline_name = $1`,
-          [pipeline],
-        );
-
-        return result.rows[0]?.state;
-      },
+      readState: async (pipeline) => readState(client, stateTable, pipeline),
       begin: async () => {
         await client.query("BEGIN");
 

@@ -5,7 +5,15 @@ export type Row = Readonly<Record<string, string | number | bigint | boolean | n
 
 export type SchemaChange = typeof SchemaChangeSchema.Type;
 
+export interface ResourceScope {
+  readonly pipeline: string;
+  readonly resource: string;
+}
+
 export interface DestinationTransaction {
+  readonly lockResource: (scope: ResourceScope) => Promise<void>;
+  readonly lockState: (pipeline: string) => Promise<void>;
+  readonly readState: (pipeline: string) => Promise<string | undefined>;
   readonly applySchemaChanges: (changes: ReadonlyArray<SchemaChange>) => Promise<void>;
   readonly truncate: (table: TableSchema) => Promise<void>;
   readonly insert: (table: TableSchema, rows: ReadonlyArray<Row>) => Promise<void>;
