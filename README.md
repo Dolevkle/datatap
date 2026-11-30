@@ -133,6 +133,7 @@ try {
 - **Nested arrays stay JSON.** They are stored as `json` or `jsonb` columns, not as child tables.
 - **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite` stores timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order, and digits past microseconds are dropped. Postgres uses `timestamptz`.
 - **Large integers on SQLite.** Integers above 2^53 are stored exactly. To read them exactly, turn on BigInt reads: `statement.setReadBigInts(true)` with `node:sqlite`, or `statement.safeIntegers()` with `better-sqlite3`. Otherwise the read throws or loses precision.
+- **Names before this release.** Earlier development builds dropped non-ASCII letters from table, column and primary key names (`café` became `caf`) and keyed cursors by resource name. Those names now keep their letters and cursors are keyed by table name, so data stored under an old name stays where it is, an old cursor is not read, and a `merge` table whose old key name changes fails until you drop it.
 
 See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON and a local CSV file, and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
 
