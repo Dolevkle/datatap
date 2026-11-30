@@ -11,8 +11,8 @@ export interface ResourceScope {
 }
 
 export interface DestinationTransaction {
-  readonly lockResource: (scope: ResourceScope) => Promise<void>;
-  readonly lockState: (pipeline: string) => Promise<void>;
+  readonly lockResource: (scope: ResourceScope, signal: AbortSignal) => Promise<void>;
+  readonly lockState: (pipeline: string, signal: AbortSignal) => Promise<void>;
   readonly readState: (pipeline: string) => Promise<string | undefined>;
   readonly applySchemaChanges: (changes: ReadonlyArray<SchemaChange>) => Promise<void>;
   readonly truncate: (table: TableSchema) => Promise<void>;

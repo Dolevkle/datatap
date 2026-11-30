@@ -11,7 +11,11 @@ import { DestinationError } from "../errors.ts";
 import { classifyCause, describeCause } from "../failure.ts";
 import type { TableSchema } from "../schema/types.ts";
 
-const callDestination = <A>(destination: Destination, operation: string, run: () => Promise<A>) =>
+const callDestination = <A>(
+  destination: Destination,
+  operation: string,
+  run: (signal: AbortSignal) => Promise<A>,
+) =>
   Effect.tryPromise({
     try: run,
     catch: (cause) =>
@@ -66,9 +70,13 @@ export class DestinationClient extends Context.Service<
 
         const wrap = (transaction: DestinationTransaction): TransactionClient => ({
           lockResource: (scope) =>
-            callDestination(destination, "lock a resource", () => transaction.lockResource(scope)),
+            callDestination(destination, "lock a resource", (signal) =>
+              transaction.lockResource(scope, signal),
+            ),
           lockState: (pipeline) =>
-            callDestination(destination, "lock state", () => transaction.lockState(pipeline)),
+            callDestination(destination, "lock state", (signal) =>
+              transaction.lockState(pipeline, signal),
+            ),
           readState: (pipeline) =>
             callDestination(destination, "read state", () => transaction.readState(pipeline)),
           applySchemaChanges: (changes) =>

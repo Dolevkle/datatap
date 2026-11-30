@@ -194,3 +194,70 @@ describe("overlapping runs of one pipeline", () => {
     expect(await eventIds(schema)).toStrictEqual(["1", "2", "3"]);
   });
 });
+
+const eventsThenWait = (
+  records: ReadonlyArray<{ readonly id: number }>,
+  afterRecords: () => Promise<void> = async () => {},
+) =>
+  defineResource({
+    name: "events",
+    incremental: { field: "id" },
+    async *load() {
+      yield* records;
+      await afterRecords();
+    },
+  });
+
+const waitingForLock = async (applicationName: string): Promise<void> => {
+  const { rows } = await pool.query(
+    `SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'`,
+    [applicationName],
+  );
+
+  return rows.length > 0 ? undefined : waitingForLock(applicationName);
+};
+
+describe("cancelling a run that waits for a resource lock", () => {
+  it("rejects the waiting run as cancelled while the holder keeps running", async () => {
+    const schema = freshSchema();
+    const waiterPool = new Pool({ connectionString: databaseUrl, application_name: schema });
+    const holder = createPipeline({
+      name: "shop",
+      batchSize: 1,
+      destination: postgres({ connectionString: databaseUrl, schema }),
+    });
+    const waiter = createPipeline({
+      name: "shop",
+      destination: postgres({ pool: waiterPool, schema }),
+    });
+    const holderHasLock = Promise.withResolvers<void>();
+    const releaseHolder = Promise.withResolvers<void>();
+
+    const holderRun = statuses(
+      holder.run(
+        eventsThenWait([{ id: 1 }, { id: 2 }], async () => {
+          holderHasLock.resolve();
+          await releaseHolder.promise;
+        }),
+      ),
+    );
+    await holderHasLock.promise;
+    const controller = new AbortController();
+    const waiterRun = waiter.run(eventsThenWait([{ id: 3 }]), { signal: controller.signal }).then(
+      () => "loaded",
+      (error: unknown) => (error instanceof RunError ? error.kind : String(error)),
+    );
+    await waitingForLock(schema);
+    controller.abort();
+    const waiterOutcome = await waiterRun;
+    releaseHolder.resolve();
+    const holderOutcome = await holderRun;
+    await waiterPool.end();
+
+    expect({ waiterOutcome, holderOutcome, rows: await eventIds(schema) }).toStrictEqual({
+      waiterOutcome: "cancelled",
+      holderOutcome: [["events", "loaded"]],
+      rows: ["1", "2"],
+    });
+  });
+});
