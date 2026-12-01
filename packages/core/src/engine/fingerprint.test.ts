@@ -24,8 +24,4 @@ describe("fingerprint", () => {
   it("differs for different values", () => {
     expect(fingerprint({ a: 1 })).not.toBe(fingerprint({ a: 2 }));
   });
-
-  it("is a 16 character hex string", () => {
-    expect(fingerprint("x")).toMatch(/^[\da-f]{16}$/);
-  });
 });

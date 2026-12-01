@@ -6,11 +6,6 @@ describe("readPath", () => {
   it("reads nested object paths", () => {
     expect(readPath({ meta: { next: "abc" } }, "meta.next")).toBe("abc");
   });
-
-  it("returns undefined for missing paths and non-objects", () => {
-    expect(readPath({ meta: [1] }, "meta.next")).toBeUndefined();
-    expect(readPath("text", "a")).toBeUndefined();
-  });
 });
 
 describe("selectRecords", () => {

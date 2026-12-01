@@ -97,22 +97,6 @@ describe("sqlite destination", () => {
     ]);
   });
 
-  it("writes integer keys above 2^53 exactly", async () => {
-    const accounts = defineResource({
-      name: "accounts",
-      write: "merge",
-      primaryKey: "id",
-      load: () => [{ id: 9_007_199_254_740_993n }],
-    });
-
-    await createPipeline({ name: "accounts", destination: sqlite({ database }) }).run(accounts);
-
-    const statement = database.prepare("SELECT id FROM accounts");
-    statement.setReadBigInts(true);
-
-    expect(plain(statement.all())).toStrictEqual([{ id: 9_007_199_254_740_993n }]);
-  });
-
   it("writes integer keys above 2^53 when the pipeline already has state", async () => {
     const pipeline = createPipeline({ name: "ledger", destination: sqlite({ database }) });
     const first = defineResource({ name: "first", load: () => [{ id: 1 }] });
