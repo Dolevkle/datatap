@@ -146,6 +146,7 @@ vp install         # install dependencies, git hooks and the Effect lint patch
 vp check           # format, lint and type check
 vp test            # run tests
 vp run knip        # find unused files, exports and dependencies
+vp run mutate --mutate <file>  # list code changes no test notices (Stryker)
 vp run -r build    # build packages and validate them with publint and attw
 vp run changeset   # record a user-facing change
 ```
