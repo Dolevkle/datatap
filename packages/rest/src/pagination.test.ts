@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { JsonValue } from "./json.ts";
-import { firstPage, nextLink, nextPage } from "./pagination.ts";
+import { estimatedTotalOf, firstPage, nextLink, nextPage } from "./pagination.ts";
 import type { Page } from "./pagination.ts";
 
 const base = new URL("https://api.example.com/items?sort=asc");
@@ -42,6 +42,14 @@ describe("nextLink", () => {
         String.raw`<https://a.com/?page=1>; title="a, \"b, c"; rel="prev", <https://a.com/?page=2>; rel=next`,
       ),
     ).toBe("https://a.com/?page=2");
+  });
+
+  it("reads an escaped quote inside a quoted parameter as part of the value", () => {
+    expect(
+      nextLink(
+        String.raw`<https://a.com/p1>; title="say \", <https://a.com/evil>; rel=next, x=\""; rel="prev"`,
+      ),
+    ).toBeUndefined();
   });
 
   it("matches the relation type case-insensitively", () => {
@@ -162,9 +170,42 @@ describe("nextPage", () => {
     expect(nextPage({ type: "auto" }, page({ body: { next: null } })).kind).toBe("done");
   });
 
+  it.each([
+    ["next-url", { type: "next-url", path: "paging.next" }, { paging: {} }],
+    ["next-url", { type: "next-url", path: "paging.next" }, { paging: { next: "" } }],
+    ["cursor", { type: "cursor", path: "meta.cursor", param: "after" }, { meta: {} }],
+    ["cursor", { type: "cursor", path: "meta.cursor", param: "after" }, { meta: { cursor: null } }],
+    ["auto", { type: "auto" }, { next: "" }],
+  ] as const)("stops %s pagination on a last page shaped like %j", (_name, paginator, body) => {
+    expect(nextPage(paginator, page({ body })).kind).toBe("done");
+  });
+
   it("stops after one page in single-page mode", () => {
     expect(nextPage({ type: "single-page" }, page({ link: '</p2>; rel="next"' })).kind).toBe(
       "done",
     );
+  });
+});
+
+describe("estimatedTotalOf", () => {
+  const offset = { type: "offset", limit: 2, totalPath: "total" } as const;
+
+  it.each([
+    [{ total: 3 }, 3],
+    [{ total: 0 }, 0],
+    [{ total: -1 }, undefined],
+    [{ total: 2.5 }, undefined],
+    [{ total: "3" }, undefined],
+  ])("reads %j as an estimated total of %s", (body, expected) => {
+    expect(estimatedTotalOf(offset, page({ body }))).toBe(expected);
+  });
+
+  it("estimates no total for paginators other than offset", () => {
+    expect(
+      estimatedTotalOf(
+        { type: "page-number", totalPagesPath: "total" },
+        page({ body: { total: 3 } }),
+      ),
+    ).toBeUndefined();
   });
 });
