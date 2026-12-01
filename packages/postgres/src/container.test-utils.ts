@@ -8,6 +8,12 @@ declare module "vite-plus/test" {
 }
 
 export const setup = async (project: TestProject) => {
+  const sharedDatabaseUrl = process.env["DATATAP_TEST_DATABASE_URL"];
+  if (sharedDatabaseUrl !== undefined && sharedDatabaseUrl !== "") {
+    project.provide("databaseUrl", sharedDatabaseUrl);
+    return async () => {};
+  }
+
   const container = await new PostgreSqlContainer("postgres:17-alpine").start();
 
   project.provide("databaseUrl", container.getConnectionUri());

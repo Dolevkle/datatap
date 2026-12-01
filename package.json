@@ -16,6 +16,8 @@
     "@cloudflare/oxlint-config": "catalog:",
     "@effect/tsgo": "catalog:",
     "@interfere/landmines": "catalog:",
+    "@stryker-mutator/core": "catalog:",
+    "@stryker-mutator/vitest-runner": "catalog:",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "knip": "catalog:",

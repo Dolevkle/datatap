@@ -1,0 +1,46 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "vitest": {
+    "configFile": "vitest.stryker.config.ts"
+  },
+  "mutate": [
+    "packages/*/src/**/*.ts",
+    "!packages/*/src/**/*.test.ts",
+    "!packages/*/src/**/*.test-utils.ts",
+    "!packages/*/src/**/*.fixture.ts"
+  ],
+  "tsconfigFile": "",
+  "ignoreStatic": true,
+  "concurrency": "50%",
+  "mutator": {
+    "excludedMutations": ["StringLiteral"]
+  },
+  "reporters": ["clear-text", "html"],
+  "clearTextReporter": {
+    "allowColor": false,
+    "logTests": false,
+    "reportTests": false
+  },
+  "htmlReporter": {
+    "fileName": "reports/mutation/mutation.html"
+  },
+  "ignorePatterns": [
+    "/.agents",
+    "/.changeset",
+    "/.claude",
+    "/.github",
+    "/.verify-evidence",
+    "/.vscode",
+    "/assets",
+    "/coverage",
+    "/docs",
+    "/examples",
+    "/reports",
+    "/verify",
+    "dist"
+  ],
+  "cleanTempDir": "always",
+  "logLevel": "warn"
+}

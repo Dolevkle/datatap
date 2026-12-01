@@ -441,3 +441,43 @@ describe("cancelling a run that waits for a resource lock", () => {
     });
   });
 });
+
+const shopPipelineIn = (schema: string) =>
+  createPipeline({
+    name: "shop",
+    batchSize: 1,
+    destination: postgres({ connectionString: databaseUrl, schema }),
+  });
+
+describe("runs in different schemas", () => {
+  it("does not wait for a resource lock that the same pipeline holds in another schema", async () => {
+    const holderSchema = freshSchema();
+    const otherSchema = freshSchema();
+    const holderHasLock = Promise.withResolvers<void>();
+    const releaseHolder = Promise.withResolvers<void>();
+
+    const holderRun = statuses(
+      shopPipelineIn(holderSchema).run(
+        eventsThenWait([{ id: 1 }, { id: 2 }], async () => {
+          holderHasLock.resolve();
+          await releaseHolder.promise;
+        }),
+      ),
+    );
+    await holderHasLock.promise;
+    const otherOutcome = await statuses(
+      shopPipelineIn(otherSchema).run(eventsThenWait([{ id: 3 }])),
+    );
+    releaseHolder.resolve();
+
+    expect({
+      otherOutcome,
+      holderOutcome: await holderRun,
+      rows: await eventIds(otherSchema),
+    }).toStrictEqual({
+      otherOutcome: [["events", "loaded"]],
+      holderOutcome: [["events", "loaded"]],
+      rows: ["3"],
+    });
+  });
+});

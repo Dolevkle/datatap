@@ -166,5 +166,11 @@ export default defineConfig({
 
   run: {
     cache: true,
+    tasks: {
+      mutate: {
+        command: "stryker run",
+        cache: false,
+      },
+    },
   },
 });

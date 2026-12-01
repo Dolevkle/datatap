@@ -88,6 +88,39 @@ describe("retries", () => {
     expect(calls()).toBe(1);
   });
 
+  it("waits for Retry-After, capped at maxDelayMs, instead of the backoff", async () => {
+    const calls = respondInOrder([
+      () => new HttpResponse(null, { status: 429, headers: { "retry-after": "3600" } }),
+      () => HttpResponse.json([{ id: 1 }]),
+    ]);
+    const maxDelayMs = 100;
+    const startedAt = Date.now();
+
+    await createPipeline({ name: "client", destination: memory() }).run(
+      restApi({
+        name: "api",
+        client: { baseUrl: API, retry: { baseDelayMs: 0, maxDelayMs } },
+        resources: ["things"],
+      }),
+    );
+
+    expect(calls()).toBe(2);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(maxDelayMs);
+  });
+
+  it.each([
+    ["at most 200 characters of", "x".repeat(300), `: ${"x".repeat(200)}`],
+    ["nothing from", "", ""],
+  ])("quotes %s an error response body", async (_quote, body, quoted) => {
+    respondInOrder([() => new HttpResponse(body, { status: 400 })]);
+
+    const error = await runErrorOf(runOnce());
+
+    expect(error.message).toBe(
+      `Resource "things" failed: GET ${API}/things returned 400 Bad Request${quoted}`,
+    );
+  });
+
   it("fails at once on rejected credentials, as a non-retryable auth error", async () => {
     const calls = respondInOrder([() => new HttpResponse("bad token", { status: 401 })]);
 
@@ -421,15 +454,19 @@ describe("configuration", () => {
       http.get(`${API}/others`, () => HttpResponse.json([{ id: 2 }])),
     );
 
+    const requestsPerSecond = 10;
+    const startedAt = Date.now();
+
     const result = await createPipeline({ name: "rate", destination: memory() }).run(
       restApi({
         name: "api",
-        client: { baseUrl: API, requestsPerSecond: 1000 },
+        client: { baseUrl: API, requestsPerSecond },
         resources: ["things", "others"],
       }),
     );
 
     expect(result.resources.map(({ rowCount }) => rowCount)).toStrictEqual([1, 1]);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1000 / requestsPerSecond);
   });
 
   it.each([

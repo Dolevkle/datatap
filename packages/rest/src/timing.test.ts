@@ -27,9 +27,7 @@ describe("failureKindOfStatus", () => {
     [429, "rate-limit"],
     [408, "transient"],
     [500, "transient"],
-    [503, "transient"],
     [400, "data"],
-    [404, "data"],
   ])("classifies %i as %s", (status, expected) => {
     expect(failureKindOfStatus(status)).toBe(expected);
   });

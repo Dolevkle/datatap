@@ -1,0 +1,82 @@
+import { readdirSync } from "node:fs";
+import path from "node:path";
+import { defineConfig } from "vite-plus";
+import type { UserConfig } from "vite-plus";
+import core from "./packages/core/vite.config.ts";
+import datatap from "./packages/datatap/vite.config.ts";
+import postgres from "./packages/postgres/vite.config.ts";
+import rest from "./packages/rest/vite.config.ts";
+import sqlite from "./packages/sqlite/vite.config.ts";
+import rootConfig from "./vite.config.ts";
+
+const packageConfigs = { core, datatap, postgres, rest, sqlite } satisfies Record<
+  string,
+  UserConfig
+>;
+
+const packagesDir = path.join(import.meta.dirname, "packages");
+
+const unlistedPackages = readdirSync(packagesDir, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && !(entry.name in packageConfigs))
+  .map((entry) => entry.name);
+
+if (unlistedPackages.length > 0) {
+  throw new Error(
+    `Add packages/${unlistedPackages.join(", packages/")} to packageConfigs in vitest.stryker.config.ts, or Stryker will not run its tests.`,
+  );
+}
+
+const workspaceSources = [
+  { find: /^@datatap\/([^/]+)\/internal$/, replacement: `${packagesDir}/$1/src/internal.ts` },
+  { find: /^@datatap\/([^/]+)$/, replacement: `${packagesDir}/$1/src/index.ts` },
+];
+
+const listFromEnv = (variable: string) =>
+  process.env[variable]
+    ?.split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean) ?? [];
+
+const selectedProjects = listFromEnv("STRYKER_PROJECTS");
+const selectedTests = listFromEnv("STRYKER_TESTS");
+
+const testsInPackage = (name: string) =>
+  selectedTests
+    .filter((test) => test.startsWith(`packages/${name}/`))
+    .map((test) => test.slice(`packages/${name}/`.length));
+
+const projects = Object.entries(packageConfigs)
+  .filter(([name]) => selectedProjects.length === 0 || selectedProjects.includes(name))
+  .filter(([name]) => selectedTests.length === 0 || testsInPackage(name).length > 0)
+  .map(([name, { pack: _pack, ...packageConfig }]): UserConfig => {
+    const test = { ...packageConfig.test, name };
+    const tests = testsInPackage(name);
+    if (tests.length > 0) {
+      test.include = tests;
+    }
+    return {
+      ...packageConfig,
+      root: path.join(packagesDir, name),
+      resolve: { alias: workspaceSources },
+      test,
+    };
+  });
+
+const sharedDatabaseUrl = process.env["DATATAP_TEST_DATABASE_URL"] ?? "";
+
+if (projects.some((project) => project.test?.name === "postgres") && sharedDatabaseUrl === "") {
+  throw new Error(
+    [
+      "Every Stryker worker, and every restart after a timed-out mutant, would start its own Postgres container.",
+      'Share one database: DATATAP_TEST_DATABASE_URL="$(.agents/skills/verify/scripts/postgres.sh up)" vp run mutate ...',
+      "Or leave the Postgres tests out: STRYKER_PROJECTS=core,sqlite,rest,datatap vp run mutate ...",
+    ].join("\n"),
+  );
+}
+
+export default defineConfig({
+  test: {
+    ...rootConfig.test,
+    projects,
+  },
+});

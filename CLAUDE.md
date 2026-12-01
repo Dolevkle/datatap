@@ -23,6 +23,7 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 | Format, lint and type check            | `vp check` (`vp check --fix` to autofix)          |
 | Test                                   | `vp test` (`vp test --coverage` for the 80% gate) |
 | Test only what changed since last run  | `vp test --since-last-run`                        |
+| Show which code changes the tests miss | `vp run mutate --mutate <file>`                   |
 | Dead code and unused dependencies      | `vp run knip`                                     |
 | Monorepo `package.json` consistency    | `vp run sherif`                                   |
 | Build packages (runs publint and attw) | `vp run -r build`                                 |
@@ -43,12 +44,15 @@ Tests, lint and knip check the code. They do not show what an app developer sees
 
 A change that only touches docs, tests or examples can skip `verify`. Say that you skipped it and why.
 
+When you add or change a test, prove it can fail with the `mutation-testing` skill (`.agents/skills/mutation-testing`): loop with `STRYKER_TESTS=<the spec> vp run mutate --mutate <the source file it guards>` (seconds), close the survivors a caller could notice, then run once without `STRYKER_TESTS` and quote that score table in your report or PR. Before you delete or merge a test, run the full mode with and without the test.
+
 ## Project skills
 
-Three required skills live in `.agents/skills`, which Codex and other agents read. Each one is symlinked into `.claude/skills` for Claude Code. `systematic-debugging` and `verification-before-completion` are copied from [obra/superpowers](https://github.com/obra/superpowers) at commit `22f0b46` (MIT, see `.agents/skills/LICENSE-superpowers`). To add a shared skill, put its folder in `.agents/skills/<name>` and run `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A Claude-only skill can go directly in `.claude/skills`.
+Four required skills live in `.agents/skills`, which Codex and other agents read. Each one is symlinked into `.claude/skills` for Claude Code. `systematic-debugging` and `verification-before-completion` are copied from [obra/superpowers](https://github.com/obra/superpowers) at commit `22f0b46` (MIT, see `.agents/skills/LICENSE-superpowers`). To add a shared skill, put its folder in `.agents/skills/<name>` and run `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A Claude-only skill can go directly in `.claude/skills`.
 
 - `verification-before-completion`: before claiming anything is done, fixed or passing, run the command that proves it and read the output. Here that means `vp check`, `vp test`, `vp run knip`, and the `verify` journeys the change touches.
 - `verify`: drives datatap the way an app developer does, with real runs against a local fixture API and real SQLite and Postgres databases. Written for this repo, not copied from superpowers. See the definition of done for when it is required.
+- `mutation-testing`: proves that a test can fail. Stryker breaks a source file in many small ways and lists each change no Vitest test noticed. Written for this repo. Use it whenever you write, change, delete or audit tests.
 - `systematic-debugging`: for any bug or failing test, find the root cause before changing code. In this repo the lint rules win over its supporting docs: run tests with `vp test`, and await real signals or use `TestClock` instead of polling with timeouts.
 
 ## Rules
