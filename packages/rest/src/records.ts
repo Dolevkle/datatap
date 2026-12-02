@@ -29,7 +29,7 @@ const applyMap = (
 
 export const streamRecords = (
   endpoint: ResolvedEndpoint,
-  signal: AbortSignal | undefined,
+  signal: AbortSignal,
   setEstimatedTotal: (count: number) => void,
 ) =>
   Stream.suspend(() => {
