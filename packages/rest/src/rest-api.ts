@@ -4,13 +4,10 @@ import { Ref, Stream } from "effect";
 
 import { RestClient } from "./client.ts";
 import { streamRecords } from "./records.ts";
+import { planResources } from "./plan.ts";
+import type { ResourcePlan } from "./plan.ts";
 import type { ResolvedEndpoint } from "./records.ts";
-import type {
-  ClientOptions,
-  EndpointOptions,
-  RestApiOptions,
-  RestResourceOptions,
-} from "./types.ts";
+import type { ClientOptions, RestApiOptions } from "./types.ts";
 
 const LEADING_SLASHES = /^\/+/;
 
@@ -37,20 +34,11 @@ const validateClient = (client: ClientOptions) => {
   requireNonNegative("retry.maxDelayMs", client.retry?.maxDelayMs);
 };
 
-const endpointOf = (resource: RestResourceOptions): EndpointOptions => {
-  if (resource.endpoint === undefined) {
-    return { path: resource.name };
-  }
-
-  return typeof resource.endpoint === "string" ? { path: resource.endpoint } : resource.endpoint;
-};
-
 const resolveEndpoint = (
   client: ClientOptions,
-  resource: RestResourceOptions,
+  { resource, endpoint }: ResourcePlan,
   lastValue: IncrementalValue | undefined,
 ): ResolvedEndpoint => {
-  const endpoint = endpointOf(resource);
   const base = client.baseUrl.endsWith("/") ? client.baseUrl : `${client.baseUrl}/`;
   const url = new URL(endpoint.path.replace(LEADING_SLASHES, ""), base);
   const { incremental } = resource;
@@ -80,13 +68,13 @@ export const restApi = (options: RestApiOptions): Source => {
 
   const client = RestClient.layer(options.client, Ref.makeUnsafe(0));
 
-  const toResource = (resource: RestResourceOptions): Resource =>
+  const toResource = (plan: ResourcePlan): Resource =>
     defineResource({
-      ...resource,
+      ...plan.resource,
       load: ({ lastValue, signal, setEstimatedTotal }) =>
         Stream.toAsyncIterable(
           streamRecords(
-            resolveEndpoint(options.client, resource, lastValue),
+            resolveEndpoint(options.client, plan, lastValue),
             signal,
             setEstimatedTotal,
           ).pipe(Stream.provide(client)),
@@ -95,8 +83,10 @@ export const restApi = (options: RestApiOptions): Source => {
 
   return defineSource({
     name: options.name,
-    resources: options.resources.map((resource) =>
-      toResource(typeof resource === "string" ? { name: resource } : resource),
-    ),
+    resources: planResources(
+      options.resources.map((resource) =>
+        typeof resource === "string" ? { name: resource } : resource,
+      ),
+    ).map(toResource),
   });
 };
