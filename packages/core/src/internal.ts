@@ -42,7 +42,7 @@ const untilAborted = async <A>(
   waitingFor: string,
   operation: Operation<A>,
   signal: AbortSignal,
-  options: { readonly uninterruptible: boolean } = { uninterruptible: false },
+  options?: { readonly uninterruptible: boolean },
 ) => {
   const exit = await Effect.runPromiseExit(operation, { signal, ...options });
 
