@@ -104,11 +104,13 @@ export const session = (database: DatabaseSync, busyTimeoutMs: number) => {
         ),
       commit: Effect.suspend(() =>
         state === "open"
-          ? retryBusy(
-              attempt(() => {
-                database.exec("COMMIT");
-                state = "closed";
-              }),
+          ? Effect.interruptible(
+              retryBusy(
+                attempt(() => {
+                  database.exec("COMMIT");
+                  state = "closed";
+                }),
+              ),
             )
           : Effect.void,
       ),

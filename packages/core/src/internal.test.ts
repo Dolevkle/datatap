@@ -194,7 +194,7 @@ describe("fromEffect", () => {
           transactionOver({
             lockResource: () => Effect.never,
             lockState: () => Effect.never,
-            commit: Effect.never,
+            commit: Effect.interruptible(Effect.never),
           }),
         ),
         readState: () => Effect.never,
@@ -215,5 +215,33 @@ describe("fromEffect", () => {
       message: `Cancelled while waiting ${waitingFor}.`,
       cause: reason,
     });
+  });
+
+  it("finishes a commit the signal fires during unless the commit marks its wait interruptible", async () => {
+    const controller = new AbortController();
+    const sent = Promise.withResolvers<void>();
+    const committed: Array<string> = [];
+    const connection = await fromEffect(
+      "driver",
+      Effect.succeed(
+        connectionOver(
+          transactionOver({
+            commit: attemptPromise(async () => {
+              sent.resolve();
+              await Promise.resolve();
+              committed.push("COMMIT");
+            }),
+          }),
+        ),
+      ),
+    ).connect();
+    const transaction = await connection.begin();
+    const committing = transaction.commit(controller.signal);
+
+    await sent.promise;
+    controller.abort(new Error("run cancelled"));
+
+    await expect(committing).resolves.toBeUndefined();
+    expect(committed).toStrictEqual(["COMMIT"]);
   });
 });

@@ -1,6 +1,5 @@
-import { Effect, Exit, Schema, Scope } from "effect";
+import { Cause, Effect, Exit, Schema, Scope } from "effect";
 
-import { whenAborted } from "./abort.ts";
 import type { Destination, ResourceScope, Row, SchemaChange } from "./destination.ts";
 import type { FailureClassification } from "./failure.ts";
 import type { TableSchema } from "./schema/types.ts";
@@ -39,20 +38,22 @@ export interface EffectConnection {
 const run = <A>(operation: Operation<A>) =>
   Effect.runPromise(operation.pipe(Effect.mapError(({ cause }) => cause)));
 
-const untilAborted = <A>(waitingFor: string, operation: Operation<A>, signal: AbortSignal) =>
-  run(
-    operation.pipe(
-      Effect.raceFirst(
-        whenAborted(
-          signal,
-          () =>
-            new DriverError({
-              cause: new Error(`Cancelled while waiting ${waitingFor}.`, { cause: signal.reason }),
-            }),
-        ),
-      ),
-    ),
+const untilAborted = async <A>(
+  waitingFor: string,
+  operation: Operation<A>,
+  signal: AbortSignal,
+  options: { readonly uninterruptible: boolean } = { uninterruptible: false },
+) => {
+  const exit = await Effect.runPromiseExit(operation, { signal, ...options });
+
+  return run(
+    Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+      ? new DriverError({
+          cause: new Error(`Cancelled while waiting ${waitingFor}.`, { cause: signal.reason }),
+        })
+      : exit,
   );
+};
 
 export const fromEffect = (
   name: string,
@@ -86,7 +87,8 @@ export const fromEffect = (
           insert: (table, rows) => run(transaction.insert(table, rows)),
           upsert: (table, rows) => run(transaction.upsert(table, rows)),
           writeState: (pipeline, state) => run(transaction.writeState(pipeline, state)),
-          commit: (signal) => untilAborted("to commit", transaction.commit, signal),
+          commit: (signal) =>
+            untilAborted("to commit", transaction.commit, signal, { uninterruptible: true }),
           rollback: () => run(transaction.rollback),
         };
       },

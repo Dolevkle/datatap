@@ -1,5 +1,5 @@
 import { createPipeline, defineResource, RunError } from "@datatap/core";
-import type { TableSchema } from "@datatap/core";
+import type { Destination, TableSchema } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -55,6 +55,31 @@ const tablesOf = (path: string) => {
 
   return names;
 };
+
+const cancelledOnceCommitting = (inner: Destination, cancel: AbortController): Destination => ({
+  ...inner,
+  connect: async () => {
+    const connection = await inner.connect();
+
+    return {
+      ...connection,
+      begin: async () => {
+        const transaction = await connection.begin();
+
+        return {
+          ...transaction,
+          commit: (signal) => {
+            const committing = transaction.commit(signal);
+
+            cancel.abort();
+
+            return committing;
+          },
+        };
+      },
+    };
+  },
+});
 
 describe("busyTimeoutMs", () => {
   it.prop(
@@ -272,5 +297,28 @@ describe("cancelling a commit that waits for a reader", () => {
     await connection.close();
     reader.close();
     shared.close();
+  });
+
+  it("fails the run as cancelled, reports the resource failed and commits nothing", async () => {
+    const path = join(directory, "reader.db");
+    const reader = new DatabaseSync(path);
+    const cancel = new AbortController();
+
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM sqlite_master").get();
+
+    const error = await runErrorOf(
+      createPipeline({
+        name: "reader",
+        destination: cancelledOnceCommitting(sqlite({ path, busyTimeoutMs: 60_000 }), cancel),
+      }).run(rowsOf("rows"), { signal: cancel.signal }),
+    );
+
+    reader.exec("COMMIT");
+
+    expect(error.kind).toBe("cancelled");
+    expect(error.resources.map(({ status }) => status)).toStrictEqual(["failed"]);
+    expect(tablesOf(path)).toStrictEqual([]);
+    reader.close();
   });
 });
