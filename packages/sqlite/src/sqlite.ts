@@ -4,6 +4,7 @@ import type { EffectTransaction } from "@datatap/core/internal";
 import { DateTime, Effect } from "effect";
 import { DatabaseSync } from "node:sqlite";
 
+import { classifySqliteError } from "./failures.ts";
 import { addColumnSql, createTableSql, quote, toSqlValues, writeRowsSql } from "./sql.ts";
 
 export type SqliteOptions = { readonly path: string } | { readonly database: DatabaseSync };
@@ -88,4 +89,5 @@ export const sqlite = (options: SqliteOptions): Destination =>
 
       return session(database);
     }),
+    classifySqliteError,
   );
