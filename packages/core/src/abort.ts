@@ -14,7 +14,7 @@ export const whenAborted = <E>(signal: AbortSignal | undefined, onAbort: () => E
           return;
         }
 
-        signal.addEventListener("abort", abort, { once: true });
+        signal.addEventListener("abort", abort);
 
         return Effect.sync(() => {
           signal.removeEventListener("abort", abort);
