@@ -1,5 +1,5 @@
 import type { Destination, Row, TableSchema } from "@datatap/core";
-import { attemptPromise, fromEffect } from "@datatap/core/internal";
+import { DriverError, attemptPromise, fromEffect } from "@datatap/core/internal";
 import type { EffectTransaction } from "@datatap/core/internal";
 import { Effect, Exit } from "effect";
 import { Pool } from "pg";
@@ -21,18 +21,33 @@ const LOCK = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 
 const session = Effect.fnUntraced(function* (pool: Pool, schema: string) {
   let released: "no" | "returned" | "destroyed" = "no";
+  let connectionError: Error | undefined;
+  const recordConnectionError = (error: Error) => {
+    connectionError ??= error;
+  };
   const release = (connected: PoolClient, destroy: boolean) => {
     if (released === "no") {
       released = destroy ? "destroyed" : "returned";
+      connected.off("error", recordConnectionError);
       connected.release(destroy);
     }
   };
   const client = yield* Effect.acquireRelease(
-    attemptPromise(() => pool.connect()),
+    attemptPromise(() => pool.connect()).pipe(
+      Effect.tap((connected) =>
+        Effect.sync(() => {
+          connected.on("error", recordConnectionError);
+        }),
+      ),
+    ),
     (connected, exit) => Effect.sync(() => release(connected, Exit.isFailure(exit))),
   );
   const query = <R extends QueryResultRow = QueryResultRow>(sql: string, values?: Array<unknown>) =>
-    attemptPromise(() => client.query<R>(sql, values));
+    attemptPromise(() => client.query<R>(sql, values)).pipe(
+      Effect.mapError((error) =>
+        connectionError === undefined ? error : new DriverError({ cause: connectionError }),
+      ),
+    );
   const stateTable = `${quote(schema)}.${quote("_datatap_state")}`;
 
   const version = yield* query<{ readonly version: number }>(
