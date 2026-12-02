@@ -5,6 +5,7 @@ import { Effect, Exit } from "effect";
 import { Pool } from "pg";
 import type { PoolClient, QueryResultRow } from "pg";
 
+import { classifyPostgresError } from "./failures.ts";
 import { quote } from "./identifiers.ts";
 import { addColumnsSql, batches, createTableSql, rowValues, writeRowsSql } from "./sql.ts";
 
@@ -120,4 +121,5 @@ export const postgres = (options: PostgresOptions): Destination =>
 
       return yield* session(pool, options.schema ?? "public");
     }),
+    classifyPostgresError,
   );
