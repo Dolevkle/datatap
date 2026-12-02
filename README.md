@@ -86,6 +86,34 @@ The first run creates an `issues` table with columns inferred from the data. Eac
 | `write: "merge"`                | Insert new records and update existing ones by `primaryKey`.                   |
 | `incremental: { field, start }` | Load only records whose `field` grew since the last run, beginning at `start`. |
 
+### Dependent resources
+
+Some endpoints need a field of another record, such as the comments of each issue. Name that other resource as the `parent` and put the field in the path:
+
+```ts
+const github = restApi({
+  name: "github",
+  client: { baseUrl: "https://api.github.com/repos/dlt-hub/dlt" },
+  resources: [
+    { name: "issues", endpoint: { path: "issues", params: { state: "all" } } },
+    {
+      name: "comments",
+      parent: { resource: "issues", include: ["id"] },
+      endpoint: "issues/{number}/comments",
+    },
+  ],
+});
+```
+
+`comments` fetches `issues/<number>/comments` once for each issue, in the order of the `issues` endpoint, and pages through each answer with its own paginator. It has its own table, cursor and `incremental` option like any other resource. Each comment row gets `_issues_id`, the `id` of its issue.
+
+- If the parent's `map` drops a record (returns `undefined`), its children are neither fetched nor stored, so every child row has its parent in the parent's table. A `map` runs on each parent record once for the parent and once more for each child that fetches it, so keep it free of side effects.
+- `{number}` and `{user.login}` read the parent record as the API sent it, before the parent's `map`. A string, number or boolean fills the placeholder and is URL-encoded, so one value is always one path segment. A missing, `null`, object or array value, an empty string, or a value that is `.` or `..`, fails the run with a `data` error that names the resource, the placeholder and the URL of the parent's page. So does an integer beyond `Number.MAX_SAFE_INTEGER`, because parsing the JSON response already rounded it and the child would fetch another record's URL. Use a field the API sends as a string for such IDs.
+- `include` lists parent fields (`id`, `user.login`). Each one is added to every child record as `_<parent resource>_<field>`, after the child's `map`. A field the parent lacks becomes `null`. If `map` already produced that key, the run fails instead of overwriting it.
+- A parent can have a parent. `restApi()` throws a `TypeError` for an unknown parent, a cycle (a resource that is its own ancestor), a placeholder in a resource with no `parent`, and a `parent` with no placeholder in the path.
+- The child fetches the parent's endpoint again, with the parent's `params`, `dataPath` and paginator but without the parent's incremental parameter. This costs one more pass over the parent's endpoint, and it lets every resource keep its own transaction and cursor. Requests of parent and child share one `requestsPerSecond` budget.
+- A dependent resource reports no `estimatedTotal`, because the total of one parent's children is not the total of the resource.
+
 ## When a run fails
 
 `run` rejects with a `RunError`. It says what went wrong, whether a later run can succeed, and what already loaded:

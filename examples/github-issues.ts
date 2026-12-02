@@ -36,6 +36,21 @@ const github = restApi({
         closed_at: issue["closed_at"],
       }),
     },
+    {
+      name: "comments",
+      write: "merge",
+      primaryKey: "id",
+      parent: { resource: "issues", include: ["number"] },
+      endpoint: { path: "issues/{number}/comments", params: { per_page: 100 } },
+      incremental: { field: "updated_at", param: "since", start: "2020-01-01T00:00:00Z" },
+      map: (comment) => ({
+        id: comment["id"],
+        author: readPath(comment, "user.login"),
+        body: comment["body"],
+        created_at: comment["created_at"],
+        updated_at: comment["updated_at"],
+      }),
+    },
   ],
 });
 
@@ -68,6 +83,13 @@ console.table(
   database
     .prepare(
       "SELECT number, title, state, author, is_pull_request, updated_at FROM issues ORDER BY updated_at DESC LIMIT 5",
+    )
+    .all(),
+);
+console.table(
+  database
+    .prepare(
+      "SELECT _issues_number AS issue, author, created_at FROM comments ORDER BY created_at DESC LIMIT 5",
     )
     .all(),
 );
