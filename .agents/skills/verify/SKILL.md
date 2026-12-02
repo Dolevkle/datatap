@@ -13,7 +13,7 @@ Paths below are relative to the repo root. Run everything from the repo root.
 
 | Piece                                        | What it does                                                                                                                                                                                                                                  |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`, `check`, `wait-blocked`, `drop-idle`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
+| `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`, `check`, `wait-blocked`, `drop-idle`, `hold-commits`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
 | `verify/checks.ts`                  | The expected end state of every journey step, as code. `check <journey>/<step>` runs these against the database and the step's logs.                                                                                                          |
 | `verify/checker.ts`                 | The check primitives (`Checker`): rows and distinct ids, load ids, cursor, state resources, exit codes, the cancelled outcome.                                                                                                                |
 | `verify/report.ts`                  | Parses run logs (`result`, `run-error`, `progress`) and the stored state into typed values for the checks.                                                                                                                                   |
@@ -74,6 +74,7 @@ Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `
 | `overlap-concurrent` | `race`, `settle`       | Two full runs start together on a fresh database.                                                                                      |
 | `cancel`             | `abort`, `rerun`       | `SIGTERM` while orders page 4 hangs, after one batch was written; then a clean rerun.                                                   |
 | `cancel-lock`        | `race`, `settle`       | Run B holds the `orders` lock (page 4 hangs); run A waits on it and gets `SIGTERM`; then B is released.                                 |
+| `cancel-commit`      | `seed`, `race`, `settle` | `hold-commits` makes the `customers` commit wait (Postgres: a deferred trigger on an advisory lock; SQLite: an open reader); the run gets `SIGTERM` while it waits, then the holder lets go. |
 | `destination-failure` | SQLite: `race`, `settle`. Postgres: `auth`, `refused`, `recover` | SQLite: run A times out (`--busy-timeout-ms 300`) on B's write lock. Postgres: a run with a wrong password, then one against a closed port. |
 
 After each step, `journeys.sh` runs `check <journey>/<step>`, which prints one line per check and exits 1 on any FAIL:
@@ -95,7 +96,7 @@ node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang
 # GET /release answers every hanging request and stops hanging.
 node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE]
 # prints: progress {...} per event, then result {...} or run-error {...} with message, kind, retryable and hint (exit code 1)
-# SIGTERM aborts the run's signal, as an app would; SIGKILL is a crash
+# SIGTERM prints cancel-requested and aborts the run's signal, as an app would; SIGKILL is a crash
 node verify/pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])
 # prints the snapshot as JSON: tables (rows, distinctIds, loadIds, maxCursor), refunded ids, sample, parsed state
 node verify/pipeline.ts check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL [--schema NAME])
@@ -104,6 +105,10 @@ node verify/pipeline.ts wait-blocked --postgres URL
 # returns once some session in the database waits on a lock (30s limit)
 node verify/pipeline.ts drop-idle --postgres URL
 # ends every idle-in-transaction backend in the database; exits 0 only when it ended exactly one
+node verify/pipeline.ts hold-commits (--sqlite FILE | --postgres URL [--schema NAME])
+# makes the next commit wait until SIGTERM, then prints released commits and exits
+# Postgres: installs a deferred trigger on the schema's customers table that takes an advisory lock this process holds
+# SQLite: keeps a read transaction open, so a COMMIT gets SQLITE_BUSY; prints holding commits once it holds
 ```
 
 Start `serve` in the background, read the URL from its `listening` line, and kill the server PID you started when done. Wait for log lines (`listening`, `hanging`) rather than sleeping for a fixed time.

@@ -93,12 +93,15 @@ export class Checker {
 
   cancelled(label: string, run: RunReport, outcomes: ReadonlyArray<string>) {
     this.equal(`${label}-exit`, exitAndMessage(run), { exit: 1, message: CANCELLED });
+    this.equal(`${label}-outcomes`, run.outcomes, outcomes);
+  }
+
+  stoppedBeforeRelease(label: string) {
     this.equal(
       `${label}-stopped-before-release`,
       this.server("release").at(0),
       "stopped-before-release",
     );
-    this.equal(`${label}-outcomes`, run.outcomes, outcomes);
   }
 
   rows(name: string, rows: number) {

@@ -255,6 +255,7 @@ const cancelAbort: Step = (check) => {
   const run = check.run("run");
 
   check.cancelled("run", run, ["customers:loaded:5", "orders:failed"]);
+  check.stoppedBeforeRelease("run");
   check.equal("batch-written-before-cancel", run.progress.includes("batch-loaded:orders:50"), true);
   check.equal("retryable", run.retryable, true);
   check.rows("customers", 5);
@@ -275,10 +276,50 @@ const cancelLockRace: Step = (check) => {
     waiting,
     sqlite ? ["customers:failed", "orders:skipped"] : ["customers:loaded:5", "orders:failed"],
   );
+  check.stoppedBeforeRelease("waiting-run");
   check.healthyOrders(FIRST_CURSOR);
   check.loadIds("orders", [holder.loadId]);
   check.rows("customers", 5);
   check.loadIds("customers", [sqlite ? holder.loadId : waiting.loadId]);
+};
+
+const cancelCommitRace: Step = (check) => {
+  const run = check.run("run");
+  const seed = check.run("seed.run");
+
+  check.equal("commits-held-then-released", check.server("holder").slice(0, 2), [
+    "holding commits",
+    "released commits",
+  ]);
+
+  if (check.evidence.destination === "sqlite") {
+    check.cancelled("run", run, ["customers:failed", "orders:skipped"]);
+    check.stoppedBeforeRelease("run");
+    check.loadIds("customers", [seed.loadId]);
+  } else {
+    check.equal(
+      "cancelled-while-commit-waits",
+      check.server("blocked").at(0),
+      "blocked: a session is waiting on a lock",
+    );
+    check.cancelled("run", run, ["customers:loaded:5", "orders:skipped"]);
+    check.loadIds("customers", [run.loadId]);
+  }
+
+  check.rows("customers", 5);
+  check.healthyOrders(FIRST_CURSOR);
+  check.loadIds("orders", [seed.loadId]);
+};
+
+const cancelCommitSettle: Step = (check) => {
+  const run = check.run("run");
+
+  check.exit("run", run, 0);
+  check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:loaded:0"]);
+  check.rows("customers", 5);
+  check.loadIds("customers", [run.loadId]);
+  check.healthyOrders(FIRST_CURSOR);
+  check.loadIds("orders", [check.run("seed.run").loadId]);
 };
 
 const lockTimeoutRace: Step = (check) => {
@@ -370,6 +411,9 @@ const STEPS = new Map<string, Step>([
   ["cancel/rerun", crashRerun],
   ["cancel-lock/race", cancelLockRace],
   ["cancel-lock/settle", settle],
+  ["cancel-commit/seed", firstLoad],
+  ["cancel-commit/race", cancelCommitRace],
+  ["cancel-commit/settle", cancelCommitSettle],
   ["destination-failure/race", lockTimeoutRace],
   ["destination-failure/settle", settle],
   ["destination-failure/auth", badPassword],

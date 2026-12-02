@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { Pool } from "pg";
 
 import { checkStep } from "./checks.ts";
+import { holdCommits } from "./hold-commits.ts";
 import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
 import { customers, order, START } from "./shop.fixture.ts";
 import { parseState } from "./report.ts";
@@ -205,7 +206,10 @@ const run = async () => {
   });
 
   const controller = new AbortController();
-  process.once("SIGTERM", () => controller.abort());
+  process.once("SIGTERM", () => {
+    console.log("cancel-requested");
+    controller.abort();
+  });
 
   try {
     const result = await createPipeline({
@@ -449,9 +453,11 @@ if (command === "serve") {
   await waitBlocked(options.postgres);
 } else if (command === "drop-idle") {
   await dropIdleTransactions(options.postgres);
+} else if (command === "hold-commits") {
+  await holdCommits(options);
 } else {
   console.error(
-    "Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked|drop-idle [options]",
+    "Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked|drop-idle|hold-commits [options]",
   );
   process.exitCode = 2;
 }

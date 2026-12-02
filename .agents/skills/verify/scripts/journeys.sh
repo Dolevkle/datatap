@@ -7,7 +7,7 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock destination-failure"
+ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
@@ -281,6 +281,32 @@ journey_cancel_lock() {
   stop "$server_b"
   check cancel-lock/race
   plain_step cancel-lock settle
+}
+
+journey_cancel_commit() {
+  plain_step cancel-commit seed
+  holder_log="$evidence/cancel-commit-race.holder.log"
+  # shellcheck disable=SC2086
+  node "$harness" hold-commits $target >"$holder_log" 2>&1 &
+  holder_pid=$!
+  pids="$pids $holder_pid"
+  wait_for "$holder_log" '^holding commits' "$holder_pid" || true
+  serve cancel-commit-race.server
+  if [ -n "$postgres_url" ]; then
+    run_later cancel-commit-race.run "$api"
+    node "$harness" wait-blocked --postgres "$postgres_url" >"$evidence/cancel-commit-race.blocked.log" 2>&1 || true
+    kill -TERM "$run_pid" 2>/dev/null || true
+    wait_for "$evidence/cancel-commit-race.run.log" '^cancel-requested' "$run_pid" || true
+  else
+    run_later cancel-commit-race.run "$api" --busy-timeout-ms 60000
+    wait_for "$evidence/cancel-commit-race.run.log" '"kind":"batch-loaded","resource":"customers"' "$run_pid" || true
+    stop_run "$run_pid" cancel-commit-race.run cancel-commit-race.release
+  fi
+  stop "$holder_pid"
+  finish "$run_pid" cancel-commit-race.run
+  stop "$server_pid"
+  check cancel-commit/race
+  plain_step cancel-commit settle
 }
 
 failing_destination_run() {
