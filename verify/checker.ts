@@ -16,7 +16,13 @@ interface CheckResult {
 
 type RunReport = ReturnType<typeof parseRun>;
 
-const LOCKED = "database is locked";
+interface ExpectedFailure {
+  readonly kind: string;
+  readonly retryable: boolean;
+  readonly hintIncludes: string;
+  readonly outcomes: ReadonlyArray<string>;
+}
+
 const CANCELLED = 'Pipeline "verify" was cancelled.';
 const UTC_MICROS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 
@@ -73,29 +79,26 @@ export class Checker {
     this.holds(`${label}-exit`, run.exit === code, `exit ${code}`, exitAndMessage(run));
   }
 
-  exitOrLocked(label: string, run: RunReport) {
-    const lockedOut = run.exit === 1 && (run.message ?? "").includes(LOCKED);
-
-    if (this.evidence.destination === "sqlite") {
-      this.holds(
-        `${label}-exit`,
-        run.exit === 0 || lockedOut,
-        `exit 0, or exit 1 with "${LOCKED}"`,
-        exitAndMessage(run),
-      );
-    } else {
-      this.equal(`${label}-exit`, exitAndMessage(run), { exit: 0 });
-    }
+  failed(label: string, run: RunReport, expected: ExpectedFailure) {
+    this.equal(`${label}-exit`, run.exit, 1);
+    this.equal(`${label}-kind`, [run.kind, run.retryable], [expected.kind, expected.retryable]);
+    this.holds(
+      `${label}-hint`,
+      (run.hint ?? "").includes(expected.hintIncludes),
+      `a hint containing: ${expected.hintIncludes}`,
+      run.hint,
+    );
+    this.equal(`${label}-outcomes`, run.outcomes, expected.outcomes);
   }
 
-  cancelled(label: string, run: RunReport) {
+  cancelled(label: string, run: RunReport, outcomes: ReadonlyArray<string>) {
     this.equal(`${label}-exit`, exitAndMessage(run), { exit: 1, message: CANCELLED });
     this.equal(
       `${label}-stopped-before-release`,
       this.server("release").at(0),
       "stopped-before-release",
     );
-    this.equal(`${label}-outcomes`, run.outcomes, ["customers:loaded:5", "orders:failed"]);
+    this.equal(`${label}-outcomes`, run.outcomes, outcomes);
   }
 
   rows(name: string, rows: number) {

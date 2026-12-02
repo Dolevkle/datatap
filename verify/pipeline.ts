@@ -12,13 +12,11 @@ import { parseArgs } from "node:util";
 import { Pool } from "pg";
 
 import { checkStep } from "./checks.ts";
+import { customers, order, START } from "./shop.fixture.ts";
 import { parseState } from "./report.ts";
 import type { Snapshot, StoredState, TableStats } from "./report.ts";
 
 const PIPELINE = "verify";
-const START = Date.parse("2026-01-01T00:00:00Z");
-const TOUCHED_START = Date.parse("2026-06-01T00:00:00Z");
-const MINUTE = 60_000;
 const TABLES = ["customers", "orders"];
 
 const { positionals, values: options } = parseArgs({
@@ -33,6 +31,7 @@ const { positionals, values: options } = parseArgs({
     touch: { type: "string", default: "0" },
     api: { type: "string" },
     sqlite: { type: "string" },
+    "busy-timeout-ms": { type: "string" },
     postgres: { type: "string" },
     schema: { type: "string", default: "verify" },
     "batch-size": { type: "string", default: "50" },
@@ -52,28 +51,6 @@ const integer = (name: string, value: string | undefined) => {
 
   return parsed;
 };
-
-const order = (id: number, touched: number) => {
-  const isTouched = id <= touched;
-  const updatedAt = isTouched
-    ? TOUCHED_START + id * MINUTE
-    : START + Math.floor((id - 1) / 2) * MINUTE;
-
-  return {
-    id,
-    customer_id: (id % 5) + 1,
-    status: isTouched ? "refunded" : "paid",
-    total_cents: id * 137,
-    items: [{ sku: `sku-${id % 7}`, quantity: (id % 3) + 1 }],
-    updated_at: new Date(updatedAt).toISOString(),
-  };
-};
-
-const customers = [1, 2, 3, 4, 5].map((id) => ({
-  id,
-  name: `Customer ${id}`,
-  address: { city: id % 2 === 0 ? "Haifa" : "Tel Aviv", zip: `${id}0000` },
-}));
 
 const sendJson = (response: ServerResponse, body: unknown, headers: Record<string, string>) => {
   response.writeHead(200, { "content-type": "application/json", ...headers });
@@ -185,7 +162,13 @@ const serve = () => {
 
 const destination = () => {
   if (options.sqlite !== undefined) {
-    return sqlite({ path: options.sqlite });
+    return sqlite({
+      path: options.sqlite,
+      busyTimeoutMs:
+        options["busy-timeout-ms"] === undefined
+          ? undefined
+          : integer("busy-timeout-ms", options["busy-timeout-ms"]),
+    });
   }
 
   if (options.postgres !== undefined) {
@@ -242,7 +225,7 @@ const run = async () => {
     }
 
     console.log(
-      `run-error ${JSON.stringify({ message: error.message, retryable: error.retryable, loadId: error.loadId, resources: error.resources })}`,
+      `run-error ${JSON.stringify({ message: error.message, kind: error.kind, retryable: error.retryable, hint: error.hint, loadId: error.loadId, resources: error.resources })}`,
     );
     process.exitCode = 1;
   }
