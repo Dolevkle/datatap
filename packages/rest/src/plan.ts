@@ -1,7 +1,7 @@
 import { placeholdersOf } from "./parent.ts";
 import type { EndpointOptions, RestResourceOptions } from "./types.ts";
 
-interface ParentLink {
+export interface ParentLink {
   readonly plan: ResourcePlan;
   readonly include: ReadonlyArray<string>;
 }
