@@ -9,7 +9,7 @@ const daysInMonth = (year: number, month: number) =>
   month === 2 && isLeapYear(year) ? 29 : (DAYS_IN_MONTH[month - 1] ?? 0);
 
 const isCalendarDateTime = (year: number, month: number, day: number, hour: number) =>
-  day <= daysInMonth(year, month) && hour <= 23;
+  day >= 1 && day <= daysInMonth(year, month) && hour <= 23;
 
 export const parseIsoTimestampMicros = (value: string): bigint | undefined => {
   const match = ISO_TIMESTAMP.exec(value);
