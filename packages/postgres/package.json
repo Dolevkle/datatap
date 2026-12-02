@@ -31,8 +31,7 @@
     "test": "vp test"
   },
   "dependencies": {
-    "effect": "catalog:",
-    "pg": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@datatap/core": "workspace:*",
@@ -40,10 +39,17 @@
     "@testcontainers/postgresql": "catalog:",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
+    "pg": "catalog:",
     "vite-plus": "catalog:"
   },
   "peerDependencies": {
-    "@datatap/core": "workspace:^"
+    "@datatap/core": "workspace:^",
+    "pg": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "pg": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=22.18.0"

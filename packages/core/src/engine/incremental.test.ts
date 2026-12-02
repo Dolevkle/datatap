@@ -209,4 +209,39 @@ describe("makeCursorTracker", () => {
       ]),
     ).toStrictEqual(["keep", "skip", "keep"]);
   });
+
+  it.each([
+    ["text", ["apple", "banana", "apricot"], "banana"],
+    ["text below a decimal", ["5", "abc"], "5"],
+    ["text below a timestamp", ["zzz", "2026-01-01T00:00:00Z"], "2026-01-01T00:00:00Z"],
+    ["a decimal below a timestamp", ["99999", "2026-01-01T00:00:00Z"], "2026-01-01T00:00:00Z"],
+    ["a timestamp above a decimal", ["2026-01-01T00:00:00Z", "99999"], "2026-01-01T00:00:00Z"],
+    ["a decimal above text", ["abc", "5"], "5"],
+  ])("stores the highest cursor among %s", (_kinds, values, highest) => {
+    const tracker = makeCursorTracker(resourceWith({ primaryKey: "id" }), undefined);
+
+    admitAll(
+      tracker,
+      values.map((updated_at, id) => ({ id, updated_at })),
+    );
+
+    expect(tracker?.state()?.lastValue).toBe(highest);
+  });
+
+  it.each([
+    ["infinite", Number.POSITIVE_INFINITY],
+    ["not a number", Number.NaN],
+    ["an invalid date", new Date(Number.NaN)],
+    ["a boolean", true],
+  ])("rejects a cursor that is %s", (_what, updated_at) => {
+    const tracker = makeCursorTracker(resourceWith({}), undefined);
+
+    expect(tracker?.admit(record({ updated_at })).kind).toBe("invalid");
+  });
+
+  it("rejects a numeric record against a text start", () => {
+    const tracker = makeCursorTracker(resourceWith({ start: "2026-01-01" }), undefined);
+
+    expect(tracker?.admit(record({ updated_at: 5 })).kind).toBe("invalid");
+  });
 });

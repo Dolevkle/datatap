@@ -21,11 +21,8 @@ const keyColumns = (table: TableSchema) =>
   table.columns.filter((column) => column.primaryKey).map(({ name }) => quote(name));
 
 export const createTableSql = (schema: string, table: TableSchema) => {
-  const keys = keyColumns(table);
   const constraint =
-    table.writeDisposition === "merge" && keys.length > 0
-      ? [`PRIMARY KEY (${keys.join(", ")})`]
-      : [];
+    table.writeDisposition === "merge" ? [`PRIMARY KEY (${keyColumns(table).join(", ")})`] : [];
   const parts = [...table.columns.map(definition), ...constraint];
 
   return `CREATE TABLE ${qualified(schema, table.name)} (${parts.join(", ")})`;

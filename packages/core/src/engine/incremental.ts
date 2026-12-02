@@ -195,11 +195,7 @@ export const makeCursorTracker = (
     if (start !== undefined) {
       const order = compare(value, start.value);
 
-      if (order === undefined) {
-        return mismatch(value, start.value);
-      }
-
-      if (order < 0 || (order === 0 && start.keys.has(recordKey()))) {
+      if (order !== undefined && (order < 0 || (order === 0 && start.keys.has(recordKey())))) {
         return SKIP;
       }
     }

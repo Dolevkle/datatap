@@ -30,22 +30,13 @@ export const failureKindOfStatus = (status: number): FailureKind => {
   return status === 408 || status >= 500 ? "transient" : "data";
 };
 
-export const hintForStatus = (status: number) => {
-  switch (status) {
-    case 401: {
-      return "Check the credentials in client.auth.";
-    }
-    case 403: {
-      return "The credentials were accepted but lack access to this endpoint. Check their scopes.";
-    }
-    case 429: {
-      return "Lower client.requestsPerSecond, raise retry.maxRetries, or run less often.";
-    }
-    default: {
-      return undefined;
-    }
-  }
-};
+const HINTS = new Map([
+  [401, "Check the credentials in client.auth."],
+  [403, "The credentials were accepted but lack access to this endpoint. Check their scopes."],
+  [429, "Lower client.requestsPerSecond, raise retry.maxRetries, or run less often."],
+]);
+
+export const hintForStatus = (status: number) => HINTS.get(status);
 
 export const nextSlot = (nextAllowedAt: number, now: number, interval: number) => {
   const start = Math.max(nextAllowedAt, now);

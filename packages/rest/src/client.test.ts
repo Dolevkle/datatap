@@ -137,9 +137,12 @@ describe("retries", () => {
   it("gives up after the configured number of retries", async () => {
     const calls = respondInOrder([() => new HttpResponse("down", { status: 500 })]);
 
-    await expect(runOnce({ maxRetries: 2 })).rejects.toMatchObject({
-      message: `Resource "things" failed: GET ${API}/things returned 500 Internal Server Error: down`,
-    });
+    const error = await runErrorOf(runOnce({ maxRetries: 2 }));
+
+    expect(error.message).toBe(
+      `Resource "things" failed: GET ${API}/things returned 500 Internal Server Error: down`,
+    );
+    expect([error.kind, error.retryable]).toStrictEqual(["transient", true]);
     expect(calls()).toBe(3);
   });
 
@@ -158,15 +161,6 @@ describe("retries", () => {
     expect(calls()).toBe(6);
   });
 
-  it("reports a server error that outlasts every retry as transient and retryable", async () => {
-    const calls = respondInOrder([() => new HttpResponse(null, { status: 503 })]);
-
-    const error = await runErrorOf(runOnce({ maxRetries: 2 }));
-
-    expect([error.kind, error.retryable]).toStrictEqual(["transient", true]);
-    expect(calls()).toBe(3);
-  });
-
   it("retries network failures", async () => {
     const calls = respondInOrder([
       () => HttpResponse.error(),
@@ -176,6 +170,99 @@ describe("retries", () => {
     await runOnce();
 
     expect(calls()).toBe(2);
+  });
+});
+
+const runWithFetch = (
+  fetch: (url: string | URL | Request, init?: RequestInit) => Promise<Response>,
+  signal?: AbortSignal,
+) =>
+  createPipeline({ name: "client", destination: memory() }).run(
+    restApi({
+      name: "api",
+      client: { baseUrl: API, fetch, retry: { baseDelayMs: 0, maxRetries: 2 } },
+      resources: ["things"],
+    }),
+    { signal },
+  );
+
+const failingBody = () =>
+  new ReadableStream({
+    start: (controller) => {
+      controller.error(new Error("connection lost"));
+    },
+  });
+
+describe("unreadable bodies", () => {
+  it("quotes nothing when an error response body cannot be read", async () => {
+    const error = await runErrorOf(
+      runWithFetch(() =>
+        Promise.resolve(new Response(failingBody(), { status: 400, statusText: "Bad Request" })),
+      ),
+    );
+
+    expect(error.message).toBe(
+      `Resource "things" failed: GET ${API}/things returned 400 Bad Request`,
+    );
+  });
+
+  it("retries a success response whose body cannot be read, then reports the read", async () => {
+    let calls = 0;
+
+    const error = await runErrorOf(
+      runWithFetch(() => {
+        calls += 1;
+
+        return Promise.resolve(new Response(failingBody(), { status: 200 }));
+      }),
+    );
+
+    expect(error.message).toContain(`GET ${API}/things failed while reading the body: `);
+    expect([error.kind, calls]).toStrictEqual(["transient", 3]);
+  });
+});
+
+describe("cancellation", () => {
+  it("aborts the request in flight when the run is aborted", async () => {
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const aborted = Promise.withResolvers<void>();
+
+    const run = runErrorOf(
+      runWithFetch(
+        (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              aborted.resolve();
+              reject(new Error("aborted"));
+            });
+            started.resolve();
+          }),
+        controller.signal,
+      ),
+    );
+
+    await started.promise;
+    controller.abort();
+    await aborted.promise;
+
+    expect((await run).message).toBe('Pipeline "client" was cancelled.');
+  });
+
+  it("does not retry once the run is aborted", async () => {
+    const controller = new AbortController();
+    let calls = 0;
+
+    await runErrorOf(
+      runWithFetch(() => {
+        calls += 1;
+        controller.abort();
+
+        return Promise.resolve(new Response(null, { status: 503 }));
+      }, controller.signal),
+    );
+
+    expect(calls).toBe(1);
   });
 });
 
@@ -268,6 +355,29 @@ const redirect = (location: string, status = 302) =>
   new HttpResponse(null, { status, headers: { location } });
 
 describe("redirects", () => {
+  it("discards the body of a redirect response before following it", async () => {
+    const discarded = Promise.withResolvers<void>();
+    const body = new ReadableStream({
+      cancel: () => {
+        discarded.resolve();
+      },
+    });
+    let calls = 0;
+
+    const result = await runWithFetch(() => {
+      calls += 1;
+
+      return Promise.resolve(
+        calls === 1
+          ? new Response(body, { status: 302, headers: { location: "/elsewhere" } })
+          : Response.json([{ id: 1 }]),
+      );
+    });
+
+    await discarded.promise;
+    expect(result.resources[0]?.rowCount).toBe(1);
+  });
+
   it("resolves a relative Location and keeps credentials on the client's own origin", async () => {
     const keys: Array<string | null> = [];
 

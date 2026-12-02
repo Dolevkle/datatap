@@ -12,6 +12,13 @@ Tap into any data source from TypeScript. datatap pulls data from APIs, database
 npm install datatap
 ```
 
+`datatap` brings the core, `datatap/rest` and `datatap/sqlite`, none of which need another package. `datatap/postgres` runs on the `pg` driver, which you install only if you load into Postgres:
+
+```sh
+npm install datatap pg
+npm install -D @types/pg   # TypeScript, when you pass your own Pool
+```
+
 ```ts
 import { createPipeline, defineResource } from "datatap";
 import { sqlite } from "datatap/sqlite";

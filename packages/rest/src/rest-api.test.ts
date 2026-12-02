@@ -200,4 +200,81 @@ describe("restApi", () => {
 
     expect(keys).toStrictEqual(["k1", null]);
   });
+
+  it("builds request URLs from the base URL, endpoint, params and incremental cursor", async () => {
+    const hrefs: Array<string> = [];
+
+    server.use(
+      http.all(`${API}/v1/*`, ({ request }) => {
+        hrefs.push(request.url);
+
+        return HttpResponse.json([{ id: 1, at: 7 }]);
+      }),
+    );
+
+    const pipeline = createPipeline({ name: "urls", destination: memory() });
+    const api = restApi({
+      name: "api",
+      client: { baseUrl: `${API}/v1/` },
+      resources: [
+        { name: "plain", endpoint: "/renamed" },
+        { name: "filtered", endpoint: { path: "filtered", params: { limit: 5, full: true } } },
+        { name: "fresh", incremental: { field: "at", param: "since" } },
+        {
+          name: "mapped",
+          incremental: { field: "at", param: "after", toParam: (value) => `id-${value}` },
+        },
+      ],
+    });
+
+    await pipeline.run(api);
+    hrefs.length = 0;
+    await pipeline.run(api);
+
+    expect(hrefs).toStrictEqual([
+      `${API}/v1/renamed`,
+      `${API}/v1/filtered?limit=5&full=true`,
+      `${API}/v1/fresh?since=7`,
+      `${API}/v1/mapped?after=id-7`,
+    ]);
+  });
+
+  it("sends no incremental parameter before a value is known", async () => {
+    const hrefs: Array<string> = [];
+
+    server.use(
+      http.get(`${API}/fresh`, ({ request }) => {
+        hrefs.push(request.url);
+
+        return HttpResponse.json([{ id: 1, at: 7 }]);
+      }),
+    );
+
+    await createPipeline({ name: "first", destination: memory() }).run(
+      restApi({
+        name: "api",
+        client: { baseUrl: API },
+        resources: [{ name: "fresh", incremental: { field: "at", param: "since" } }],
+      }),
+    );
+
+    expect(hrefs).toStrictEqual([`${API}/fresh`]);
+  });
+
+  it("keeps the write mode of a resource", async () => {
+    server.use(http.get(`${API}/things`, () => HttpResponse.json([{ id: 1 }])));
+
+    const destination = memory();
+    const pipeline = createPipeline({ name: "writes", destination });
+    const api = restApi({
+      name: "api",
+      client: { baseUrl: API },
+      resources: [{ name: "things", write: "replace" }],
+    });
+
+    await pipeline.run(api);
+    await pipeline.run(api);
+
+    expect(columnValues(destination, "things", "id")).toStrictEqual([1]);
+  });
 });

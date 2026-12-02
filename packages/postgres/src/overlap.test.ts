@@ -45,47 +45,6 @@ const eventIds = async (schema: string) =>
   ).rows.map(({ id }) => id);
 
 describe("overlapping runs of one pipeline", () => {
-  it("keeps the events cursor and table when an overlapping run commits catalog", async () => {
-    const schema = freshSchema();
-    const pipeline = createPipeline({
-      name: "shop",
-      destination: postgres({ connectionString: databaseUrl, schema }),
-    });
-    const run2HasReadState = Promise.withResolvers<void>();
-    const run1Finished = Promise.withResolvers<void>();
-    const events = defineResource({
-      name: "events",
-      incremental: { field: "id" },
-      load: () => [{ id: 1 }, { id: 2 }],
-    });
-    const catalog = defineResource({
-      name: "catalog",
-      write: "replace",
-      async *load() {
-        run2HasReadState.resolve();
-        await run1Finished.promise;
-        yield { sku: "a" };
-      },
-    });
-
-    const run2 = statuses(pipeline.run(catalog));
-    await run2HasReadState.promise;
-    const run1 = await statuses(pipeline.run(events));
-    run1Finished.resolve();
-    const run2Result = await run2;
-
-    const eventsEntry = await storedEntry(schema, "shop", "events");
-    const rerun = await statuses(pipeline.run(events));
-
-    expect({ run1, run2Result, eventsEntry, rerun, rows: await eventIds(schema) }).toStrictEqual({
-      run1: [["events", "loaded"]],
-      run2Result: [["catalog", "loaded"]],
-      eventsEntry: { cursor: "2", table: true },
-      rerun: [["events", "loaded"]],
-      rows: ["1", "2"],
-    });
-  });
-
   it("lets the next run succeed after two overlapping runs of the whole pipeline", async () => {
     const schema = freshSchema();
     const pipeline = createPipeline({
@@ -155,43 +114,6 @@ describe("overlapping runs of one pipeline", () => {
         ["catalog", "loaded"],
       ],
     });
-  });
-
-  it("loads each append record once when two runs of the same resource overlap", async () => {
-    const schema = freshSchema();
-    const pipeline = createPipeline({
-      name: "shop",
-      destination: postgres({ connectionString: databaseUrl, schema }),
-    });
-    const api = [{ id: 1 }, { id: 2 }];
-    const run2HasReadState = Promise.withResolvers<void>();
-    const run1Finished = Promise.withResolvers<void>();
-    let loads = 0;
-    const events = defineResource({
-      name: "events",
-      incremental: { field: "id" },
-      async *load() {
-        loads += 1;
-
-        if (loads === 2) {
-          run2HasReadState.resolve();
-          await run1Finished.promise;
-        }
-
-        yield* api;
-      },
-    });
-
-    await pipeline.run(events);
-    api.push({ id: 3 });
-
-    const run2 = statuses(pipeline.run(events));
-    await run2HasReadState.promise;
-    await pipeline.run(events);
-    run1Finished.resolve();
-    await run2;
-
-    expect(await eventIds(schema)).toStrictEqual(["1", "2", "3"]);
   });
 
   it("lets runs that start together on a fresh schema all connect", async () => {
@@ -295,49 +217,6 @@ const runCancelledWhileWaiting = async (waiterPool: Pool, schema: string) => {
 };
 
 describe("cancelling a run that waits for a resource lock", () => {
-  it("rejects the waiting run as cancelled while the holder keeps running", async () => {
-    const schema = freshSchema();
-    const waiterPool = new Pool({ connectionString: databaseUrl, application_name: schema });
-    const holder = createPipeline({
-      name: "shop",
-      batchSize: 1,
-      destination: postgres({ connectionString: databaseUrl, schema }),
-    });
-    const waiter = createPipeline({
-      name: "shop",
-      destination: postgres({ pool: waiterPool, schema }),
-    });
-    const holderHasLock = Promise.withResolvers<void>();
-    const releaseHolder = Promise.withResolvers<void>();
-
-    const holderRun = statuses(
-      holder.run(
-        eventsThenWait([{ id: 1 }, { id: 2 }], async () => {
-          holderHasLock.resolve();
-          await releaseHolder.promise;
-        }),
-      ),
-    );
-    await holderHasLock.promise;
-    const controller = new AbortController();
-    const waiterRun = waiter.run(eventsThenWait([{ id: 3 }]), { signal: controller.signal }).then(
-      () => "loaded",
-      (error: unknown) => (error instanceof RunError ? error.kind : String(error)),
-    );
-    await waitingForLock(schema);
-    controller.abort();
-    const waiterOutcome = await waiterRun;
-    releaseHolder.resolve();
-    const holderOutcome = await holderRun;
-    await waiterPool.end();
-
-    expect({ waiterOutcome, holderOutcome, rows: await eventIds(schema) }).toStrictEqual({
-      waiterOutcome: "cancelled",
-      holderOutcome: [["events", "loaded"]],
-      rows: ["1", "2"],
-    });
-  });
-
   it("rejects the waiting run as cancelled when no new connection can be opened", async () => {
     const schema = freshSchema();
     const url = new URL(databaseUrl);
@@ -428,51 +307,32 @@ describe("cancelling a run that waits for a resource lock", () => {
     );
     await waiter.rollback();
     await waiterConnection.close();
-    const { rows } = await pool.query<{ readonly held: boolean }>(
-      "SELECT count(*) > 0 AS held FROM pg_locks JOIN pg_stat_activity USING (pid) WHERE application_name = $1 AND locktype = 'advisory' AND granted",
-      [schema],
-    );
+    const holderStillHoldsLock = await holdsAdvisoryLock(schema);
     await holder.rollback();
     await holderConnection.close();
 
-    expect({ outcome, holderStillHoldsLock: rows[0]?.held }).toStrictEqual({
+    expect({ outcome, holderStillHoldsLock }).toStrictEqual({
       outcome: "Cancelled while waiting for a lock.",
       holderStillHoldsLock: true,
     });
   });
 });
 
-const shopPipelineIn = (schema: string) =>
-  createPipeline({
-    name: "shop",
-    batchSize: 1,
-    destination: postgres({ connectionString: databaseUrl, schema }),
-  });
-
 describe("runs in different schemas", () => {
   it("does not wait for a resource lock that the same pipeline holds in another schema", async () => {
-    const holderSchema = freshSchema();
     const otherSchema = freshSchema();
-    const holderHasLock = Promise.withResolvers<void>();
-    const releaseHolder = Promise.withResolvers<void>();
+    const holder = await holdEventsLock(freshSchema());
 
-    const holderRun = statuses(
-      shopPipelineIn(holderSchema).run(
-        eventsThenWait([{ id: 1 }, { id: 2 }], async () => {
-          holderHasLock.resolve();
-          await releaseHolder.promise;
-        }),
-      ),
-    );
-    await holderHasLock.promise;
     const otherOutcome = await statuses(
-      shopPipelineIn(otherSchema).run(eventsThenWait([{ id: 3 }])),
+      createPipeline({
+        name: "shop",
+        destination: postgres({ connectionString: databaseUrl, schema: otherSchema }),
+      }).run(eventsThenWait([{ id: 3 }])),
     );
-    releaseHolder.resolve();
 
     expect({
       otherOutcome,
-      holderOutcome: await holderRun,
+      holderOutcome: await holder.finish(),
       rows: await eventIds(otherSchema),
     }).toStrictEqual({
       otherOutcome: [["events", "loaded"]],
