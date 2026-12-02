@@ -23,7 +23,7 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 | Format, lint and type check            | `vp check` (`vp check --fix` to autofix)          |
 | Test                                   | `vp test` (`vp test --coverage` for the 80% gate) |
 | Test only what changed since last run  | `vp test --since-last-run`                        |
-| Show which code changes the tests miss | `vp run mutate --mutate <file>`                   |
+| Show which code changes the tests miss | `vp run mutate --mutate <file>` (Stryker)         |
 | Dead code and unused dependencies      | `vp run knip`                                     |
 | Monorepo `package.json` consistency    | `vp run sherif`                                   |
 | Build packages (runs publint and attw) | `vp run -r build`                                 |
@@ -33,7 +33,22 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 
 While you work, run `vp test --since-last-run` after each change. It reruns only the test files whose imports, setup files or snapshots changed since their last run, plus any file that failed last time. Its state lives in `node_modules/.vite/vitest`, and the first run covers everything.
 
-Run all of these and make them pass before saying a change is finished: `vp check`, `vp test`, `vp run knip`. The full `vp test` is required here: `--since-last-run` is for the inner loop, not for sign-off. CI runs the same commands, plus tests on Node 22, 24 and 26 and a package build.
+Run all of these and make them pass before saying a change is finished:
+
+1. `vp check`
+2. `vp test`. The full run is required here: `--since-last-run` is for the inner loop, not for sign-off.
+3. `vp run knip`
+4. Stryker on every source file the change touches, with the whole suite (no `STRYKER_TESTS`). The Postgres tests need one shared database:
+
+   ```sh
+   export DATATAP_TEST_DATABASE_URL="$(.agents/skills/verify/scripts/postgres.sh up)"
+   vp run mutate --mutate "$(git diff --name-only origin/main -- 'packages/*/src/*.ts' ':!*.test.ts' ':!*.test-utils.ts' ':!*.fixture.ts' | paste -sd, -)"
+   .agents/skills/verify/scripts/postgres.sh down
+   ```
+
+   The `git diff` lists committed and uncommitted changes against `origin/main`, but not untracked files, so `git add` a new source file first. Read every `[Survived]` and `[NoCoverage]` mutant. Close each one a caller could notice, and quote the score table in your report or PR. Skip this step when the change touches no file under `packages/*/src` other than tests, and say so.
+
+CI runs steps 1 to 3, plus tests on Node 22, 24 and 26 and a package build. It does not run Stryker, so step 4 happens only here.
 
 Tests, lint and knip check the code. They do not show what an app developer sees, so a change to `packages/core`, a destination or `datatap/rest` also needs a real run through the `verify` skill (`.agents/skills/verify`). It runs real pipelines against a local fixture API and real SQLite and Postgres databases, kills or fails them mid-run, and dumps the stored rows, cursors and state:
 
@@ -44,13 +59,13 @@ Tests, lint and knip check the code. They do not show what an app developer sees
 
 A change that only touches docs, tests or examples can skip `verify`. Say that you skipped it and why.
 
-When you add or change a test, prove it can fail with the `mutation-testing` skill (`.agents/skills/mutation-testing`): loop with `STRYKER_TESTS=<the spec> vp run mutate --mutate <the source file it guards>` (seconds), close the survivors a caller could notice, then run once without `STRYKER_TESTS` and quote that score table in your report or PR. Before you delete or merge a test, run the full mode with and without the test.
+When you add or change a test, prefer a property test (see Rules), and prove it can fail with the `mutation-testing` skill (`.agents/skills/mutation-testing`): loop with `STRYKER_TESTS=<the spec> vp run mutate --mutate <the source file it guards>` (seconds), close the survivors a caller could notice, then run once without `STRYKER_TESTS` and quote that score table in your report or PR. Before you delete or merge a test, run the full mode with and without the test.
 
 ## Project skills
 
 Four required skills live in `.agents/skills`, which Codex and other agents read. Each one is symlinked into `.claude/skills` for Claude Code. `systematic-debugging` and `verification-before-completion` are copied from [obra/superpowers](https://github.com/obra/superpowers) at commit `22f0b46` (MIT, see `.agents/skills/LICENSE-superpowers`). To add a shared skill, put its folder in `.agents/skills/<name>` and run `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A Claude-only skill can go directly in `.claude/skills`.
 
-- `verification-before-completion`: before claiming anything is done, fixed or passing, run the command that proves it and read the output. Here that means `vp check`, `vp test`, `vp run knip`, and the `verify` journeys the change touches.
+- `verification-before-completion`: before claiming anything is done, fixed or passing, run the command that proves it and read the output. Here that means `vp check`, `vp test`, `vp run knip`, Stryker on the changed source files, and the `verify` journeys the change touches.
 - `verify`: drives datatap the way an app developer does, with real runs against a local fixture API and real SQLite and Postgres databases. Written for this repo, not copied from superpowers. See the definition of done for when it is required.
 - `mutation-testing`: proves that a test can fail. Stryker breaks a source file in many small ways and lists each change no Vitest test noticed. Written for this repo. Use it whenever you write, change, delete or audit tests.
 - `systematic-debugging`: for any bug or failing test, find the root cause before changing code. In this repo the lint rules win over its supporting docs: run tests with `vp test`, and await real signals or use `TestClock` instead of polling with timeouts.
@@ -62,6 +77,8 @@ The linters enforce most of these, and each error message says what to do instea
 - Never add `oxlint-disable`, `@ts-expect-error`, `any`, or `as` casts to get past a check. If a rule seems wrong for a case, stop and ask.
 - No comments in code: no prose, no TSDoc, no `// WARNING:`, no `@ts-` directives. Lint rejects all of them. Make the code say it with names and types; put rationale in the PR description and user-facing explanations in `README.md`, `docs/` and `examples/`.
 - Tests sit next to their subject as `*.test.ts`. Shared setup goes in `*.fixture.ts` or `*.test-utils.ts`.
+- Prefer property tests to example tests. Describe the inputs as an Effect `Schema`, write the test as `it.effect.prop` or `it.prop` from `@effect/vitest`, and assert a rule that holds for every generated input: the rows stored, the requests sent, the error kind. Put a file of properties in `<subject>.property.test.ts`, and shared arbitraries in `*.test-utils.ts` (`packages/core/src/property.test-utils.ts` is the model). Write an example test (`it`, `it.each`) only for one fixed exchange that no generated input describes better, such as a single protocol trace. When an `it.each` table grows past a few rows, it is a property waiting to be written.
+- Every new or changed test must kill a mutant. Run Stryker on the source file it guards, as the `mutation-testing` skill describes. A test that kills nothing new protects nothing the suite did not already protect.
 - No test doubles: no `vi.mock`, no `vi.fn(impl)`, no stubbed globals. Use the real implementation, provide test services through Effect `Layer`s, and use MSW for HTTP.
 - No fixed sleeps, retries or raised timeouts in tests. Await the actual signal, or use `TestClock` in Effect tests.
 - Write Effect tests with `@effect/vitest` (`it.effect`, `it.layer`). Write plain tests with `vite-plus/test`. Do not import from `vitest` directly.
