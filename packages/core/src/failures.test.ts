@@ -179,7 +179,42 @@ describe("failed runs", () => {
     );
 
     expect(error.cause).toMatchObject({ _tag: "StateError", pipeline: "corrupt" });
+    expect([error.kind, error.retryable]).toStrictEqual(["data", false]);
     expect(error.resources).toStrictEqual([{ status: "skipped", resource: "rows", table: "rows" }]);
+  });
+
+  it("skips every resource when the destination cannot connect", async () => {
+    const cause = new Error("connection refused");
+    const error = await runErrorOf(
+      createPipeline({
+        name: "offline",
+        destination: { name: "offline", connect: () => Promise.reject(cause) },
+      }).run(defineResource({ name: "rows", load: () => [{ id: 1 }] })),
+    );
+
+    expect(error.cause).toMatchObject({ _tag: "DestinationError", operation: "connect" });
+    expect(error.resources).toStrictEqual([{ status: "skipped", resource: "rows", table: "rows" }]);
+  });
+
+  it.each([
+    ["a kind and a hint", { kind: "rate-limit", hint: "Wait" }, "rate-limit", true, "Wait"],
+    ["an unknown kind", { kind: "bogus", hint: "Wait" }, "unknown", false, "Wait"],
+    ["a hint without a kind", { hint: "Wait" }, "unknown", false, "Wait"],
+    ["a kind without a hint", { kind: "auth" }, "auth", false, undefined],
+    ["a hint that is not text", { kind: "auth", hint: 5 }, "auth", false, undefined],
+  ])("classifies a thrown object with %s", async (_what, thrown, kind, retryable, hint) => {
+    const error = await runErrorOf(
+      createPipeline({ name: "classify", destination: memory() }).run(
+        defineResource({
+          name: "rows",
+          load: () => {
+            throw thrown;
+          },
+        }),
+      ),
+    );
+
+    expect([error.kind, error.retryable, error.hint]).toStrictEqual([kind, retryable, hint]);
   });
 
   it("aborts the resource when the run's signal is aborted", async () => {

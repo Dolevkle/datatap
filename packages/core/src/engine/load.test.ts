@@ -53,24 +53,6 @@ const failureOf = async (run: Promise<unknown>) => {
 };
 
 describe("loading a resource", () => {
-  it("fails with a data StateError when the stored state is not datatap state", async () => {
-    const destination = memory();
-    const connection = await destination.connect();
-    const transaction = await connection.begin();
-
-    await transaction.writeState("broken", "not json");
-    await transaction.commit();
-
-    const error = await failureOf(
-      createPipeline({ name: "broken", destination }).run(
-        defineResource({ name: "rows", load: () => [{ id: 1 }] }),
-      ),
-    );
-
-    expect(error.cause).toMatchObject({ _tag: "StateError", pipeline: "broken" });
-    expect([error.kind, error.retryable]).toStrictEqual(["data", false]);
-  });
-
   it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
     "fails the resource when it sets the estimated total to %s",
     async (count) => {
