@@ -93,6 +93,7 @@ export class Checker {
 
   cancelled(label: string, run: RunReport, outcomes: ReadonlyArray<string>) {
     this.equal(`${label}-exit`, exitAndMessage(run), { exit: 1, message: CANCELLED });
+    this.equal(`${label}-kind`, [run.kind, run.retryable], ["cancelled", true]);
     this.equal(`${label}-outcomes`, run.outcomes, outcomes);
   }
 

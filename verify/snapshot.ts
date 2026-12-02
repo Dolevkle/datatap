@@ -23,7 +23,7 @@ const refundedSql = (table: string) =>
 
 const misparentedSql = (table: string, hasParentColumn: boolean, notDistinct: string) =>
   hasParentColumn
-    ? `SELECT count(*) AS n FROM ${table} WHERE _customers_id ${notDistinct} id / 100`
+    ? `SELECT count(*) AS n FROM ${table} WHERE CAST(_customers_id AS TEXT) ${notDistinct} CAST(id / 100 AS TEXT)`
     : `SELECT count(*) AS n FROM ${table}`;
 
 const sampleSql = (table: string) =>

@@ -258,7 +258,6 @@ const cancelAbort: Step = (check) => {
   check.cancelled("run", run, ["customers:loaded:5", "orders:failed"]);
   check.stoppedBeforeRelease("run");
   check.equal("batch-written-before-cancel", run.progress.includes("batch-loaded:orders:50"), true);
-  check.equal("retryable", run.retryable, true);
   check.rows("customers", 5);
   check.loadIds("customers", [run.loadId]);
   check.missing("orders");
