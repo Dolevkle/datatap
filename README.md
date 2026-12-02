@@ -116,7 +116,7 @@ try {
 }
 ```
 
-`error.resources` lists every resource in the run, in order. `loaded` resources are committed and stay loaded, with their row counts and the run's `loadId`. The `failed` resource was rolled back. `skipped` resources did not start. `error.cause` is the underlying `ExtractError`, `DataError`, `DestinationError`, `StateError` or `CancelledError`, and each of those carries the same `kind`, `retryable` and `hint`. Aborting the run's `signal` also rejects with a `RunError`: the resource in progress is `failed` and rolled back.
+`error.resources` lists every resource in the run, in order. `loaded` resources are committed and stay loaded, with their row counts and the run's `loadId`. The `failed` resource was rolled back. `skipped` resources did not start. `error.cause` is the underlying `ExtractError`, `DataError`, `DestinationError`, `StateError` or `CancelledError`, and each of those carries the same `kind`, `retryable` and `hint`. Aborting the run's `signal` also rejects with a `RunError`: the resource in progress is `failed` and rolled back. If the destination was already committing that resource, the commit finishes, and the next run continues from it.
 
 | `kind`       | Meaning                                                                                                                                                                                                                    | `retryable` |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |

@@ -13,7 +13,7 @@ Paths below are relative to the repo root. Run everything from the repo root.
 
 | Piece                                        | What it does                                                                                                                                                                                                                                  |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`, `check`, `wait-blocked`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
+| `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`, `check`, `wait-blocked`, `drop-idle`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
 | `verify/checks.ts`                  | The expected end state of every journey step, as code. `check <journey>/<step>` runs these against the database and the step's logs.                                                                                                          |
 | `verify/checker.ts`                 | The check primitives (`Checker`): rows and distinct ids, load ids, cursor, state resources, exit codes, the cancelled outcome.                                                                                                                |
 | `verify/report.ts`                  | Parses run logs (`result`, `run-error`, `progress`) and the stored state into typed values for the checks.                                                                                                                                   |
@@ -102,6 +102,8 @@ node verify/pipeline.ts check <journey>/<step> --evidence DIR (--sqlite FILE | -
 # reads DIR/<journey>-<step>.run.log (with an appended "exit-status N" line) and .server.log, writes .dump.json, prints PASS/FAIL lines
 node verify/pipeline.ts wait-blocked --postgres URL
 # returns once some session in the database waits on a lock (30s limit)
+node verify/pipeline.ts drop-idle --postgres URL
+# ends every idle-in-transaction backend in the database; exits 0 only when it ended exactly one
 ```
 
 Start `serve` in the background, read the URL from its `listening` line, and kill the server PID you started when done. Wait for log lines (`listening`, `hanging`) rather than sleeping for a fixed time.

@@ -6,7 +6,7 @@ Two runs of one pipeline can overlap, for example a cron job that starts before 
 
 - `overlap-merge` a run that writes only `customers` after another run committed `orders` keeps the `orders` cursor.
 - `overlap-lock` a run that reaches a resource another run holds waits, then sees that run's cursor and loads nothing twice.
-- `overlap-fresh` two first runs that start together on an empty database load each record once. Both connect and succeed. On SQLite the one that finds the file locked, even at `connect`, waits for the other.
+- `overlap-fresh` two first runs that start together on an empty database load each record once. Both connect and succeed. On SQLite `connect` runs no SQL, so the one that finds the file locked waits for the other at its first write.
 
 ## How to get to it (user POV)
 

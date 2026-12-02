@@ -1,6 +1,7 @@
 import { createPipeline, defineResource, RunError } from "@datatap/core";
 import { createServer } from "node:net";
 import { DatabaseError, Pool } from "pg";
+import type { PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vite-plus/test";
 
 import { postgres } from "./postgres.ts";
@@ -199,6 +200,29 @@ describe("postgres failure kinds", () => {
       expect(error.cause.cause).toMatchObject({ code: "57P01" });
       expect(own.totalCount).toBe(0);
       await expect(createPipeline({ name, destination }).run(rows)).resolves.toBeDefined();
+    } finally {
+      await own.end();
+    }
+  });
+
+  it("returns the client to the caller's pool without the error listener it added", async () => {
+    const own = new Pool({ connectionString: databaseUrl, max: 1 });
+    const clients = new Set<PoolClient>();
+
+    own.on("acquire", (client) => {
+      clients.add(client);
+    });
+
+    try {
+      const pipeline = createPipeline({
+        name: "listeners",
+        destination: postgres({ pool: own, schema: freshSchema() }),
+      });
+
+      await pipeline.run(rows);
+      await pipeline.run(rows);
+
+      expect([...clients].map((client) => client.listenerCount("error"))).toStrictEqual([1]);
     } finally {
       await own.end();
     }

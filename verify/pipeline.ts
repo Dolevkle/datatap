@@ -7,11 +7,11 @@ import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Pool } from "pg";
 
 import { checkStep } from "./checks.ts";
+import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
 import { customers, order, START } from "./shop.fixture.ts";
 import { parseState } from "./report.ts";
 import type { Snapshot, StoredState, TableStats } from "./report.ts";
@@ -435,36 +435,6 @@ const check = async (step: string | undefined) => {
   process.exitCode = results.every((result) => result.pass) ? 0 : 1;
 };
 
-const waitBlocked = async () => {
-  if (options.postgres === undefined) {
-    console.error("Pass --postgres <url>");
-    process.exit(2);
-  }
-
-  const pool = new Pool({ connectionString: options.postgres });
-  const deadline = Date.now() + 30_000;
-
-  try {
-    while (Date.now() < deadline) {
-      const { rows } = await pool.query<{ readonly waiting: number }>(
-        "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()",
-      );
-
-      if ((rows[0]?.waiting ?? 0) > 0) {
-        console.log("blocked: a session is waiting on a lock");
-        return;
-      }
-
-      await delay(100);
-    }
-
-    console.error("no session waited on a lock within 30s");
-    process.exitCode = 1;
-  } finally {
-    await pool.end();
-  }
-};
-
 const command = positionals[0];
 
 if (command === "serve") {
@@ -476,8 +446,12 @@ if (command === "serve") {
 } else if (command === "check") {
   await check(positionals[1]);
 } else if (command === "wait-blocked") {
-  await waitBlocked();
+  await waitBlocked(options.postgres);
+} else if (command === "drop-idle") {
+  await dropIdleTransactions(options.postgres);
 } else {
-  console.error("Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked [options]");
+  console.error(
+    "Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked|drop-idle [options]",
+  );
   process.exitCode = 2;
 }

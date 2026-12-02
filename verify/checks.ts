@@ -329,6 +329,26 @@ const refusedConnection: Step = (check) => {
   check.equal("state", check.state, "missing");
 };
 
+const droppedConnection: Step = (check) => {
+  const run = check.run("run");
+
+  check.equal(
+    "dropped-connections",
+    check.server("drop").at(0),
+    "dropped 1 idle-in-transaction connection(s)",
+  );
+  check.failed("run", run, {
+    kind: "transient",
+    retryable: true,
+    hintIncludes: "server is running",
+    outcomes: ["customers:loaded:5", "orders:failed"],
+  });
+  check.rows("customers", 5);
+  check.loadIds("customers", [run.loadId]);
+  check.missing("orders");
+  check.stateResources(["customers"]);
+};
+
 const STEPS = new Map<string, Step>([
   ["crash/kill", crashKill],
   ["crash/rerun", crashRerun],
@@ -354,6 +374,7 @@ const STEPS = new Map<string, Step>([
   ["destination-failure/settle", settle],
   ["destination-failure/auth", badPassword],
   ["destination-failure/refused", refusedConnection],
+  ["destination-failure/dropped", droppedConnection],
   ["destination-failure/recover", failureRecover],
 ]);
 

@@ -314,6 +314,14 @@ journey_destination_failure() {
     refused_url="$(echo "$postgres_url" | sed 's#@\([^:/]*\):[0-9]*/#@\1:1/#')"
     failing_destination_run auth "$bad_password_url"
     failing_destination_run refused "$refused_url"
+    serve destination-failure-dropped.server --hang-on-page 4
+    run_later destination-failure-dropped.run "$api"
+    wait_for "$evidence/destination-failure-dropped.server.log" '^hanging /orders' "$run_pid" || true
+    node "$harness" drop-idle --postgres "$postgres_url" >"$evidence/destination-failure-dropped.drop.log" 2>&1 || true
+    release "$api"
+    finish "$run_pid" destination-failure-dropped.run
+    stop "$server_pid"
+    check destination-failure/dropped
     plain_step destination-failure recover
   fi
 }
