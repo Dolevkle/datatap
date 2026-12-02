@@ -1,5 +1,5 @@
 import { createPipeline, defineResource } from "@datatap/core";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -197,5 +197,18 @@ describe("sqlite destination with a file path", () => {
 
     expect(plain(file.prepare("SELECT id FROM rows").all())).toStrictEqual([{ id: 1 }, { id: 1 }]);
     file.close();
+  });
+
+  it("closes its connection so a write-ahead log is cleaned up", async () => {
+    const path = join(directory, "wal.db");
+    const wal = new DatabaseSync(path);
+    wal.exec("PRAGMA journal_mode = WAL");
+    wal.close();
+
+    await createPipeline({ name: "wal", destination: sqlite({ path }) }).run(
+      defineResource({ name: "rows", load: () => [{ id: 1 }] }),
+    );
+
+    expect(existsSync(`${path}-wal`)).toBe(false);
   });
 });

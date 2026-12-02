@@ -1,5 +1,5 @@
 import { defineResource, defineSource } from "@datatap/core";
-import type { IncrementalValue, Resource, Source, WriteOptions } from "@datatap/core";
+import type { IncrementalValue, Resource, Source } from "@datatap/core";
 import { Ref, Stream } from "effect";
 
 import { RestClient } from "./client.ts";
@@ -75,11 +75,6 @@ const resolveEndpoint = (
   };
 };
 
-const writeOptionsOf = (resource: RestResourceOptions): WriteOptions =>
-  resource.write === "merge"
-    ? { write: "merge", primaryKey: resource.primaryKey }
-    : { write: resource.write, primaryKey: resource.primaryKey };
-
 export const restApi = (options: RestApiOptions): Source => {
   validateClient(options.client);
 
@@ -87,16 +82,7 @@ export const restApi = (options: RestApiOptions): Source => {
 
   const toResource = (resource: RestResourceOptions): Resource =>
     defineResource({
-      ...writeOptionsOf(resource),
-      name: resource.name,
-      tableName: resource.tableName,
-      incremental:
-        resource.incremental === undefined
-          ? undefined
-          : {
-              field: resource.incremental.field,
-              start: resource.incremental.start,
-            },
+      ...resource,
       load: ({ lastValue, signal, setEstimatedTotal }) =>
         Stream.toAsyncIterable(
           streamRecords(

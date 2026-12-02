@@ -10,7 +10,7 @@ import type { ClientOptions } from "./types.ts";
 export interface RestRequest {
   readonly url: URL;
   readonly headers: Headers;
-  readonly signal: AbortSignal | undefined;
+  readonly signal: AbortSignal;
 }
 
 export interface RestResponse {
@@ -40,7 +40,7 @@ const excerptOf = (response: Response) =>
   );
 
 const isRetryable = (request: RestRequest) => (error: FetchError) =>
-  request.signal?.aborted !== true && isRetryableKind(error.kind);
+  !request.signal.aborted && isRetryableKind(error.kind);
 
 export class RestClient extends Context.Service<
   RestClient,
@@ -56,14 +56,9 @@ export class RestClient extends Context.Service<
         maxDelayMs: options.retry?.maxDelayMs ?? DEFAULT_RETRY.maxDelayMs,
       };
       const maxDelay = Duration.millis(retry.maxDelayMs);
-      const interval =
-        options.requestsPerSecond === undefined ? undefined : 1000 / options.requestsPerSecond;
+      const interval = 1000 / (options.requestsPerSecond ?? Number.POSITIVE_INFINITY);
 
       const throttle = Effect.fnUntraced(function* () {
-        if (interval === undefined) {
-          return;
-        }
-
         const now = yield* Clock.currentTimeMillis;
         const wait = yield* Ref.modify(nextAllowedAt, (at) => {
           const slot = nextSlot(at, now, interval);
@@ -104,9 +99,7 @@ export class RestClient extends Context.Service<
               fetchImpl(target.url, {
                 headers: target.headers,
                 redirect: "manual",
-                signal: AbortSignal.any(
-                  request.signal === undefined ? [interrupt] : [interrupt, request.signal],
-                ),
+                signal: AbortSignal.any([interrupt, request.signal]),
               }),
             catch: (cause) =>
               new RequestError({

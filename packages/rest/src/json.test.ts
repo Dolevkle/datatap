@@ -35,6 +35,7 @@ describe("selectRecords", () => {
       kind: "records",
       records: [{ id: 2 }],
     });
+    expect(selectRecords({}, "data")).toStrictEqual({ kind: "records", records: [] });
     expect(selectRecords({ data: null }, "data")).toStrictEqual({ kind: "records", records: [] });
     expect(selectRecords({ data: { id: 3 } }, "data")).toStrictEqual({
       kind: "records",

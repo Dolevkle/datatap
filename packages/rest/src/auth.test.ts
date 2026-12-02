@@ -91,6 +91,24 @@ describe("authorize", () => {
     );
   });
 
+  it("keeps a header named like the query API key, and a query named like the header API key, on another origin", () => {
+    const query = authorize(
+      { type: "api-key", name: "key", value: "k", location: "query" },
+      origin,
+      new URL("https://cdn.other.com/page2"),
+      new Headers({ key: "user" }),
+    );
+    const header = authorize(
+      { type: "api-key", name: "x-api-key", value: "k" },
+      origin,
+      new URL("https://cdn.other.com/page2?x-api-key=1"),
+      new Headers(),
+    );
+
+    expect(query.headers.get("key")).toBe("user");
+    expect(header.url.search).toBe("?x-api-key=1");
+  });
+
   it("leaves the original URL and headers untouched", () => {
     const headers = new Headers();
 
