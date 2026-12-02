@@ -216,4 +216,29 @@ describe("postgres destination", () => {
 
     expect(await select(`SELECT id FROM "${schema}".rows`)).toStrictEqual([{ id: "1" }]);
   });
+
+  it("rolls back on a pool you pass in before the connection is reused", async () => {
+    const schema = freshSchema();
+    const single = new Pool({ connectionString: databaseUrl, max: 1 });
+
+    await expect(
+      createPipeline({ name: "single", destination: postgres({ pool: single, schema }) }).run(
+        defineResource({
+          name: "broken",
+          async *load() {
+            yield { id: 1 };
+            throw new Error("upstream timeout");
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({ _tag: "RunError" });
+
+    const tables = await single.query(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_name = 'broken'",
+      [schema],
+    );
+    await single.end();
+
+    expect(tables.rows).toStrictEqual([]);
+  });
 });
