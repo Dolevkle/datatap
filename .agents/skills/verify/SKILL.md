@@ -70,10 +70,11 @@ Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `
 | `failure`            | `fail`, `recover`      | Orders page 3 answers 503 after one batch was written; then a clean run.                                                               |
 | `schema`             | `first`, `replace`, `full-refresh` | Inferred columns and types; a second run (replace empties `customers`); `--full-refresh`.                                 |
 | `overlap-subset`     | `race`, `settle`       | Run B (`--only customers`) waits on `/customers` while run A loads everything; then B finishes. A must not lose its `orders` cursor.   |
-| `overlap-locked`     | `race`, `settle`       | Run B holds the `orders` transaction (page 4 hangs) while run A reaches `orders`; B is released once A waits on a lock.                |
+| `overlap-locked`     | `race`, `settle`       | Run B holds the `orders` transaction (page 4 hangs) while run A reaches `orders`; B is released once A waits on a lock (SQLite: once A has fetched `customers`). |
 | `overlap-concurrent` | `race`, `settle`       | Two full runs start together on a fresh database.                                                                                      |
 | `cancel`             | `abort`, `rerun`       | `SIGTERM` while orders page 4 hangs, after one batch was written; then a clean rerun.                                                   |
-| `cancel-lock`        | `race`, `settle`       | Run B holds the `orders` lock (page 4 hangs); run A waits on it (Postgres) and gets `SIGTERM`; then B is released.                      |
+| `cancel-lock`        | `race`, `settle`       | Run B holds the `orders` lock (page 4 hangs); run A waits on it and gets `SIGTERM`; then B is released.                                 |
+| `destination-failure` | SQLite: `race`, `settle`. Postgres: `auth`, `refused`, `recover` | SQLite: run A times out (`--busy-timeout-ms 300`) on B's write lock. Postgres: a run with a wrong password, then one against a closed port. |
 
 After each step, `journeys.sh` runs `check <journey>/<step>`, which prints one line per check and exits 1 on any FAIL:
 
@@ -84,7 +85,7 @@ FAIL incremental/touch.outcomes: expected ["customers:loaded:5","orders:loaded:3
 
 The checks cover, per step: the run's exit code and message; the outcome list from `result` or `run-error` (`resource:status:rowCount`); `retryable`; the `/orders` requests the server logged (page, `since=`, rows served); stored rows and distinct ids per table (duplicates); the distinct `_datatap_load_id` values (which runs wrote rows); the stored cursor and boundary, and that the cursor equals the newest stored row; which resources have state; whether a cancelled run finished before the hanging page was released; the columns and write modes in the stored schema; and, on SQLite, that timestamps are stored as UTC text with six fraction digits. [`verify/checks.ts`](../../../verify/checks.ts) holds every expected value.
 
-On SQLite, a second writer fails at once with `database is locked` (no busy timeout). The overlap checks accept that outcome on SQLite only, and still require no duplicates, a cursor that matches the stored rows, and a clean `settle` run. On Postgres, every overlapping run must exit 0.
+On SQLite, a second writer waits for the write lock for `busyTimeoutMs` (5000 by default). The overlap journeys use that: every overlapping run must exit 0 on both destinations, with no duplicates, a cursor that matches the stored rows, and a clean `settle` run. `destination-failure` checks the failure `kind`, `retryable` and `hint` that a destination reports.
 
 To drive the pieces by hand, for a scenario the journeys do not cover:
 
@@ -92,8 +93,8 @@ To drive the pieces by hand, for a scenario the journeys do not cover:
 node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang-on-page N] [--hang-customers] [--fail-on-page N] [--touch K]
 # prints: listening http://127.0.0.1:<port>; then one line per request: served|hanging|failing /orders page=N since=...
 # GET /release answers every hanging request and stops hanging.
-node verify/pipeline.ts run --api <url> (--sqlite FILE | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE]
-# prints: progress {...} per event, then result {...} or run-error {...} (exit code 1)
+node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE]
+# prints: progress {...} per event, then result {...} or run-error {...} with message, kind, retryable and hint (exit code 1)
 # SIGTERM aborts the run's signal, as an app would; SIGKILL is a crash
 node verify/pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])
 # prints the snapshot as JSON: tables (rows, distinctIds, loadIds, maxCursor), refunded ids, sample, parsed state
