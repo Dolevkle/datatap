@@ -3,8 +3,8 @@ import { Clock, Effect, Random } from "effect";
 import type { PipelineError } from "../run-error.ts";
 import type { LoadedResource, ResourceOutcome } from "../outcomes.ts";
 import type { Resource } from "../resource.ts";
-import { whenAborted } from "../abort.ts";
-import { CancelledError, RunError } from "../run-error.ts";
+import { whenCancelled } from "../abort.ts";
+import { RunError } from "../run-error.ts";
 import { DestinationClient } from "./client.ts";
 import { decodeState, loadResource } from "./load.ts";
 import type { LoadContext } from "./load.ts";
@@ -45,23 +45,16 @@ export const makeLoadId = Effect.gen(function* () {
   return `${millis.toString(36)}${suffix.toString(36).padStart(4, "0")}`;
 });
 
-const whenCancelled = (pipeline: string, signal: AbortSignal | undefined) =>
-  whenAborted(
-    signal,
-    () => new CancelledError({ pipeline, message: `Pipeline "${pipeline}" was cancelled.` }),
-  );
-
 export const runPipeline = Effect.fn("runPipeline")(function* (
   context: LoadContext,
   resources: ReadonlyArray<Resource>,
-  signal: AbortSignal | undefined,
 ) {
   yield* Effect.annotateCurrentSpan({ pipeline: context.pipeline, loadId: context.loadId });
 
   const client = yield* DestinationClient;
   const progress = yield* Progress;
   const loaded: Array<LoadedResource> = [];
-  const cancelled = whenCancelled(context.pipeline, signal);
+  const cancelled = whenCancelled(context.pipeline, context.signal);
   const failRun = (failedAt: number | undefined) => (error: PipelineError) =>
     runFailed(context, resources, loaded, error, failedAt);
   const stored = yield* client
@@ -72,8 +65,11 @@ export const runPipeline = Effect.fn("runPipeline")(function* (
   );
 
   for (const [index, resource] of resources.entries()) {
+    if (context.signal.aborted) {
+      return yield* cancelled.pipe(Effect.mapError(failRun(undefined)));
+    }
+
     const outcome = yield* loadResource(context, state, resource).pipe(
-      Effect.raceFirst(cancelled),
       Effect.tapError((error) =>
         progress.report({ kind: "resource-failed", resource: resource.name, error }),
       ),

@@ -7,7 +7,7 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock"
+ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
@@ -210,7 +210,7 @@ journey_overlap_locked() {
   if [ -n "$postgres_url" ]; then
     node "$harness" wait-blocked --postgres "$postgres_url" >"$evidence/overlap-locked-race.blocked.log" 2>&1 || true
   else
-    wait_for "$evidence/overlap-locked-race.run-a.log" '^result \|^run-error ' "$waiting_pid" || true
+    wait_for "$evidence/overlap-locked-race.server-a.log" '^served /customers' "$waiting_pid" || true
   fi
   release "$api_b"
   finish "$holder_pid" overlap-locked-race.run-b
@@ -264,14 +264,16 @@ journey_cancel_lock() {
   holder_pid=$run_pid
   wait_for "$evidence/cancel-lock-race.server-b.log" '^hanging /orders' "$holder_pid" || true
   serve cancel-lock-race.server-a
-  run_later cancel-lock-race.run-a "$api"
-  waiting_pid=$run_pid
   if [ -n "$postgres_url" ]; then
+    run_later cancel-lock-race.run-a "$api"
+    waiting_pid=$run_pid
     node "$harness" wait-blocked --postgres "$postgres_url" >"$evidence/cancel-lock-race.blocked.log" 2>&1 || true
-    stop_run "$waiting_pid" cancel-lock-race.run-a cancel-lock-race.release
   else
-    wait_for "$evidence/cancel-lock-race.run-a.log" '^result \|^run-error ' "$waiting_pid" || true
+    run_later cancel-lock-race.run-a "$api" --busy-timeout-ms 60000
+    waiting_pid=$run_pid
+    wait_for "$evidence/cancel-lock-race.server-a.log" '^served /customers' "$waiting_pid" || true
   fi
+  stop_run "$waiting_pid" cancel-lock-race.run-a cancel-lock-race.release
   release "$api_b"
   finish "$holder_pid" cancel-lock-race.run-b
   finish "$waiting_pid" cancel-lock-race.run-a
@@ -279,6 +281,75 @@ journey_cancel_lock() {
   stop "$server_b"
   check cancel-lock/race
   plain_step cancel-lock settle
+}
+
+journey_cancel_commit() {
+  plain_step cancel-commit seed
+  holder_log="$evidence/cancel-commit-race.holder.log"
+  # shellcheck disable=SC2086
+  node "$harness" hold-commits $target >"$holder_log" 2>&1 &
+  holder_pid=$!
+  pids="$pids $holder_pid"
+  wait_for "$holder_log" '^holding commits' "$holder_pid" || true
+  serve cancel-commit-race.server
+  if [ -n "$postgres_url" ]; then
+    run_later cancel-commit-race.run "$api"
+    node "$harness" wait-blocked --postgres "$postgres_url" >"$evidence/cancel-commit-race.blocked.log" 2>&1 || true
+    kill -TERM "$run_pid" 2>/dev/null || true
+    wait_for "$evidence/cancel-commit-race.run.log" '^cancel-requested' "$run_pid" || true
+  else
+    run_later cancel-commit-race.run "$api" --busy-timeout-ms 60000
+    wait_for "$evidence/cancel-commit-race.run.log" '"kind":"batch-loaded","resource":"customers"' "$run_pid" || true
+    stop_run "$run_pid" cancel-commit-race.run cancel-commit-race.release
+  fi
+  stop "$holder_pid"
+  finish "$run_pid" cancel-commit-race.run
+  stop "$server_pid"
+  check cancel-commit/race
+  plain_step cancel-commit settle
+}
+
+failing_destination_run() {
+  serve "destination-failure-$1.server"
+  good_target="$target"
+  target="--postgres $2 --schema ${schema_prefix}_destination_failure"
+  run_now "destination-failure-$1.run" "$api"
+  target="$good_target"
+  stop "$server_pid"
+  check "destination-failure/$1"
+}
+
+journey_destination_failure() {
+  if [ -n "$sqlite_base" ]; then
+    serve destination-failure-race.server-b --hang-on-page 4
+    server_b=$server_pid
+    api_b=$api
+    run_later destination-failure-race.run-b "$api_b"
+    holder_pid=$run_pid
+    wait_for "$evidence/destination-failure-race.server-b.log" '^hanging /orders' "$holder_pid" || true
+    serve destination-failure-race.server-a
+    run_now destination-failure-race.run-a "$api" --busy-timeout-ms 300
+    release "$api_b"
+    finish "$holder_pid" destination-failure-race.run-b
+    stop "$server_pid"
+    stop "$server_b"
+    check destination-failure/race
+    plain_step destination-failure settle
+  else
+    bad_password_url="$(echo "$postgres_url" | sed 's#^\(postgres://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
+    refused_url="$(echo "$postgres_url" | sed 's#@\([^:/]*\):[0-9]*/#@\1:1/#')"
+    failing_destination_run auth "$bad_password_url"
+    failing_destination_run refused "$refused_url"
+    serve destination-failure-dropped.server --hang-on-page 4
+    run_later destination-failure-dropped.run "$api"
+    wait_for "$evidence/destination-failure-dropped.server.log" '^hanging /orders' "$run_pid" || true
+    node "$harness" drop-idle --postgres "$postgres_url" >"$evidence/destination-failure-dropped.drop.log" 2>&1 || true
+    release "$api"
+    finish "$run_pid" destination-failure-dropped.run
+    stop "$server_pid"
+    check destination-failure/dropped
+    plain_step destination-failure recover
+  fi
 }
 
 for journey in $journeys; do

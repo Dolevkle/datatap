@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import type { FailureClassification } from "./failure.ts";
 import { DriverError, attempt, attemptPromise, fromEffect } from "./internal.ts";
 import type { EffectConnection, EffectTransaction } from "./internal.ts";
+
+const transient = (): FailureClassification => ({ kind: "transient" });
 
 const transactionOver = (overrides: Partial<EffectTransaction>): EffectTransaction => ({
   lockResource: () => Effect.void,
@@ -75,6 +78,11 @@ describe("fromEffect", () => {
     await expect(destination.connect()).rejects.toBe(cause);
     expect(destination.name).toBe("driver");
     expect(closed).toStrictEqual(["connect scope"]);
+  });
+
+  it("puts the classify function on the destination it returns", () => {
+    expect(fromEffect("driver", Effect.never, transient).classify).toBe(transient);
+    expect(fromEffect("driver", Effect.never).classify).toBeUndefined();
   });
 
   it("closes the scope when the connection closes", async () => {
@@ -155,10 +163,10 @@ describe("fromEffect", () => {
     await transaction.insert(table, [{ id: 1 }]);
     await transaction.upsert(table, [{ id: 2 }]);
     await transaction.writeState("p", "{}");
-    await transaction.commit();
+    await transaction.commit(signal);
     await transaction.rollback();
 
-    expect(await connection.readState("p")).toBe("state of p");
+    expect(await connection.readState("p", signal)).toBe("state of p");
     expect(await transaction.readState("p")).toBe("inside p");
     expect(seen).toStrictEqual([
       ["lockResource", scope],
@@ -171,34 +179,69 @@ describe("fromEffect", () => {
     ]);
   });
 
-  it.each(["lockResource", "lockState"] as const)(
-    "stops waiting in %s when the signal aborts",
-    async (operation) => {
-      const reason = new Error("run cancelled");
-      const controller = new AbortController();
-      const connection = await fromEffect(
-        "driver",
-        Effect.succeed(
-          connectionOver(
-            transactionOver({
-              lockResource: () => Effect.never,
-              lockState: () => Effect.never,
-            }),
-          ),
+  it.each([
+    ["lockResource", "for a lock"],
+    ["lockState", "for a lock"],
+    ["commit", "to commit"],
+    ["readState", "to read state"],
+  ] as const)("stops waiting in %s when the signal aborts", async (operation, waitingFor) => {
+    const reason = new Error("run cancelled");
+    const controller = new AbortController();
+    const connection = await fromEffect(
+      "driver",
+      Effect.succeed({
+        ...connectionOver(
+          transactionOver({
+            lockResource: () => Effect.never,
+            lockState: () => Effect.never,
+            commit: Effect.interruptible(Effect.never),
+          }),
         ),
-      ).connect();
-      const transaction = await connection.begin();
-      const waiting =
-        operation === "lockResource"
-          ? transaction.lockResource({ pipeline: "p", resource: "r" }, controller.signal)
-          : transaction.lockState("p", controller.signal);
+        readState: () => Effect.never,
+      }),
+    ).connect();
+    const transaction = await connection.begin();
+    const waiting = {
+      lockResource: () =>
+        transaction.lockResource({ pipeline: "p", resource: "r" }, controller.signal),
+      lockState: () => transaction.lockState("p", controller.signal),
+      commit: () => transaction.commit(controller.signal),
+      readState: () => connection.readState("p", controller.signal),
+    }[operation]();
 
-      controller.abort(reason);
+    controller.abort(reason);
 
-      await expect(waiting).rejects.toMatchObject({
-        message: "Cancelled while waiting for a lock.",
-        cause: reason,
-      });
-    },
-  );
+    await expect(waiting).rejects.toMatchObject({
+      message: `Cancelled while waiting ${waitingFor}.`,
+      cause: reason,
+    });
+  });
+
+  it("finishes a commit the signal fires during unless the commit marks its wait interruptible", async () => {
+    const controller = new AbortController();
+    const sent = Promise.withResolvers<void>();
+    const committed: Array<string> = [];
+    const connection = await fromEffect(
+      "driver",
+      Effect.succeed(
+        connectionOver(
+          transactionOver({
+            commit: attemptPromise(async () => {
+              sent.resolve();
+              await Promise.resolve();
+              committed.push("COMMIT");
+            }),
+          }),
+        ),
+      ),
+    ).connect();
+    const transaction = await connection.begin();
+    const committing = transaction.commit(controller.signal);
+
+    await sent.promise;
+    controller.abort(new Error("run cancelled"));
+
+    await expect(committing).resolves.toBeUndefined();
+    expect(committed).toStrictEqual(["COMMIT"]);
+  });
 });

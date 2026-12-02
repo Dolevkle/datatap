@@ -20,6 +20,7 @@ export interface LoadContext {
   readonly loadId: string;
   readonly batchSize: number;
   readonly fullRefresh: boolean;
+  readonly signal: AbortSignal;
 }
 
 interface LoadTotals {
@@ -201,7 +202,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
 
   yield* progress.report({ kind: "resource-started", resource: resource.name });
 
-  const outcome = yield* client.transaction(loadInTransaction);
+  const outcome = yield* client.transaction(context, loadInTransaction);
 
   yield* progress.report({
     kind: "resource-finished",

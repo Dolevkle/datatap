@@ -55,15 +55,17 @@ export const createPipeline = (options: PipelineOptions): Pipeline => {
     run: (target, runOptions) => {
       const resources = resourcesOf(target);
       const services = Layer.mergeAll(destination, Progress.layer(runOptions?.onProgress));
+      const signal = runOptions?.signal ?? new AbortController().signal;
       const program = Effect.gen(function* () {
         const context = {
           pipeline: options.name,
           loadId: yield* makeLoadId,
           batchSize,
           fullRefresh: runOptions?.fullRefresh ?? false,
+          signal,
         };
 
-        return yield* runPipeline(context, resources, runOptions?.signal).pipe(
+        return yield* runPipeline(context, resources).pipe(
           Effect.provide(services),
           Effect.mapError((error) =>
             error._tag === "RunError" ? error : runFailed(context, resources, [], error, undefined),

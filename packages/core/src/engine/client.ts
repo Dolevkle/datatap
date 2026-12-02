@@ -1,4 +1,5 @@
 import { Context, Effect, Exit, Layer } from "effect";
+import { constVoid } from "effect/Function";
 
 import type {
   Destination,
@@ -7,26 +8,63 @@ import type {
   Row,
   SchemaChange,
 } from "../destination.ts";
+import { whenCancelled } from "../abort.ts";
 import { DestinationError } from "../errors.ts";
 import { classifyCause, describeCause } from "../failure.ts";
+import type { FailureClassification } from "../failure.ts";
+import type { CancelledError } from "../run-error.ts";
 import type { TableSchema } from "../schema/types.ts";
+
+const untilSettled = <A>(run: (signal: AbortSignal) => Promise<A>) =>
+  Effect.callback<A, unknown>((resume, signal) => {
+    const pending = new Promise<A>((resolve) => {
+      resolve(run(signal));
+    });
+
+    pending.then(
+      (value) => {
+        resume(Effect.succeed(value));
+      },
+      (error: unknown) => {
+        resume(Effect.fail(error));
+      },
+    );
+
+    return Effect.promise(() => pending.then(constVoid, constVoid));
+  });
+
+const destinationError = (destination: Destination, operation: string, cause: unknown) => {
+  const classified = (classification: FailureClassification) =>
+    new DestinationError({
+      destination: destination.name,
+      operation,
+      message: `${destination.name} failed to ${operation}: ${describeCause(cause)}`,
+      ...classification,
+      cause,
+    });
+
+  return Effect.try({
+    try: () => classified(destination.classify?.(cause) ?? classifyCause(cause)),
+    catch: describeCause,
+  }).pipe(
+    Effect.tapError((reason) =>
+      Effect.logWarning("classify threw; the default classification applies", reason),
+    ),
+    Effect.orElseSucceed(() => classified(classifyCause(cause))),
+  );
+};
 
 const callDestination = <A>(
   destination: Destination,
   operation: string,
   run: (signal: AbortSignal) => Promise<A>,
 ) =>
-  Effect.tryPromise({
-    try: run,
-    catch: (cause) =>
-      new DestinationError({
-        destination: destination.name,
-        operation,
-        message: `${destination.name} failed to ${operation}: ${describeCause(cause)}`,
-        ...classifyCause(cause),
-        cause,
-      }),
-  }).pipe(Effect.withSpan(`DestinationClient.${operation}`));
+  untilSettled(run).pipe(
+    Effect.catch((error) =>
+      Effect.flatMap(destinationError(destination, operation, error), Effect.fail),
+    ),
+    Effect.withSpan(`DestinationClient.${operation}`),
+  );
 
 export interface TransactionClient {
   readonly lockResource: (scope: ResourceScope) => Effect.Effect<void, DestinationError>;
@@ -47,13 +85,19 @@ export interface TransactionClient {
   readonly writeState: (pipeline: string, state: string) => Effect.Effect<void, DestinationError>;
 }
 
+interface CancellableRun {
+  readonly pipeline: string;
+  readonly signal: AbortSignal;
+}
+
 export class DestinationClient extends Context.Service<
   DestinationClient,
   {
     readonly readState: (pipeline: string) => Effect.Effect<string | undefined, DestinationError>;
     readonly transaction: <A, E, R>(
+      run: CancellableRun,
       work: (transaction: TransactionClient) => Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A, E | DestinationError, R>;
+    ) => Effect.Effect<A, E | DestinationError | CancelledError, R>;
   }
 >()("@datatap/core/engine/DestinationClient") {
   static readonly layer = (destination: Destination) =>
@@ -96,13 +140,24 @@ export class DestinationClient extends Context.Service<
         });
 
         const transaction = <A, E, R>(
+          run: CancellableRun,
           work: (client: TransactionClient) => Effect.Effect<A, E, R>,
-        ) =>
-          Effect.acquireUseRelease(
+        ) => {
+          const cancelled = whenCancelled(run.pipeline, run.signal);
+          const commit = (open: DestinationTransaction) =>
+            callDestination(destination, "commit", () => open.commit(run.signal)).pipe(
+              Effect.catchIf(
+                () => run.signal.aborted,
+                () => cancelled,
+              ),
+            );
+
+          return Effect.acquireUseRelease(
             callDestination(destination, "begin a transaction", () => connection.begin()),
             (open) =>
               work(wrap(open)).pipe(
-                Effect.tap(() => callDestination(destination, "commit", () => open.commit())),
+                Effect.raceFirst(cancelled),
+                Effect.tap(() => commit(open)),
               ),
             (open, exit) =>
               Exit.isSuccess(exit)
@@ -114,10 +169,13 @@ export class DestinationClient extends Context.Service<
                     }),
                   ),
           );
+        };
 
         return DestinationClient.of({
           readState: (pipeline) =>
-            callDestination(destination, "read state", () => connection.readState(pipeline)),
+            callDestination(destination, "read state", (signal) =>
+              connection.readState(pipeline, signal),
+            ),
           transaction,
         });
       }),

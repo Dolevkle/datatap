@@ -7,18 +7,17 @@ import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Pool } from "pg";
 
 import { checkStep } from "./checks.ts";
+import { holdCommits } from "./hold-commits.ts";
+import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
+import { customers, order, START } from "./shop.fixture.ts";
 import { parseState } from "./report.ts";
 import type { Snapshot, StoredState, TableStats } from "./report.ts";
 
 const PIPELINE = "verify";
-const START = Date.parse("2026-01-01T00:00:00Z");
-const TOUCHED_START = Date.parse("2026-06-01T00:00:00Z");
-const MINUTE = 60_000;
 const TABLES = ["customers", "orders"];
 
 const { positionals, values: options } = parseArgs({
@@ -33,6 +32,7 @@ const { positionals, values: options } = parseArgs({
     touch: { type: "string", default: "0" },
     api: { type: "string" },
     sqlite: { type: "string" },
+    "busy-timeout-ms": { type: "string" },
     postgres: { type: "string" },
     schema: { type: "string", default: "verify" },
     "batch-size": { type: "string", default: "50" },
@@ -52,28 +52,6 @@ const integer = (name: string, value: string | undefined) => {
 
   return parsed;
 };
-
-const order = (id: number, touched: number) => {
-  const isTouched = id <= touched;
-  const updatedAt = isTouched
-    ? TOUCHED_START + id * MINUTE
-    : START + Math.floor((id - 1) / 2) * MINUTE;
-
-  return {
-    id,
-    customer_id: (id % 5) + 1,
-    status: isTouched ? "refunded" : "paid",
-    total_cents: id * 137,
-    items: [{ sku: `sku-${id % 7}`, quantity: (id % 3) + 1 }],
-    updated_at: new Date(updatedAt).toISOString(),
-  };
-};
-
-const customers = [1, 2, 3, 4, 5].map((id) => ({
-  id,
-  name: `Customer ${id}`,
-  address: { city: id % 2 === 0 ? "Haifa" : "Tel Aviv", zip: `${id}0000` },
-}));
 
 const sendJson = (response: ServerResponse, body: unknown, headers: Record<string, string>) => {
   response.writeHead(200, { "content-type": "application/json", ...headers });
@@ -185,7 +163,13 @@ const serve = () => {
 
 const destination = () => {
   if (options.sqlite !== undefined) {
-    return sqlite({ path: options.sqlite });
+    return sqlite({
+      path: options.sqlite,
+      busyTimeoutMs:
+        options["busy-timeout-ms"] === undefined
+          ? undefined
+          : integer("busy-timeout-ms", options["busy-timeout-ms"]),
+    });
   }
 
   if (options.postgres !== undefined) {
@@ -222,7 +206,10 @@ const run = async () => {
   });
 
   const controller = new AbortController();
-  process.once("SIGTERM", () => controller.abort());
+  process.once("SIGTERM", () => {
+    console.log("cancel-requested");
+    controller.abort();
+  });
 
   try {
     const result = await createPipeline({
@@ -242,7 +229,7 @@ const run = async () => {
     }
 
     console.log(
-      `run-error ${JSON.stringify({ message: error.message, retryable: error.retryable, loadId: error.loadId, resources: error.resources })}`,
+      `run-error ${JSON.stringify({ message: error.message, kind: error.kind, retryable: error.retryable, hint: error.hint, loadId: error.loadId, resources: error.resources })}`,
     );
     process.exitCode = 1;
   }
@@ -452,36 +439,6 @@ const check = async (step: string | undefined) => {
   process.exitCode = results.every((result) => result.pass) ? 0 : 1;
 };
 
-const waitBlocked = async () => {
-  if (options.postgres === undefined) {
-    console.error("Pass --postgres <url>");
-    process.exit(2);
-  }
-
-  const pool = new Pool({ connectionString: options.postgres });
-  const deadline = Date.now() + 30_000;
-
-  try {
-    while (Date.now() < deadline) {
-      const { rows } = await pool.query<{ readonly waiting: number }>(
-        "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()",
-      );
-
-      if ((rows[0]?.waiting ?? 0) > 0) {
-        console.log("blocked: a session is waiting on a lock");
-        return;
-      }
-
-      await delay(100);
-    }
-
-    console.error("no session waited on a lock within 30s");
-    process.exitCode = 1;
-  } finally {
-    await pool.end();
-  }
-};
-
 const command = positionals[0];
 
 if (command === "serve") {
@@ -493,8 +450,14 @@ if (command === "serve") {
 } else if (command === "check") {
   await check(positionals[1]);
 } else if (command === "wait-blocked") {
-  await waitBlocked();
+  await waitBlocked(options.postgres);
+} else if (command === "drop-idle") {
+  await dropIdleTransactions(options.postgres);
+} else if (command === "hold-commits") {
+  await holdCommits(options);
 } else {
-  console.error("Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked [options]");
+  console.error(
+    "Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked|drop-idle|hold-commits [options]",
+  );
   process.exitCode = 2;
 }

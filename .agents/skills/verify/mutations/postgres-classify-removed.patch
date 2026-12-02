@@ -1,0 +1,11 @@
+description: Postgres failures are never classified, so every kind is unknown.
+--- a/packages/postgres/src/failures.ts
++++ b/packages/postgres/src/failures.ts
+@@ -61,6 +61,6 @@ export const classifyPostgresError = (error: unknown): FailureClassification | u
+   }
+ 
+   return (
+-    BY_CODE.get(error.code) ?? BY_SQLSTATE_CLASS.get(error.code.slice(0, SQLSTATE_CLASS_LENGTH))
++    undefined
+   );
+ };

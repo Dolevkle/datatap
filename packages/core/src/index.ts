@@ -13,7 +13,7 @@ export { DataError, DestinationError, ExtractError, StateError } from "./errors.
 export { CancelledError, RunError } from "./run-error.ts";
 export type { PipelineError } from "./run-error.ts";
 export { isRetryableKind } from "./failure.ts";
-export type { FailureKind } from "./failure.ts";
+export type { FailureClassification, FailureKind } from "./failure.ts";
 export { memory } from "./memory.ts";
 export type { MemoryDestination } from "./memory.ts";
 export { createPipeline } from "./pipeline.ts";

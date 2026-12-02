@@ -35,6 +35,8 @@ interface RunReport {
   readonly rowCounts: Readonly<Record<string, number>>;
   readonly createdColumns: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly retryable: boolean | undefined;
+  readonly kind: string | undefined;
+  readonly hint: string | undefined;
   readonly message: string | undefined;
   readonly progress: ReadonlyArray<string>;
 }
@@ -152,6 +154,8 @@ export const parseRun = (lines: ReadonlyArray<string>): RunReport => {
     ),
     createdColumns: Object.fromEntries(created),
     retryable: read(isBoolean, error, "retryable"),
+    kind: read(isString, error, "kind"),
+    hint: read(isString, error, "hint"),
     message: read(isString, error, "message"),
     progress: lines.flatMap((line) => {
       if (!line.startsWith("progress ")) {

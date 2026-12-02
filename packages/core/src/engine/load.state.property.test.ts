@@ -26,7 +26,7 @@ const decodeState = Schema.decodeUnknownSync(StateJson);
 
 const storedState = async (destination: MemoryDestination) => {
   const connection = await destination.connect();
-  const raw = await connection.readState(PIPELINE);
+  const raw = await connection.readState(PIPELINE, new AbortController().signal);
 
   await connection.close();
 

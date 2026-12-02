@@ -1,0 +1,14 @@
+description: The SQLite destination never retries a busy database.
+--- a/packages/sqlite/src/busy.ts
++++ b/packages/sqlite/src/busy.ts
+@@ -24,9 +24,4 @@ const waitingFor = (timeoutMs: number) =>
+ export const retryWhileBusy =
+   (timeoutMs: number) =>
+   <A>(operation: Effect.Effect<A, DriverError>) =>
+-    operation.pipe(
+-      Effect.retry({
+-        schedule: waitingFor(timeoutMs),
+-        while: (error) => isBusy(error.cause),
+-      }),
+-    );
++    operation;

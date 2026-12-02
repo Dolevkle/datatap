@@ -193,17 +193,11 @@ const subsetRace: Step = (check) => {
 
   check.exit("subset-run", subset, 0);
   check.equal("subset-outcomes", subset.outcomes, ["customers:loaded:5"]);
-  check.exitOrLocked("full-run", full);
+  check.exit("full-run", full, 0);
+  check.equal("full-outcomes", full.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
   check.rows("customers", 5);
   check.loadIds("customers", [subset.loadId]);
-
-  if (full.exit === 0) {
-    check.equal("full-outcomes", full.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
-    check.healthyOrders(FIRST_CURSOR);
-  } else {
-    check.missing("orders");
-    check.stateResources(["customers"]);
-  }
+  check.healthyOrders(FIRST_CURSOR);
 };
 
 const settle: Step = (check) => {
@@ -229,32 +223,23 @@ const lockedRace: Step = (check) => {
 
   check.exit("holder-run", holder, 0);
   check.equal("holder-outcomes", holder.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
-  check.exitOrLocked("waiting-run", waiting);
-
-  if (waiting.exit === 0) {
-    check.equal("waiting-run-saw-holder-cursor", waiting.outcomes, [
-      "customers:loaded:5",
-      "orders:loaded:0",
-    ]);
-  }
-
+  check.exit("waiting-run", waiting, 0);
+  check.equal("waiting-run-saw-holder-cursor", waiting.outcomes, [
+    "customers:loaded:5",
+    "orders:loaded:0",
+  ]);
   check.healthyOrders(FIRST_CURSOR);
   check.loadIds("orders", [holder.loadId]);
   check.rows("customers", 5);
-  check.loadIds("customers", [waiting.exit === 0 ? waiting.loadId : holder.loadId]);
+  check.loadIds("customers", [waiting.loadId]);
 };
 
 const concurrentRace: Step = (check) => {
   const runs = [check.run("run-a"), check.run("run-b")];
 
   runs.forEach((run, index) => {
-    check.exitOrLocked(`run-${index === 0 ? "a" : "b"}`, run);
+    check.exit(`run-${index === 0 ? "a" : "b"}`, run, 0);
   });
-  check.equal(
-    "some-run-succeeded",
-    runs.some((run) => run.exit === 0),
-    true,
-  );
   check.equal(
     "orders-loaded-once",
     runs.reduce((total, run) => total + (run.rowCounts["orders"] ?? 0), 0),
@@ -269,7 +254,8 @@ const concurrentRace: Step = (check) => {
 const cancelAbort: Step = (check) => {
   const run = check.run("run");
 
-  check.cancelled("run", run);
+  check.cancelled("run", run, ["customers:loaded:5", "orders:failed"]);
+  check.stoppedBeforeRelease("run");
   check.equal("batch-written-before-cancel", run.progress.includes("batch-loaded:orders:50"), true);
   check.equal("retryable", run.retryable, true);
   check.rows("customers", 5);
@@ -285,15 +271,123 @@ const cancelLockRace: Step = (check) => {
 
   check.exit("holder-run", holder, 0);
   check.equal("holder-outcomes", holder.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
-  if (sqlite) {
-    check.exitOrLocked("waiting-run", waiting);
-  } else {
-    check.cancelled("waiting-run", waiting);
-  }
+  check.cancelled(
+    "waiting-run",
+    waiting,
+    sqlite ? ["customers:failed", "orders:skipped"] : ["customers:loaded:5", "orders:failed"],
+  );
+  check.stoppedBeforeRelease("waiting-run");
   check.healthyOrders(FIRST_CURSOR);
   check.loadIds("orders", [holder.loadId]);
   check.rows("customers", 5);
   check.loadIds("customers", [sqlite ? holder.loadId : waiting.loadId]);
+};
+
+const cancelCommitRace: Step = (check) => {
+  const run = check.run("run");
+  const seed = check.run("seed.run");
+
+  check.equal("commits-held-then-released", check.server("holder").slice(0, 2), [
+    "holding commits",
+    "released commits",
+  ]);
+
+  if (check.evidence.destination === "sqlite") {
+    check.cancelled("run", run, ["customers:failed", "orders:skipped"]);
+    check.stoppedBeforeRelease("run");
+    check.loadIds("customers", [seed.loadId]);
+  } else {
+    check.equal(
+      "cancelled-while-commit-waits",
+      check.server("blocked").at(0),
+      "blocked: a session is waiting on a lock",
+    );
+    check.cancelled("run", run, ["customers:loaded:5", "orders:skipped"]);
+    check.loadIds("customers", [run.loadId]);
+  }
+
+  check.rows("customers", 5);
+  check.healthyOrders(FIRST_CURSOR);
+  check.loadIds("orders", [seed.loadId]);
+};
+
+const cancelCommitSettle: Step = (check) => {
+  const run = check.run("run");
+
+  check.exit("run", run, 0);
+  check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:loaded:0"]);
+  check.rows("customers", 5);
+  check.loadIds("customers", [run.loadId]);
+  check.healthyOrders(FIRST_CURSOR);
+  check.loadIds("orders", [check.run("seed.run").loadId]);
+};
+
+const lockTimeoutRace: Step = (check) => {
+  const timedOut = check.run("run-a");
+  const holder = check.run("run-b");
+
+  check.exit("holder-run", holder, 0);
+  check.equal("holder-outcomes", holder.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
+  check.failed("timed-out-run", timedOut, {
+    kind: "transient",
+    retryable: true,
+    hintIncludes: "busyTimeoutMs",
+    outcomes: ["customers:failed", "orders:skipped"],
+  });
+  check.holds(
+    "timed-out-run-message-names-the-lock",
+    (timedOut.message ?? "").includes("database is locked"),
+    "a message containing: database is locked",
+    timedOut.message,
+  );
+  check.healthyOrders(FIRST_CURSOR);
+  check.loadIds("orders", [holder.loadId]);
+  check.rows("customers", 5);
+  check.loadIds("customers", [holder.loadId]);
+};
+
+const badPassword: Step = (check) => {
+  check.failed("run", check.run("run"), {
+    kind: "auth",
+    retryable: false,
+    hintIncludes: "user and password",
+    outcomes: ["customers:skipped", "orders:skipped"],
+  });
+  check.missing("customers");
+  check.missing("orders");
+  check.equal("state", check.state, "missing");
+};
+
+const refusedConnection: Step = (check) => {
+  check.failed("run", check.run("run"), {
+    kind: "transient",
+    retryable: true,
+    hintIncludes: "server is running",
+    outcomes: ["customers:skipped", "orders:skipped"],
+  });
+  check.missing("customers");
+  check.missing("orders");
+  check.equal("state", check.state, "missing");
+};
+
+const droppedConnection: Step = (check) => {
+  const run = check.run("run");
+
+  check.equal(
+    "dropped-connections",
+    check.server("drop").at(0),
+    "dropped 1 idle-in-transaction connection(s)",
+  );
+  check.failed("run", run, {
+    kind: "transient",
+    retryable: true,
+    hintIncludes: "server is running",
+    outcomes: ["customers:loaded:5", "orders:failed"],
+  });
+  check.rows("customers", 5);
+  check.loadIds("customers", [run.loadId]);
+  check.missing("orders");
+  check.stateResources(["customers"]);
 };
 
 const STEPS = new Map<string, Step>([
@@ -317,6 +411,15 @@ const STEPS = new Map<string, Step>([
   ["cancel/rerun", crashRerun],
   ["cancel-lock/race", cancelLockRace],
   ["cancel-lock/settle", settle],
+  ["cancel-commit/seed", firstLoad],
+  ["cancel-commit/race", cancelCommitRace],
+  ["cancel-commit/settle", cancelCommitSettle],
+  ["destination-failure/race", lockTimeoutRace],
+  ["destination-failure/settle", settle],
+  ["destination-failure/auth", badPassword],
+  ["destination-failure/refused", refusedConnection],
+  ["destination-failure/dropped", droppedConnection],
+  ["destination-failure/recover", failureRecover],
 ]);
 
 export const checkStep = (step: string, evidence: Evidence) => {

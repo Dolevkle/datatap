@@ -1,3 +1,4 @@
+import type { FailureClassification } from "./failure.ts";
 import type { SchemaChange as SchemaChangeSchema } from "./outcomes.ts";
 import type { TableSchema } from "./schema/types.ts";
 
@@ -19,12 +20,12 @@ export interface DestinationTransaction {
   readonly insert: (table: TableSchema, rows: ReadonlyArray<Row>) => Promise<void>;
   readonly upsert: (table: TableSchema, rows: ReadonlyArray<Row>) => Promise<void>;
   readonly writeState: (pipeline: string, state: string) => Promise<void>;
-  readonly commit: () => Promise<void>;
+  readonly commit: (signal: AbortSignal) => Promise<void>;
   readonly rollback: () => Promise<void>;
 }
 
 export interface DestinationConnection {
-  readonly readState: (pipeline: string) => Promise<string | undefined>;
+  readonly readState: (pipeline: string, signal: AbortSignal) => Promise<string | undefined>;
   readonly begin: () => Promise<DestinationTransaction>;
   readonly close: () => Promise<void>;
 }
@@ -32,4 +33,5 @@ export interface DestinationConnection {
 export interface Destination {
   readonly name: string;
   readonly connect: () => Promise<DestinationConnection>;
+  readonly classify?: ((error: unknown) => FailureClassification | undefined) | undefined;
 }

@@ -171,7 +171,7 @@ describe("failed runs", () => {
     const transaction = await connection.begin();
 
     await transaction.writeState("corrupt", '{"version":2}');
-    await transaction.commit();
+    await transaction.commit(new AbortController().signal);
 
     const error = await runErrorOf(
       createPipeline({ name: "corrupt", destination }).run(

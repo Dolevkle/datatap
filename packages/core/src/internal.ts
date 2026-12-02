@@ -1,7 +1,7 @@
-import { Effect, Exit, Schema, Scope } from "effect";
+import { Cause, Effect, Exit, Schema, Scope } from "effect";
 
-import { whenAborted } from "./abort.ts";
 import type { Destination, ResourceScope, Row, SchemaChange } from "./destination.ts";
+import type { FailureClassification } from "./failure.ts";
 import type { TableSchema } from "./schema/types.ts";
 
 export class DriverError extends Schema.TaggedError<
@@ -38,26 +38,30 @@ export interface EffectConnection {
 const run = <A>(operation: Operation<A>) =>
   Effect.runPromise(operation.pipe(Effect.mapError(({ cause }) => cause)));
 
-const lock = (operation: Operation<void>, signal: AbortSignal) =>
-  run(
-    operation.pipe(
-      Effect.raceFirst(
-        whenAborted(
-          signal,
-          () =>
-            new DriverError({
-              cause: new Error("Cancelled while waiting for a lock.", { cause: signal.reason }),
-            }),
-        ),
-      ),
-    ),
+const untilAborted = async <A>(
+  waitingFor: string,
+  operation: Operation<A>,
+  signal: AbortSignal,
+  options?: { readonly uninterruptible: boolean },
+) => {
+  const exit = await Effect.runPromiseExit(operation, { signal, ...options });
+
+  return run(
+    Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+      ? new DriverError({
+          cause: new Error(`Cancelled while waiting ${waitingFor}.`, { cause: signal.reason }),
+        })
+      : exit,
   );
+};
 
 export const fromEffect = (
   name: string,
   connect: Effect.Effect<EffectConnection, DriverError, Scope.Scope>,
+  classify?: (error: unknown) => FailureClassification | undefined,
 ): Destination => ({
   name,
+  classify,
   connect: async () => {
     const scope = Scope.makeUnsafe();
     const connection = await run(
@@ -67,20 +71,24 @@ export const fromEffect = (
     );
 
     return {
-      readState: (pipeline) => run(connection.readState(pipeline)),
+      readState: (pipeline, signal) =>
+        untilAborted("to read state", connection.readState(pipeline), signal),
       begin: async () => {
         const transaction = await run(connection.begin);
 
         return {
-          lockResource: (resource, signal) => lock(transaction.lockResource(resource), signal),
-          lockState: (pipeline, signal) => lock(transaction.lockState(pipeline), signal),
+          lockResource: (resource, signal) =>
+            untilAborted("for a lock", transaction.lockResource(resource), signal),
+          lockState: (pipeline, signal) =>
+            untilAborted("for a lock", transaction.lockState(pipeline), signal),
           readState: (pipeline) => run(transaction.readState(pipeline)),
           applySchemaChanges: (changes) => run(transaction.applySchemaChanges(changes)),
           truncate: (table) => run(transaction.truncate(table)),
           insert: (table, rows) => run(transaction.insert(table, rows)),
           upsert: (table, rows) => run(transaction.upsert(table, rows)),
           writeState: (pipeline, state) => run(transaction.writeState(pipeline, state)),
-          commit: () => run(transaction.commit),
+          commit: (signal) =>
+            untilAborted("to commit", transaction.commit, signal, { uninterruptible: true }),
           rollback: () => run(transaction.rollback),
         };
       },
