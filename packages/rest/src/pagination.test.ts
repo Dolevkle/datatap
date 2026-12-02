@@ -71,6 +71,7 @@ describe("nextLink", () => {
   it("returns undefined without a next link", () => {
     expect(nextLink('<https://a.com/?page=1>; rel="prev"')).toBeUndefined();
     expect(nextLink(null)).toBeUndefined();
+    expect(nextLink("<https://a.com/?page=2>; title=next")).toBeUndefined();
   });
 });
 
@@ -126,6 +127,9 @@ describe("nextPage", () => {
     expect(nextHref(nextPage(paginator, page({ body: { meta: { cursor: "c2" } } })))).toBe(
       "https://api.example.com/items?sort=asc&after=c2",
     );
+    expect(nextHref(nextPage(paginator, page({ body: { meta: { cursor: 7 } } })))).toBe(
+      "https://api.example.com/items?sort=asc&after=7",
+    );
     expect(nextPage(paginator, page({ body: { meta: { cursor: "" } } })).kind).toBe("done");
     expect(nextPage(paginator, page({ body: { meta: { cursor: true } } })).kind).toBe("invalid");
   });
@@ -143,7 +147,27 @@ describe("nextPage", () => {
     expect(nextPage(paginator, page({ url, recordCount: 2, body: { total: 4 } })).kind).toBe(
       "done",
     );
+    expect(nextPage(paginator, page({ url, recordCount: 2, body: { total: "3" } })).kind).toBe(
+      "next",
+    );
   });
+
+  it.each([
+    [{ type: "page-number" }, "https://api.example.com/items?page=2"],
+    [{ type: "page-number", start: 5, param: "p" }, "https://api.example.com/items?p=6"],
+  ] as const)(
+    "counts page numbers from the start when the URL has none, for %j",
+    (paginator, expected) => {
+      expect(
+        nextHref(
+          nextPage(
+            paginator,
+            page({ url: new URL("https://api.example.com/items"), recordCount: 1 }),
+          ),
+        ),
+      ).toBe(expected);
+    },
+  );
 
   it("advances page numbers until an empty page or the last page", () => {
     const paginator = { type: "page-number", totalPagesPath: "pages" } as const;
