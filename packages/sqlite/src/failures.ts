@@ -41,7 +41,15 @@ const BY_PRIMARY_CODE: ReadonlyMap<number, FailureClassification> = new Map([
   [SQLITE_RANGE, REJECTED_VALUE],
 ]);
 
-export const classifySqliteError = (error: unknown): FailureClassification | undefined =>
+const primaryCodeOf = (error: unknown) =>
   Predicate.hasProperty(error, "errcode") && Predicate.isNumber(error.errcode)
-    ? BY_PRIMARY_CODE.get(error.errcode & PRIMARY_CODE_MASK)
+    ? error.errcode & PRIMARY_CODE_MASK
     : undefined;
+
+export const isBusy = (error: unknown) => primaryCodeOf(error) === SQLITE_BUSY;
+
+export const classifySqliteError = (error: unknown): FailureClassification | undefined => {
+  const code = primaryCodeOf(error);
+
+  return code === undefined ? undefined : BY_PRIMARY_CODE.get(code);
+};
