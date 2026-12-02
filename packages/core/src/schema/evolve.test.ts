@@ -17,6 +17,12 @@ const merged = defineResource({
   load: () => [],
 });
 
+const mergeResource = (primaryKey: ReadonlyArray<string>) =>
+  defineResource({ name: "issues", write: "merge", primaryKey: [...primaryKey], load: () => [] });
+
+const recordWith = (keys: ReadonlyArray<string>) =>
+  records(Object.fromEntries(keys.map((key) => [key, 1])));
+
 describe("evolveTable", () => {
   it.effect("creates a table from the first batch", () =>
     Effect.gen(function* () {
@@ -227,4 +233,70 @@ describe("evolveTable", () => {
       expect(second.rows).toStrictEqual([{ _datatap_load_id: "l", id: 2 }]);
     }),
   );
+
+  const variantCases: ReadonlyArray<{
+    readonly what: string;
+    readonly first: string | number | Date;
+    readonly second: string | number | Date;
+    readonly variants: ReadonlyArray<string>;
+  }> = [
+    { what: "a whole number into a double column", first: 1.5, second: 2, variants: [] },
+    { what: "a fraction into a bigint column", first: 1, second: 1.5, variants: ["x__v_double"] },
+    { what: "a date into a text column", first: "abc", second: new Date(0), variants: [] },
+    {
+      what: "text into a timestamp column",
+      first: new Date(0),
+      second: "abc",
+      variants: ["x__v_text"],
+    },
+    {
+      what: "a whole number into a text column",
+      first: "abc",
+      second: 1,
+      variants: ["x__v_bigint"],
+    },
+    {
+      what: "a date into a bigint column",
+      first: 1,
+      second: new Date(0),
+      variants: ["x__v_timestamp"],
+    },
+    { what: "text into a double column", first: 1.5, second: "abc", variants: ["x__v_text"] },
+  ];
+
+  for (const { what, first, second, variants } of variantCases) {
+    it.effect(`handles ${what}`, () =>
+      Effect.gen(function* () {
+        const created = yield* evolveTable(undefined, issues, records({ id: 1, x: first }), "l");
+        const next = yield* evolveTable(created.table, issues, records({ id: 2, x: second }), "l");
+        const added = next.changes.flatMap((change) =>
+          change.kind === "add-columns" ? change.columns.map(({ name }) => name) : [],
+        );
+
+        expect(added).toStrictEqual(variants);
+      }),
+    );
+  }
+
+  const keyChanges: ReadonlyArray<{
+    readonly what: string;
+    readonly stored: ReadonlyArray<string>;
+    readonly requested: ReadonlyArray<string>;
+  }> = [
+    { what: "swaps a key column", stored: ["id"], requested: ["org"] },
+    { what: "swaps one of two key columns", stored: ["id", "org"], requested: ["id", "team"] },
+  ];
+
+  for (const { what, stored, requested } of keyChanges) {
+    it.effect(`refuses a merge table whose primary key ${what}`, () =>
+      Effect.gen(function* () {
+        const first = yield* evolveTable(undefined, mergeResource(stored), recordWith(stored), "l");
+        const error = yield* Effect.flip(
+          evolveTable(first.table, mergeResource(requested), recordWith(requested), "l"),
+        );
+
+        expect(error.message).toContain("cannot change to");
+      }),
+    );
+  }
 });
