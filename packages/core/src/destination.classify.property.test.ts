@@ -99,6 +99,28 @@ describe("a destination that classifies its own failures", () => {
   );
 
   it.effect.prop(
+    "falls back to the kind and hint on the thrown value, keeping the driver error, when it throws",
+    [FailureKind, Schema.String, Schema.String],
+    ([kind, hint, bug]) =>
+      Effect.gen(function* () {
+        const driverError = Object.assign(new Error("refused"), { kind, hint });
+        const error = yield* failureOf(
+          refusing(driverError, () => {
+            throw new Error(bug);
+          }),
+        );
+
+        expect(error.cause).toMatchObject({ _tag: "DestinationError", operation: "connect" });
+        expect(error.cause.cause).toBe(driverError);
+        expect([error.kind, error.retryable, error.hint]).toStrictEqual([
+          kind,
+          isRetryableKind(kind),
+          hint,
+        ]);
+      }),
+  );
+
+  it.effect.prop(
     "classifies failures of every operation, not only connect",
     [Classification],
     ([classification]) =>

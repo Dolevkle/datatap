@@ -10,6 +10,7 @@ import type {
 } from "../destination.ts";
 import { DestinationError } from "../errors.ts";
 import { classifyCause, describeCause } from "../failure.ts";
+import type { FailureClassification } from "../failure.ts";
 import type { TableSchema } from "../schema/types.ts";
 
 const untilSettled = <A>(run: (signal: AbortSignal) => Promise<A>) =>
@@ -30,21 +31,35 @@ const untilSettled = <A>(run: (signal: AbortSignal) => Promise<A>) =>
     return Effect.promise(() => pending.then(constVoid, constVoid));
   });
 
+const destinationError = (destination: Destination, operation: string, cause: unknown) => {
+  const classified = (classification: FailureClassification) =>
+    new DestinationError({
+      destination: destination.name,
+      operation,
+      message: `${destination.name} failed to ${operation}: ${describeCause(cause)}`,
+      ...classification,
+      cause,
+    });
+
+  return Effect.try({
+    try: () => classified(destination.classify?.(cause) ?? classifyCause(cause)),
+    catch: describeCause,
+  }).pipe(
+    Effect.tapError((reason) =>
+      Effect.logWarning("classify threw; the default classification applies", reason),
+    ),
+    Effect.orElseSucceed(() => classified(classifyCause(cause))),
+  );
+};
+
 const callDestination = <A>(
   destination: Destination,
   operation: string,
   run: (signal: AbortSignal) => Promise<A>,
 ) =>
   untilSettled(run).pipe(
-    Effect.mapError(
-      (cause) =>
-        new DestinationError({
-          destination: destination.name,
-          operation,
-          message: `${destination.name} failed to ${operation}: ${describeCause(cause)}`,
-          ...(destination.classify?.(cause) ?? classifyCause(cause)),
-          cause,
-        }),
+    Effect.catch((error) =>
+      Effect.flatMap(destinationError(destination, operation, error), Effect.fail),
     ),
     Effect.withSpan(`DestinationClient.${operation}`),
   );
