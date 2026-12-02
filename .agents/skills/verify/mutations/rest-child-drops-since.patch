@@ -1,0 +1,12 @@
+description: A dependent REST resource does not send its own incremental param (since=) on its per-parent requests.
+--- a/packages/rest/src/load.ts
++++ b/packages/rest/src/load.ts
+@@ -49,7 +49,7 @@ const fetchPages = (
+     Stream.unwrap(
+       Effect.map(pathFor(plan, record, url), (path) =>
+         streamPages(
+-          resolveEndpoint(client, plan, path, context.lastValue),
++          resolveEndpoint(client, plan, path, undefined),
+           context.signal,
+           undefined,
+         ).pipe(Stream.map((page) => ({ ...page, parent: { record, link } }))),

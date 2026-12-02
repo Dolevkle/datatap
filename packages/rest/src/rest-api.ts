@@ -1,18 +1,12 @@
 import { defineResource, defineSource } from "@datatap/core";
-import type { IncrementalValue, Resource, Source } from "@datatap/core";
+import type { Resource, Source } from "@datatap/core";
 import { Ref, Stream } from "effect";
 
 import { RestClient } from "./client.ts";
-import { streamRecords } from "./records.ts";
-import type { ResolvedEndpoint } from "./records.ts";
-import type {
-  ClientOptions,
-  EndpointOptions,
-  RestApiOptions,
-  RestResourceOptions,
-} from "./types.ts";
-
-const LEADING_SLASHES = /^\/+/;
+import { loadPages } from "./load.ts";
+import { planResources } from "./plan.ts";
+import type { ResourcePlan } from "./plan.ts";
+import type { ClientOptions, RestApiOptions } from "./types.ts";
 
 const requirePositive = (label: string, value: number | undefined) => {
   if (value !== undefined && !(Number.isFinite(value) && value > 0)) {
@@ -37,66 +31,29 @@ const validateClient = (client: ClientOptions) => {
   requireNonNegative("retry.maxDelayMs", client.retry?.maxDelayMs);
 };
 
-const endpointOf = (resource: RestResourceOptions): EndpointOptions => {
-  if (resource.endpoint === undefined) {
-    return { path: resource.name };
-  }
-
-  return typeof resource.endpoint === "string" ? { path: resource.endpoint } : resource.endpoint;
-};
-
-const resolveEndpoint = (
-  client: ClientOptions,
-  resource: RestResourceOptions,
-  lastValue: IncrementalValue | undefined,
-): ResolvedEndpoint => {
-  const endpoint = endpointOf(resource);
-  const base = client.baseUrl.endsWith("/") ? client.baseUrl : `${client.baseUrl}/`;
-  const url = new URL(endpoint.path.replace(LEADING_SLASHES, ""), base);
-  const { incremental } = resource;
-
-  for (const [name, value] of Object.entries(endpoint.params ?? {})) {
-    url.searchParams.set(name, String(value));
-  }
-
-  if (incremental !== undefined && lastValue !== undefined) {
-    url.searchParams.set(
-      incremental.param,
-      incremental.toParam === undefined ? String(lastValue) : incremental.toParam(lastValue),
-    );
-  }
-
-  return {
-    url,
-    headers: new Headers({ accept: "application/json", ...client.headers, ...endpoint.headers }),
-    dataPath: endpoint.dataPath,
-    paginator: endpoint.paginator ?? client.paginator ?? { type: "auto" },
-    map: resource.map,
-  };
-};
-
 export const restApi = (options: RestApiOptions): Source => {
   validateClient(options.client);
 
   const client = RestClient.layer(options.client, Ref.makeUnsafe(0));
 
-  const toResource = (resource: RestResourceOptions): Resource =>
-    defineResource({
+  const toResource = (plan: ResourcePlan): Resource => {
+    const { resource } = plan;
+
+    return defineResource({
       ...resource,
-      load: ({ lastValue, signal, setEstimatedTotal }) =>
+      load: (context) =>
         Stream.toAsyncIterable(
-          streamRecords(
-            resolveEndpoint(options.client, resource, lastValue),
-            signal,
-            setEstimatedTotal,
-          ).pipe(Stream.provide(client)),
+          loadPages(plan, options.client, context).pipe(Stream.provide(client)),
         ),
     });
+  };
 
   return defineSource({
     name: options.name,
-    resources: options.resources.map((resource) =>
-      toResource(typeof resource === "string" ? { name: resource } : resource),
-    ),
+    resources: planResources(
+      options.resources.map((resource) =>
+        typeof resource === "string" ? { name: resource } : resource,
+      ),
+    ).map(toResource),
   });
 };

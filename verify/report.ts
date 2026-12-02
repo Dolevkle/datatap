@@ -25,6 +25,7 @@ export interface Snapshot {
   readonly tables: Readonly<Record<string, TableStats | "missing">>;
   readonly refunded: ReadonlyArray<number>;
   readonly sample: ReadonlyArray<string>;
+  readonly misparented: number;
   readonly state: StoredState | "missing";
 }
 

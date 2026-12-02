@@ -3,6 +3,7 @@ import type { IncrementalValue, WriteOptions } from "@datatap/core";
 import type { Auth } from "./auth.ts";
 import type { JsonObject, MappedRecord } from "./json.ts";
 import type { Paginator } from "./pagination.ts";
+import type { ParentOptions } from "./parent.ts";
 
 export interface RetryOptions {
   readonly maxRetries?: number | undefined;
@@ -41,6 +42,7 @@ export type RestResourceOptions = WriteOptions & {
   readonly tableName?: string | undefined;
   readonly incremental?: IncrementalParam | undefined;
   readonly map?: ((record: JsonObject) => MappedRecord | undefined) | undefined;
+  readonly parent?: ParentOptions | undefined;
 };
 
 export interface RestApiOptions {

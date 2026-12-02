@@ -139,16 +139,16 @@ export class Checker {
     );
   }
 
-  cursor(expected: Incremental) {
-    const stats = this.table("orders");
+  cursor(expected: Incremental, name = "orders") {
+    const stats = this.table(name);
 
     this.equal(
-      "orders-state-cursor",
-      this.state === "missing" ? "missing" : this.state.resources["orders"],
+      `${name}-state-cursor`,
+      this.state === "missing" ? "missing" : this.state.resources[name],
       expected,
     );
     this.equal(
-      "orders-cursor-matches-max-row",
+      `${name}-cursor-matches-max-row`,
       stats === "missing" ? "missing" : toInstant(stats.maxCursor),
       expected.lastValue,
     );
