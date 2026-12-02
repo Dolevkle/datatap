@@ -163,7 +163,7 @@ describe("fromEffect", () => {
     await transaction.insert(table, [{ id: 1 }]);
     await transaction.upsert(table, [{ id: 2 }]);
     await transaction.writeState("p", "{}");
-    await transaction.commit();
+    await transaction.commit(signal);
     await transaction.rollback();
 
     expect(await connection.readState("p")).toBe("state of p");
@@ -179,34 +179,38 @@ describe("fromEffect", () => {
     ]);
   });
 
-  it.each(["lockResource", "lockState"] as const)(
-    "stops waiting in %s when the signal aborts",
-    async (operation) => {
-      const reason = new Error("run cancelled");
-      const controller = new AbortController();
-      const connection = await fromEffect(
-        "driver",
-        Effect.succeed(
-          connectionOver(
-            transactionOver({
-              lockResource: () => Effect.never,
-              lockState: () => Effect.never,
-            }),
-          ),
+  it.each([
+    ["lockResource", "for a lock"],
+    ["lockState", "for a lock"],
+    ["commit", "to commit"],
+  ] as const)("stops waiting in %s when the signal aborts", async (operation, waitingFor) => {
+    const reason = new Error("run cancelled");
+    const controller = new AbortController();
+    const connection = await fromEffect(
+      "driver",
+      Effect.succeed(
+        connectionOver(
+          transactionOver({
+            lockResource: () => Effect.never,
+            lockState: () => Effect.never,
+            commit: Effect.never,
+          }),
         ),
-      ).connect();
-      const transaction = await connection.begin();
-      const waiting =
-        operation === "lockResource"
-          ? transaction.lockResource({ pipeline: "p", resource: "r" }, controller.signal)
-          : transaction.lockState("p", controller.signal);
+      ),
+    ).connect();
+    const transaction = await connection.begin();
+    const waiting = {
+      lockResource: () =>
+        transaction.lockResource({ pipeline: "p", resource: "r" }, controller.signal),
+      lockState: () => transaction.lockState("p", controller.signal),
+      commit: () => transaction.commit(controller.signal),
+    }[operation]();
 
-      controller.abort(reason);
+    controller.abort(reason);
 
-      await expect(waiting).rejects.toMatchObject({
-        message: "Cancelled while waiting for a lock.",
-        cause: reason,
-      });
-    },
-  );
+    await expect(waiting).rejects.toMatchObject({
+      message: `Cancelled while waiting ${waitingFor}.`,
+      cause: reason,
+    });
+  });
 });

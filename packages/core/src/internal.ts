@@ -39,7 +39,7 @@ export interface EffectConnection {
 const run = <A>(operation: Operation<A>) =>
   Effect.runPromise(operation.pipe(Effect.mapError(({ cause }) => cause)));
 
-const lock = (operation: Operation<void>, signal: AbortSignal) =>
+const untilAborted = (waitingFor: string, operation: Operation<void>, signal: AbortSignal) =>
   run(
     operation.pipe(
       Effect.raceFirst(
@@ -47,7 +47,7 @@ const lock = (operation: Operation<void>, signal: AbortSignal) =>
           signal,
           () =>
             new DriverError({
-              cause: new Error("Cancelled while waiting for a lock.", { cause: signal.reason }),
+              cause: new Error(`Cancelled while waiting ${waitingFor}.`, { cause: signal.reason }),
             }),
         ),
       ),
@@ -75,15 +75,17 @@ export const fromEffect = (
         const transaction = await run(connection.begin);
 
         return {
-          lockResource: (resource, signal) => lock(transaction.lockResource(resource), signal),
-          lockState: (pipeline, signal) => lock(transaction.lockState(pipeline), signal),
+          lockResource: (resource, signal) =>
+            untilAborted("for a lock", transaction.lockResource(resource), signal),
+          lockState: (pipeline, signal) =>
+            untilAborted("for a lock", transaction.lockState(pipeline), signal),
           readState: (pipeline) => run(transaction.readState(pipeline)),
           applySchemaChanges: (changes) => run(transaction.applySchemaChanges(changes)),
           truncate: (table) => run(transaction.truncate(table)),
           insert: (table, rows) => run(transaction.insert(table, rows)),
           upsert: (table, rows) => run(transaction.upsert(table, rows)),
           writeState: (pipeline, state) => run(transaction.writeState(pipeline, state)),
-          commit: () => run(transaction.commit),
+          commit: (signal) => untilAborted("to commit", transaction.commit, signal),
           rollback: () => run(transaction.rollback),
         };
       },

@@ -1,4 +1,5 @@
 import { Context, Effect, Exit, Layer } from "effect";
+import { constVoid } from "effect/Function";
 
 import type {
   Destination,
@@ -11,22 +12,42 @@ import { DestinationError } from "../errors.ts";
 import { classifyCause, describeCause } from "../failure.ts";
 import type { TableSchema } from "../schema/types.ts";
 
+const untilSettled = <A>(run: (signal: AbortSignal) => Promise<A>) =>
+  Effect.callback<A, unknown>((resume, signal) => {
+    const pending = new Promise<A>((resolve) => {
+      resolve(run(signal));
+    });
+
+    pending.then(
+      (value) => {
+        resume(Effect.succeed(value));
+      },
+      (error: unknown) => {
+        resume(Effect.fail(error));
+      },
+    );
+
+    return Effect.promise(() => pending.then(constVoid, constVoid));
+  });
+
 const callDestination = <A>(
   destination: Destination,
   operation: string,
   run: (signal: AbortSignal) => Promise<A>,
 ) =>
-  Effect.tryPromise({
-    try: run,
-    catch: (cause) =>
-      new DestinationError({
-        destination: destination.name,
-        operation,
-        message: `${destination.name} failed to ${operation}: ${describeCause(cause)}`,
-        ...(destination.classify?.(cause) ?? classifyCause(cause)),
-        cause,
-      }),
-  }).pipe(Effect.withSpan(`DestinationClient.${operation}`));
+  untilSettled(run).pipe(
+    Effect.mapError(
+      (cause) =>
+        new DestinationError({
+          destination: destination.name,
+          operation,
+          message: `${destination.name} failed to ${operation}: ${describeCause(cause)}`,
+          ...(destination.classify?.(cause) ?? classifyCause(cause)),
+          cause,
+        }),
+    ),
+    Effect.withSpan(`DestinationClient.${operation}`),
+  );
 
 export interface TransactionClient {
   readonly lockResource: (scope: ResourceScope) => Effect.Effect<void, DestinationError>;
@@ -102,7 +123,9 @@ export class DestinationClient extends Context.Service<
             callDestination(destination, "begin a transaction", () => connection.begin()),
             (open) =>
               work(wrap(open)).pipe(
-                Effect.tap(() => callDestination(destination, "commit", () => open.commit())),
+                Effect.tap(() =>
+                  callDestination(destination, "commit", (signal) => open.commit(signal)),
+                ),
               ),
             (open, exit) =>
               Exit.isSuccess(exit)

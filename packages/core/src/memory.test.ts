@@ -25,7 +25,7 @@ describe("memory destination", () => {
 
     const second = await connection.begin();
 
-    await second.commit();
+    await second.commit(new AbortController().signal);
     await expect(connection.begin()).resolves.toBeDefined();
   });
 

@@ -20,7 +20,7 @@ export interface DestinationTransaction {
   readonly insert: (table: TableSchema, rows: ReadonlyArray<Row>) => Promise<void>;
   readonly upsert: (table: TableSchema, rows: ReadonlyArray<Row>) => Promise<void>;
   readonly writeState: (pipeline: string, state: string) => Promise<void>;
-  readonly commit: () => Promise<void>;
+  readonly commit: (signal: AbortSignal) => Promise<void>;
   readonly rollback: () => Promise<void>;
 }
 

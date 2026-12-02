@@ -1,4 +1,5 @@
 import { createPipeline, defineResource, RunError } from "@datatap/core";
+import type { TableSchema } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -155,5 +156,46 @@ describe("two runs on one file", () => {
       errcode: 5,
     });
     holder.close();
+  });
+});
+
+describe("cancelling a commit that waits for a reader", () => {
+  const table: TableSchema = {
+    name: "rows",
+    writeDisposition: "append",
+    columns: [{ name: "id", type: "bigint", primaryKey: false }],
+  };
+
+  it("stops waiting, rolls back and leaves nothing that a later commit could pick up", async () => {
+    const path = join(directory, "shared.db");
+    const shared = new DatabaseSync(path);
+    const reader = new DatabaseSync(path);
+    const cancel = new AbortController();
+    const connection = await sqlite({ database: shared, busyTimeoutMs: 60_000 }).connect();
+    const transaction = await connection.begin();
+
+    await transaction.lockResource({ pipeline: "p", resource: "rows" }, cancel.signal);
+    await transaction.applySchemaChanges([{ kind: "create-table", table }]);
+    await transaction.insert(table, [{ id: 1 }]);
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM sqlite_master").get();
+
+    const committing = transaction.commit(cancel.signal);
+
+    cancel.abort(new Error("run cancelled"));
+
+    await expect(committing).rejects.toMatchObject({
+      message: "Cancelled while waiting to commit.",
+    });
+    await transaction.rollback();
+    reader.exec("COMMIT");
+
+    expect(shared.isTransaction).toBe(false);
+    expect(
+      reader.prepare("SELECT name FROM sqlite_master WHERE name = 'rows'").all(),
+    ).toStrictEqual([]);
+    await connection.close();
+    reader.close();
+    shared.close();
   });
 });
