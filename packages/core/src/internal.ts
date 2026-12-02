@@ -2,6 +2,7 @@ import { Effect, Exit, Schema, Scope } from "effect";
 
 import { whenAborted } from "./abort.ts";
 import type { Destination, ResourceScope, Row, SchemaChange } from "./destination.ts";
+import type { FailureClassification } from "./failure.ts";
 import type { TableSchema } from "./schema/types.ts";
 
 export class DriverError extends Schema.TaggedError<
@@ -56,8 +57,10 @@ const lock = (operation: Operation<void>, signal: AbortSignal) =>
 export const fromEffect = (
   name: string,
   connect: Effect.Effect<EffectConnection, DriverError, Scope.Scope>,
+  classify?: (error: unknown) => FailureClassification | undefined,
 ): Destination => ({
   name,
+  classify,
   connect: async () => {
     const scope = Scope.makeUnsafe();
     const connection = await run(

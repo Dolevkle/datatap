@@ -11,6 +11,11 @@ export const FailureKind = Schema.Literals([
 
 export type FailureKind = typeof FailureKind.Type;
 
+export interface FailureClassification {
+  readonly kind: FailureKind;
+  readonly hint?: string | undefined;
+}
+
 const RETRYABLE_KINDS: Readonly<Record<FailureKind, boolean>> = {
   auth: false,
   "rate-limit": true,

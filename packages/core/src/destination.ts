@@ -1,3 +1,4 @@
+import type { FailureClassification } from "./failure.ts";
 import type { SchemaChange as SchemaChangeSchema } from "./outcomes.ts";
 import type { TableSchema } from "./schema/types.ts";
 
@@ -32,4 +33,5 @@ export interface DestinationConnection {
 export interface Destination {
   readonly name: string;
   readonly connect: () => Promise<DestinationConnection>;
+  readonly classify?: ((error: unknown) => FailureClassification | undefined) | undefined;
 }

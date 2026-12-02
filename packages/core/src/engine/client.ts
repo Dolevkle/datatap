@@ -23,7 +23,7 @@ const callDestination = <A>(
         destination: destination.name,
         operation,
         message: `${destination.name} failed to ${operation}: ${describeCause(cause)}`,
-        ...classifyCause(cause),
+        ...(destination.classify?.(cause) ?? classifyCause(cause)),
         cause,
       }),
   }).pipe(Effect.withSpan(`DestinationClient.${operation}`));

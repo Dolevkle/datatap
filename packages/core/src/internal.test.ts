@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
+import type { FailureClassification } from "./failure.ts";
 import { DriverError, attempt, attemptPromise, fromEffect } from "./internal.ts";
 import type { EffectConnection, EffectTransaction } from "./internal.ts";
+
+const transient = (): FailureClassification => ({ kind: "transient" });
 
 const transactionOver = (overrides: Partial<EffectTransaction>): EffectTransaction => ({
   lockResource: () => Effect.void,
@@ -75,6 +78,11 @@ describe("fromEffect", () => {
     await expect(destination.connect()).rejects.toBe(cause);
     expect(destination.name).toBe("driver");
     expect(closed).toStrictEqual(["connect scope"]);
+  });
+
+  it("puts the classify function on the destination it returns", () => {
+    expect(fromEffect("driver", Effect.never, transient).classify).toBe(transient);
+    expect(fromEffect("driver", Effect.never).classify).toBeUndefined();
   });
 
   it("closes the scope when the connection closes", async () => {
