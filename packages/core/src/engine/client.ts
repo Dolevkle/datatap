@@ -8,9 +8,11 @@ import type {
   Row,
   SchemaChange,
 } from "../destination.ts";
+import { whenCancelled } from "../abort.ts";
 import { DestinationError } from "../errors.ts";
 import { classifyCause, describeCause } from "../failure.ts";
 import type { FailureClassification } from "../failure.ts";
+import type { CancelledError } from "../run-error.ts";
 import type { TableSchema } from "../schema/types.ts";
 
 const untilSettled = <A>(run: (signal: AbortSignal) => Promise<A>) =>
@@ -83,13 +85,19 @@ export interface TransactionClient {
   readonly writeState: (pipeline: string, state: string) => Effect.Effect<void, DestinationError>;
 }
 
+interface CancellableRun {
+  readonly pipeline: string;
+  readonly signal: AbortSignal;
+}
+
 export class DestinationClient extends Context.Service<
   DestinationClient,
   {
     readonly readState: (pipeline: string) => Effect.Effect<string | undefined, DestinationError>;
     readonly transaction: <A, E, R>(
+      run: CancellableRun,
       work: (transaction: TransactionClient) => Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A, E | DestinationError, R>;
+    ) => Effect.Effect<A, E | DestinationError | CancelledError, R>;
   }
 >()("@datatap/core/engine/DestinationClient") {
   static readonly layer = (destination: Destination) =>
@@ -132,15 +140,24 @@ export class DestinationClient extends Context.Service<
         });
 
         const transaction = <A, E, R>(
+          run: CancellableRun,
           work: (client: TransactionClient) => Effect.Effect<A, E, R>,
-        ) =>
-          Effect.acquireUseRelease(
+        ) => {
+          const cancelled = whenCancelled(run.pipeline, run.signal);
+          const commit = (open: DestinationTransaction) =>
+            callDestination(destination, "commit", () => open.commit(run.signal)).pipe(
+              Effect.catchIf(
+                () => run.signal.aborted,
+                () => cancelled,
+              ),
+            );
+
+          return Effect.acquireUseRelease(
             callDestination(destination, "begin a transaction", () => connection.begin()),
             (open) =>
               work(wrap(open)).pipe(
-                Effect.tap(() =>
-                  callDestination(destination, "commit", (signal) => open.commit(signal)),
-                ),
+                Effect.raceFirst(cancelled),
+                Effect.tap(() => commit(open)),
               ),
             (open, exit) =>
               Exit.isSuccess(exit)
@@ -152,6 +169,7 @@ export class DestinationClient extends Context.Service<
                     }),
                   ),
           );
+        };
 
         return DestinationClient.of({
           readState: (pipeline) =>

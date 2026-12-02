@@ -1,22 +1,26 @@
 import { Effect } from "effect";
 
-export const whenAborted = <E>(signal: AbortSignal | undefined, onAbort: () => E) =>
-  signal === undefined
-    ? Effect.never
-    : Effect.callback<never, E>((resume) => {
-        const abort = () => {
-          resume(Effect.fail(onAbort()));
-        };
+import { CancelledError } from "./run-error.ts";
 
-        if (signal.aborted) {
-          abort();
+export const whenCancelled = (pipeline: string, signal: AbortSignal) =>
+  Effect.callback<never, CancelledError>((resume) => {
+    const abort = () => {
+      resume(
+        Effect.fail(
+          new CancelledError({ pipeline, message: `Pipeline "${pipeline}" was cancelled.` }),
+        ),
+      );
+    };
 
-          return;
-        }
+    if (signal.aborted) {
+      abort();
 
-        signal.addEventListener("abort", abort);
+      return;
+    }
 
-        return Effect.sync(() => {
-          signal.removeEventListener("abort", abort);
-        });
-      });
+    signal.addEventListener("abort", abort);
+
+    return Effect.sync(() => {
+      signal.removeEventListener("abort", abort);
+    });
+  });

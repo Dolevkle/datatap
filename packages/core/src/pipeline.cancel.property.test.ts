@@ -14,7 +14,6 @@ const Operation = Schema.Literals([
   "applySchemaChanges",
   "insert",
   "writeState",
-  "commit",
 ]);
 
 type Operation = typeof Operation.Type;
@@ -90,7 +89,7 @@ const slowDestination = (operation: Operation, settles: Settles) => {
     upsert: (table, batch) => transaction.upsert(table, batch),
     writeState: (pipeline, state) =>
       call("writeState", () => transaction.writeState(pipeline, state)),
-    commit: (signal) => call("commit", () => transaction.commit(signal)),
+    commit: (signal) => transaction.commit(signal),
     rollback: () => {
       calls.push(inFlight ? "rollback while an operation is in flight" : "rollback");
 
@@ -124,14 +123,16 @@ const committingDestination = () => {
         begin: async () => ({
           ...(await connection.begin()),
           commit: (signal) => {
-            seen.push(signal);
-            cancel.abort();
-
-            return new Promise((_resolve, reject) => {
+            const stopped = new Promise<void>((_resolve, reject) => {
               signal.addEventListener("abort", () => {
                 reject(new Error("Stopped waiting to commit."));
               });
             });
+
+            seen.push(signal);
+            cancel.abort();
+
+            return stopped;
           },
         }),
       };
