@@ -6,11 +6,11 @@ import { parseState } from "./report.ts";
 import type { Snapshot, StoredState, TableStats } from "./report.ts";
 
 export const PIPELINE = "verify";
-const TABLES = ["customers", "orders"];
+const TABLES = ["customers", "orders", "notes"];
 
 type Cell = string | number | bigint | boolean | null;
 
-const cursorOf = (table: string) => (table === "orders" ? "updated_at" : "id");
+const cursorOf = (table: string) => (table === "customers" ? "id" : "updated_at");
 
 const statsSql = (table: string, cursor: string) =>
   `SELECT count(*) AS rows, count(DISTINCT id) AS distinct_ids, max(${cursor}) AS max_cursor FROM ${table}`;
@@ -20,6 +20,11 @@ const loadIdsSql = (table: string) =>
 
 const refundedSql = (table: string) =>
   `SELECT id FROM ${table} WHERE status = 'refunded' ORDER BY id`;
+
+const misparentedSql = (table: string, hasParentColumn: boolean, notDistinct: string) =>
+  hasParentColumn
+    ? `SELECT count(*) AS n FROM ${table} WHERE _customers_id ${notDistinct} id / 100`
+    : `SELECT count(*) AS n FROM ${table}`;
 
 const sampleSql = (table: string) =>
   `SELECT id || ' ' || status || ' ' || updated_at AS line FROM ${table} ORDER BY id LIMIT 3`;
@@ -45,9 +50,9 @@ const toStats = (
     maxCursor:
       maxCursor === undefined || maxCursor === null
         ? null
-        : table === "orders"
-          ? String(maxCursor)
-          : Number(maxCursor),
+        : table === "customers"
+          ? Number(maxCursor)
+          : String(maxCursor),
   };
 };
 
@@ -65,6 +70,7 @@ export const snapshotSqlite = (path: string): Snapshot => {
       tables: Object.fromEntries(TABLES.map((table) => [table, "missing" as const])),
       refunded: [],
       sample: [],
+      misparented: 0,
       state: "missing",
     };
   }
@@ -93,6 +99,19 @@ export const snapshotSqlite = (path: string): Snapshot => {
       ? all(refundedSql("orders")).map((row) => Number(row["id"]))
       : [],
     sample: present.has("orders") ? lines(all(sampleSql("orders"))) : [],
+    misparented: present.has("notes")
+      ? Number(
+          all(
+            misparentedSql(
+              "notes",
+              all("SELECT name FROM pragma_table_info('notes')").some(
+                (row) => row["name"] === "_customers_id",
+              ),
+              "IS NOT",
+            ),
+          )[0]?.["n"],
+        )
+      : 0,
     state: present.has("_datatap_state")
       ? stateOf(all("SELECT state FROM _datatap_state WHERE pipeline_name = ?", PIPELINE)[0])
       : "missing",
@@ -142,6 +161,24 @@ export const snapshotPostgres = async (
       ? (await all(refundedSql(orders))).map((row) => Number(row["id"]))
       : [],
     sample: present.has("orders") ? lines(await all(sampleSql(orders))) : [],
+    misparented: present.has("notes")
+      ? Number(
+          (
+            await all(
+              misparentedSql(
+                `"${schema}".notes`,
+                (
+                  await all(
+                    "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'notes'",
+                    [schema],
+                  )
+                ).some((row) => row["column_name"] === "_customers_id"),
+                "IS DISTINCT FROM",
+              ),
+            )
+          )[0]?.["n"],
+        )
+      : 0,
     state: present.has("_datatap_state")
       ? stateOf(
           (

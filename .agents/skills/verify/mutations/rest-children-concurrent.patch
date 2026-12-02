@@ -1,0 +1,14 @@
+description: A dependent REST resource fetches its parents' children concurrently instead of one parent at a time.
+--- a/packages/rest/src/load.ts
++++ b/packages/rest/src/load.ts
+@@ -70,7 +70,9 @@ const fetchPages = (
+   ).pipe(
+     Stream.flatMap((parentPage) =>
+       Stream.fromIterable(parentPage.records.filter(keptBy(link.plan))).pipe(
+-        Stream.flatMap((record) => childPages(record, parentPage.url)),
++        Stream.flatMap((record) => childPages(record, parentPage.url), {
++          concurrency: "unbounded",
++        }),
+       ),
+     ),
+   );

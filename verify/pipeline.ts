@@ -1,6 +1,7 @@
 import { createPipeline, RunError } from "datatap";
 import { postgres } from "datatap/postgres";
 import { restApi } from "datatap/rest";
+import type { RestResourceOptions } from "datatap/rest";
 import { sqlite } from "datatap/sqlite";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -11,7 +12,15 @@ import { parseArgs } from "node:util";
 import { checkStep } from "./checks.ts";
 import { holdCommits } from "./hold-commits.ts";
 import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
-import { customers, order, START } from "./shop.fixture.ts";
+import {
+  customers,
+  note,
+  NOTES_PAGE_SIZE,
+  NOTES_PATH,
+  NOTES_PER_CUSTOMER,
+  order,
+  START,
+} from "./shop.fixture.ts";
 import { PIPELINE, snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
 
 const { positionals, values: options } = parseArgs({
@@ -24,6 +33,10 @@ const { positionals, values: options } = parseArgs({
     "fail-on-page": { type: "string" },
     "hang-customers": { type: "boolean", default: false },
     touch: { type: "string", default: "0" },
+    grow: { type: "string", default: "0" },
+    "fail-notes-of": { type: "string" },
+    notes: { type: "boolean", default: false },
+    "drop-customer": { type: "string" },
     api: { type: "string" },
     sqlite: { type: "string" },
     "busy-timeout-ms": { type: "string" },
@@ -56,6 +69,11 @@ const serve = () => {
   const total = integer("orders", options.orders);
   const pageSize = integer("page-size", options["page-size"]);
   const touched = integer("touch", options.touch);
+  const grown = integer("grow", options.grow);
+  const failNotesOf =
+    options["fail-notes-of"] === undefined
+      ? undefined
+      : integer("fail-notes-of", options["fail-notes-of"]);
   const hangOnPage =
     options["hang-on-page"] === undefined
       ? undefined
@@ -120,6 +138,40 @@ const serve = () => {
       return;
     }
 
+    const notesOf = NOTES_PATH.exec(url.pathname)?.[1];
+
+    if (notesOf !== undefined) {
+      const customer = Number(notesOf);
+      const page = Number(url.searchParams.get("page") ?? "1");
+      const since = url.searchParams.get("since");
+
+      if (customer === failNotesOf) {
+        console.log(
+          `failing /customers/${customer}/notes page=${page} since=${since ?? "-"} status=503`,
+        );
+        response.writeHead(503).end("verify harness: injected failure");
+        return;
+      }
+
+      const matching = Array.from({ length: NOTES_PER_CUSTOMER + grown }, (_, index) =>
+        note(customer, index + 1),
+      ).filter((row) => since === null || row.updated_at >= since);
+      const rows = matching.slice((page - 1) * NOTES_PAGE_SIZE, page * NOTES_PAGE_SIZE);
+      const next = new URL(url);
+
+      next.host = request.headers.host ?? next.host;
+      next.searchParams.set("page", String(page + 1));
+      console.log(
+        `served /customers/${customer}/notes page=${page} since=${since ?? "-"} rows=${rows.length}`,
+      );
+      sendJson(
+        response,
+        rows,
+        page * NOTES_PAGE_SIZE < matching.length ? { link: `<${next.href}>; rel="next"` } : {},
+      );
+      return;
+    }
+
     if (url.pathname !== "/orders") {
       response.writeHead(404).end();
       return;
@@ -180,6 +232,32 @@ const run = async () => {
     process.exit(2);
   }
 
+  const dropped =
+    options["drop-customer"] === undefined
+      ? undefined
+      : integer("drop-customer", options["drop-customer"]);
+  const customers: RestResourceOptions = {
+    name: "customers",
+    write: "replace",
+    primaryKey: "id",
+    map: dropped === undefined ? undefined : (row) => (row["id"] === dropped ? undefined : row),
+  };
+  const orders: RestResourceOptions = {
+    name: "orders",
+    write: "merge",
+    primaryKey: "id",
+    endpoint: { path: "orders" },
+    incremental: { field: "updated_at", param: "since", start: new Date(START).toISOString() },
+  };
+  const notes: RestResourceOptions = {
+    name: "notes",
+    write: "merge",
+    primaryKey: "id",
+    parent: { resource: "customers", include: ["id"] },
+    endpoint: "customers/{id}/notes",
+    incremental: { field: "updated_at", param: "since", start: new Date(START).toISOString() },
+  };
+
   const source = restApi({
     name: "shop",
     client: {
@@ -187,16 +265,9 @@ const run = async () => {
       paginator: { type: "link-header" },
       retry: { maxRetries: 0 },
     },
-    resources: [
-      { name: "customers", write: "replace", primaryKey: "id" } as const,
-      {
-        name: "orders",
-        write: "merge",
-        primaryKey: "id",
-        endpoint: { path: "orders" },
-        incremental: { field: "updated_at", param: "since", start: new Date(START).toISOString() },
-      } as const,
-    ].filter((resource) => options.only === undefined || resource.name === options.only),
+    resources: (options.notes ? [customers, notes] : [customers, orders]).filter(
+      (resource) => options.only === undefined || resource.name === options.only,
+    ),
   });
 
   const controller = new AbortController();

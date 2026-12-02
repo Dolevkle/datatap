@@ -1,7 +1,7 @@
 description: The REST source never sends the incremental param (since=).
---- a/packages/rest/src/rest-api.ts
-+++ b/packages/rest/src/rest-api.ts
-@@ -59,7 +59,7 @@
+--- a/packages/rest/src/records.ts
++++ b/packages/rest/src/records.ts
+@@ -32,7 +32,7 @@ export const resolveEndpoint = (
      url.searchParams.set(name, String(value));
    }
  

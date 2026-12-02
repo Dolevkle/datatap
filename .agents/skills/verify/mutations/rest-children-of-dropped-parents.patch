@@ -1,0 +1,12 @@
+description: A dependent REST resource fetches and stores the children of a parent record that the parent's map drops.
+--- a/packages/rest/src/load.ts
++++ b/packages/rest/src/load.ts
+@@ -68,7 +68,7 @@ const fetchPages = (
+     undefined,
+   ).pipe(
+     Stream.flatMap((parentPage) =>
+-      Stream.fromIterable(parentPage.records.filter(keptBy(link.plan))).pipe(
++      Stream.fromIterable(parentPage.records).pipe(
+         Stream.flatMap((record) => childPages(record, parentPage.url)),
+       ),
+     ),

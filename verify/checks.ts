@@ -1,5 +1,6 @@
 import { Checker } from "./checker.ts";
 import type { Evidence } from "./checker.ts";
+import { dependentSteps } from "./dependent.checks.ts";
 import type { Incremental } from "./report.ts";
 
 const START = "2026-01-01T00:00:00.000Z";
@@ -420,6 +421,7 @@ const STEPS = new Map<string, Step>([
   ["destination-failure/refused", refusedConnection],
   ["destination-failure/dropped", droppedConnection],
   ["destination-failure/recover", failureRecover],
+  ...dependentSteps,
 ]);
 
 export const checkStep = (step: string, evidence: Evidence) => {

@@ -25,3 +25,19 @@ export const customers = [1, 2, 3, 4, 5].map((id) => ({
   name: `Customer ${id}`,
   address: { city: id % 2 === 0 ? "Haifa" : "Tel Aviv", zip: `${id}0000` },
 }));
+
+export const NOTES_PER_CUSTOMER = 3;
+
+export const NOTES_PAGE_SIZE = 2;
+
+export const NOTES_PATH = /^\/customers\/(\d+)\/notes$/;
+
+export const note = (customer: number, position: number) => {
+  const id = customer * 100 + position;
+  const updatedAt =
+    position <= NOTES_PER_CUSTOMER
+      ? START + (position - 1) * MINUTE
+      : TOUCHED_START + ((position - NOTES_PER_CUSTOMER - 1) * 10 + customer) * MINUTE;
+
+  return { id, body: `note ${id}`, updated_at: new Date(updatedAt).toISOString() };
+};

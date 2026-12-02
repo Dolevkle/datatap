@@ -7,7 +7,7 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure"
+ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
@@ -350,6 +350,17 @@ journey_destination_failure() {
     check destination-failure/dropped
     plain_step destination-failure recover
   fi
+}
+
+journey_dependent() {
+  plain_step dependent fail --fail-notes-of 3 -- --notes --batch-size 2
+  plain_step dependent recover -- --notes
+  plain_step dependent grow --grow 1 -- --notes
+  plain_step dependent repeat --grow 1 -- --notes
+}
+
+journey_dependent_drop() {
+  plain_step dependent-drop run -- --notes --drop-customer 2
 }
 
 for journey in $journeys; do

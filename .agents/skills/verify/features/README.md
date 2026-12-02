@@ -37,3 +37,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Overlapping runs](./overlapping-runs.md): two runs of one pipeline at once keep each other's cursors and never duplicate rows.
 - [Cancellation](./cancellation.md): aborting the run's `signal` rejects with a retryable `RunError`, rolls back the resource in progress, stops a lock wait at once, and reports a resource whose commit completed as `loaded`.
 - [Destination failures](./destination-failures.md): a bad Postgres password, a refused connection and a SQLite lock timeout reject with a `kind`, `retryable` and `hint`, not `unknown`.
+- [Dependent resources](./dependent-resources.md): a REST resource with a `parent` loads each parent record's children in parent order, tags them with the parent's field, and keeps its own cursor.

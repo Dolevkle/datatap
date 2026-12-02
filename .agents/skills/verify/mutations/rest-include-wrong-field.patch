@@ -1,0 +1,12 @@
+description: A dependent REST resource copies the wrong parent field into the included column.
+--- a/packages/rest/src/parent.ts
++++ b/packages/rest/src/parent.ts
+@@ -88,7 +88,7 @@ export const includeParent = (
+   | { readonly kind: "record"; readonly record: MappedRecord }
+   | { readonly kind: "conflict"; readonly key: string } => {
+   const included = fields.map(
+-    (field) => [`_${parentName}_${field}`, readPath(parent, field) ?? null] as const,
++    (field) => [`_${parentName}_${field}`, readPath(parent, "name") ?? null] as const,
+   );
+   const conflict = included.find(([key]) => Object.hasOwn(mapped, key));
+ 
