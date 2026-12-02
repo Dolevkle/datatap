@@ -6,19 +6,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
-import { Pool } from "pg";
 
 import { checkStep } from "./checks.ts";
 import { holdCommits } from "./hold-commits.ts";
 import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
 import { customers, order, START } from "./shop.fixture.ts";
-import { parseState } from "./report.ts";
-import type { Snapshot, StoredState, TableStats } from "./report.ts";
-
-const PIPELINE = "verify";
-const TABLES = ["customers", "orders"];
+import { PIPELINE, snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
 
 const { positionals, values: options } = parseArgs({
   allowPositionals: true,
@@ -233,154 +227,6 @@ const run = async () => {
     );
     process.exitCode = 1;
   }
-};
-
-type Cell = string | number | bigint | boolean | null;
-
-const cursorOf = (table: string) => (table === "orders" ? "updated_at" : "id");
-
-const statsSql = (table: string, cursor: string) =>
-  `SELECT count(*) AS rows, count(DISTINCT id) AS distinct_ids, max(${cursor}) AS max_cursor FROM ${table}`;
-
-const loadIdsSql = (table: string) =>
-  `SELECT DISTINCT _datatap_load_id AS load_id FROM ${table} ORDER BY load_id`;
-
-const refundedSql = (table: string) =>
-  `SELECT id FROM ${table} WHERE status = 'refunded' ORDER BY id`;
-
-const sampleSql = (table: string) =>
-  `SELECT id || ' ' || status || ' ' || updated_at AS line FROM ${table} ORDER BY id LIMIT 3`;
-
-const lines = (rows: ReadonlyArray<Readonly<Record<string, Cell | Uint8Array>>>) =>
-  rows.map((row) => String(row["line"]));
-
-const toStats = (
-  counted: Readonly<Record<string, Cell | Uint8Array>> | undefined,
-  loadIds: ReadonlyArray<Readonly<Record<string, Cell | Uint8Array>>>,
-  table: string,
-): TableStats => {
-  const maxCursor = counted?.["max_cursor"];
-
-  return {
-    rows: Number(counted?.["rows"]),
-    distinctIds: Number(counted?.["distinct_ids"]),
-    loadIds: loadIds.map((row) => {
-      const loadId = row["load_id"];
-
-      return typeof loadId === "string" ? loadId : null;
-    }),
-    maxCursor:
-      maxCursor === undefined || maxCursor === null
-        ? null
-        : table === "orders"
-          ? String(maxCursor)
-          : Number(maxCursor),
-  };
-};
-
-const stateOf = (
-  row: Readonly<Record<string, Cell | Uint8Array>> | undefined,
-): StoredState | "missing" => {
-  const state = row?.["state"];
-
-  return typeof state === "string" ? parseState(state) : "missing";
-};
-
-const snapshotSqlite = (path: string): Snapshot => {
-  if (!existsSync(path)) {
-    return {
-      tables: Object.fromEntries(TABLES.map((table) => [table, "missing" as const])),
-      refunded: [],
-      sample: [],
-      state: "missing",
-    };
-  }
-
-  const database = new DatabaseSync(path, { readOnly: true });
-  const all = (sql: string, ...parameters: ReadonlyArray<string>) =>
-    database.prepare(sql).all(...parameters);
-  const present = new Set(
-    all("SELECT name FROM sqlite_master WHERE type = 'table'").map((row) => row["name"]),
-  );
-  const tables = Object.fromEntries(
-    TABLES.map((table) => [
-      table,
-      present.has(table)
-        ? toStats(
-            all(statsSql(`"${table}"`, cursorOf(table)))[0],
-            all(loadIdsSql(`"${table}"`)),
-            table,
-          )
-        : ("missing" as const),
-    ]),
-  );
-  const snapshot: Snapshot = {
-    tables,
-    refunded: present.has("orders")
-      ? all(refundedSql("orders")).map((row) => Number(row["id"]))
-      : [],
-    sample: present.has("orders") ? lines(all(sampleSql("orders"))) : [],
-    state: present.has("_datatap_state")
-      ? stateOf(all("SELECT state FROM _datatap_state WHERE pipeline_name = ?", PIPELINE)[0])
-      : "missing",
-  };
-
-  database.close();
-
-  return snapshot;
-};
-
-const snapshotPostgres = async (connectionString: string, schema: string): Promise<Snapshot> => {
-  const pool = new Pool({ connectionString });
-  const all = async (sql: string, parameters: ReadonlyArray<string> = []) =>
-    (await pool.query<Record<string, Cell>>(sql, [...parameters])).rows;
-  const present = new Set(
-    (
-      await all("SELECT table_name FROM information_schema.tables WHERE table_schema = $1", [
-        schema,
-      ])
-    ).map((row) => row["table_name"]),
-  );
-  const tables: Record<string, TableStats | "missing"> = {};
-
-  for (const table of TABLES) {
-    const qualified = `"${schema}"."${table}"`;
-
-    tables[table] = present.has(table)
-      ? toStats(
-          (
-            await all(
-              `SELECT rows::int, distinct_ids::int, max_cursor::text FROM (${statsSql(qualified, cursorOf(table))}) AS counted`,
-            )
-          )[0],
-          await all(loadIdsSql(qualified)),
-          table,
-        )
-      : "missing";
-  }
-
-  const orders = `"${schema}".orders`;
-  const snapshot: Snapshot = {
-    tables,
-    refunded: present.has("orders")
-      ? (await all(refundedSql(orders))).map((row) => Number(row["id"]))
-      : [],
-    sample: present.has("orders") ? lines(await all(sampleSql(orders))) : [],
-    state: present.has("_datatap_state")
-      ? stateOf(
-          (
-            await all(
-              `SELECT state::text AS state FROM "${schema}"._datatap_state WHERE pipeline_name = $1`,
-              [PIPELINE],
-            )
-          )[0],
-        )
-      : "missing",
-  };
-
-  await pool.end();
-
-  return snapshot;
 };
 
 const snapshot = async () => {
