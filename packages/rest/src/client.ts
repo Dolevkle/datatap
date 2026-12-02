@@ -4,7 +4,7 @@ import { Clock, Context, Duration, Effect, Layer, Predicate, Ref, Schedule, Sche
 import { authorize } from "./auth.ts";
 import { HttpError, RequestError, ResponseError } from "./errors.ts";
 import type { JsonValue } from "./json.ts";
-import { nextSlot, retryAfterMillis } from "./timing.ts";
+import { failureOfResponse, nextSlot, retryAfterMillis } from "./timing.ts";
 import type { ClientOptions } from "./types.ts";
 
 export interface RestRequest {
@@ -151,6 +151,7 @@ export class RestClient extends Context.Service<
             status: response.status,
             message: `GET ${href} returned ${response.status} ${response.statusText}${excerpt}`,
             retryAfterMs: retryAfterMillis(response.headers.get("retry-after"), now),
+            ...failureOfResponse(response.status, response.headers),
           });
         }
 

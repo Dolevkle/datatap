@@ -1,7 +1,7 @@
 import type { FailureKind } from "@datatap/core";
 import { Schema } from "effect";
 
-import { failureKindOfStatus, hintForStatus } from "./timing.ts";
+import { HttpFailureKind } from "./timing.ts";
 
 export class RequestError extends Schema.TaggedError<
   RequestError,
@@ -19,16 +19,10 @@ export class HttpError extends Schema.TaggedError<HttpError, { readonly brand: u
     status: Schema.Int,
     message: Schema.String,
     retryAfterMs: Schema.UndefinedOr(Schema.Finite),
+    kind: HttpFailureKind,
+    hint: Schema.UndefinedOr(Schema.String),
   },
-) {
-  get kind() {
-    return failureKindOfStatus(this.status);
-  }
-
-  get hint() {
-    return hintForStatus(this.status);
-  }
-}
+) {}
 
 export class ResponseError extends Schema.TaggedError<
   ResponseError,

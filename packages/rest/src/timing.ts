@@ -1,4 +1,4 @@
-import type { FailureKind } from "@datatap/core";
+import { Schema } from "effect";
 
 const WHOLE_SECONDS = /^\d+$/;
 
@@ -18,25 +18,41 @@ export const retryAfterMillis = (header: string | null, now: number) => {
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 };
 
-export const failureKindOfStatus = (status: number): FailureKind => {
-  if (status === 401 || status === 403) {
-    return "auth";
-  }
+export const HttpFailureKind = Schema.Literals(["auth", "rate-limit", "transient", "data"]);
 
-  if (status === 429) {
-    return "rate-limit";
-  }
+interface HttpFailure {
+  readonly kind: typeof HttpFailureKind.Type;
+  readonly hint: string | undefined;
+}
 
-  return status === 408 || status >= 500 ? "transient" : "data";
+const RATE_LIMITED: HttpFailure = {
+  kind: "rate-limit",
+  hint: "Lower client.requestsPerSecond, raise retry.maxRetries, or run less often.",
 };
 
-const HINTS = new Map([
-  [401, "Check the credentials in client.auth."],
-  [403, "The credentials were accepted but lack access to this endpoint. Check their scopes."],
-  [429, "Lower client.requestsPerSecond, raise retry.maxRetries, or run less often."],
-]);
+const signalsRateLimit = (headers: Headers) =>
+  headers.has("retry-after") || headers.get("x-ratelimit-remaining")?.trim() === "0";
 
-export const hintForStatus = (status: number) => HINTS.get(status);
+const HTTP_FAILURES: ReadonlyArray<
+  readonly [matches: (status: number, headers: Headers) => boolean, failure: HttpFailure]
+> = [
+  [(status) => status === 429, RATE_LIMITED],
+  [(status, headers) => status === 403 && signalsRateLimit(headers), RATE_LIMITED],
+  [(status) => status === 401, { kind: "auth", hint: "Check the credentials in client.auth." }],
+  [
+    (status) => status === 403,
+    {
+      kind: "auth",
+      hint: "The credentials were accepted but lack access to this endpoint. Check their scopes.",
+    },
+  ],
+  [(status) => status === 408 || status >= 500, { kind: "transient", hint: undefined }],
+];
+
+const DATA_FAILURE: HttpFailure = { kind: "data", hint: undefined };
+
+export const failureOfResponse = (status: number, headers: Headers) =>
+  HTTP_FAILURES.find(([matches]) => matches(status, headers))?.[1] ?? DATA_FAILURE;
 
 export const nextSlot = (nextAllowedAt: number, now: number, interval: number) => {
   const start = Math.max(nextAllowedAt, now);
