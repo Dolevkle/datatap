@@ -161,6 +161,7 @@ describe("failed runs", () => {
       operation: "begin a transaction",
     });
     expect(error.resources).toStrictEqual([{ status: "failed", resource: "rows", table: "rows" }]);
+    expect([error.kind, error.retryable]).toStrictEqual(["unknown", false]);
     await blocking.rollback();
   });
 
