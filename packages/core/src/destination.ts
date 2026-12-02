@@ -25,7 +25,7 @@ export interface DestinationTransaction {
 }
 
 export interface DestinationConnection {
-  readonly readState: (pipeline: string) => Promise<string | undefined>;
+  readonly readState: (pipeline: string, signal: AbortSignal) => Promise<string | undefined>;
   readonly begin: () => Promise<DestinationTransaction>;
   readonly close: () => Promise<void>;
 }

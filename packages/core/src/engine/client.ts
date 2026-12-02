@@ -140,7 +140,9 @@ export class DestinationClient extends Context.Service<
 
         return DestinationClient.of({
           readState: (pipeline) =>
-            callDestination(destination, "read state", () => connection.readState(pipeline)),
+            callDestination(destination, "read state", (signal) =>
+              connection.readState(pipeline, signal),
+            ),
           transaction,
         });
       }),

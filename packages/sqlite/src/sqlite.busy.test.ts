@@ -44,6 +44,18 @@ const countOf = (path: string, table: string) => {
   return row?.["total"];
 };
 
+const tablesOf = (path: string) => {
+  const database = new DatabaseSync(path);
+  const names = database
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((row) => row["name"]);
+
+  database.close();
+
+  return names;
+};
+
 describe("busyTimeoutMs", () => {
   it.prop(
     "rejects a negative integer and a fraction",
@@ -127,35 +139,98 @@ describe("two runs on one file", () => {
     expect(countOf(path, "slow")).toBe(1);
   });
 
-  it("waits for a write lock held while the database is first set up", async () => {
+  it("connects and reads no state while another connection holds the write lock on a fresh file", async () => {
     const path = join(directory, "fresh.db");
     const holder = new DatabaseSync(path);
 
     holder.exec("BEGIN IMMEDIATE");
     holder.exec("CREATE TABLE other (id INTEGER)");
 
-    const connecting = sqlite({ path, busyTimeoutMs: 60_000 }).connect();
+    const connection = await sqlite({ path, busyTimeoutMs: 60_000 }).connect();
+
+    expect(await connection.readState("anything", new AbortController().signal)).toBeUndefined();
+    await connection.close();
+    holder.exec("COMMIT");
+    expect(tablesOf(path)).toStrictEqual(["other"]);
+    holder.close();
+  });
+
+  it("stops at once when cancelled while another connection holds the write lock on a fresh file", async () => {
+    const path = join(directory, "fresh.db");
+    const holder = new DatabaseSync(path);
+    const cancel = new AbortController();
+
+    holder.exec("BEGIN IMMEDIATE");
+    holder.exec("CREATE TABLE other (id INTEGER)");
+
+    const error = await runErrorOf(
+      createPipeline({ name: "fresh", destination: sqlite({ path, busyTimeoutMs: 60_000 }) }).run(
+        rowsOf("rows"),
+        {
+          signal: cancel.signal,
+          onProgress: (event) => {
+            if (event.kind === "resource-started") {
+              cancel.abort();
+            }
+          },
+        },
+      ),
+    );
+
+    expect(error.kind).toBe("cancelled");
+    holder.exec("COMMIT");
+    expect(tablesOf(path)).toStrictEqual(["other"]);
+    holder.close();
+  });
+
+  it("reads state once a writer that locks out readers lets go", async () => {
+    const path = join(directory, "exclusive.db");
+    const holder = new DatabaseSync(path);
+    const connection = await sqlite({ path, busyTimeoutMs: 60_000 }).connect();
+
+    holder.exec("BEGIN EXCLUSIVE");
+
+    const reading = connection.readState("anything", new AbortController().signal);
 
     holder.exec("COMMIT");
 
-    const connection = await connecting;
-
-    expect(await connection.readState("anything")).toBeUndefined();
+    await expect(reading).resolves.toBeUndefined();
     await connection.close();
     holder.close();
   });
 
-  it("fails to connect at once when the timeout is zero and the setup is locked out", async () => {
-    const path = join(directory, "fresh.db");
+  it("stops waiting to read state when the signal aborts", async () => {
+    const path = join(directory, "exclusive.db");
     const holder = new DatabaseSync(path);
+    const cancel = new AbortController();
+    const connection = await sqlite({ path, busyTimeoutMs: 60_000 }).connect();
 
-    holder.exec("BEGIN IMMEDIATE");
-    holder.exec("CREATE TABLE other (id INTEGER)");
+    holder.exec("BEGIN EXCLUSIVE");
 
-    await expect(sqlite({ path, busyTimeoutMs: 0 }).connect()).rejects.toMatchObject({
-      errcode: 5,
+    const reading = connection.readState("anything", cancel.signal);
+
+    cancel.abort();
+
+    await expect(reading).rejects.toMatchObject({
+      message: "Cancelled while waiting to read state.",
     });
+    await connection.close();
+    holder.exec("ROLLBACK");
     holder.close();
+  });
+
+  it("creates the state table in the first transaction", async () => {
+    const path = join(directory, "fresh.db");
+    const connection = await sqlite({ path }).connect();
+
+    expect(tablesOf(path)).toStrictEqual([]);
+
+    const transaction = await connection.begin();
+
+    expect(await transaction.readState("anything")).toBeUndefined();
+    await transaction.commit(new AbortController().signal);
+    await connection.close();
+    expect(tablesOf(path)).toStrictEqual(["_datatap_state"]);
   });
 });
 

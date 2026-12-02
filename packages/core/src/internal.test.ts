@@ -166,7 +166,7 @@ describe("fromEffect", () => {
     await transaction.commit(signal);
     await transaction.rollback();
 
-    expect(await connection.readState("p")).toBe("state of p");
+    expect(await connection.readState("p", signal)).toBe("state of p");
     expect(await transaction.readState("p")).toBe("inside p");
     expect(seen).toStrictEqual([
       ["lockResource", scope],
@@ -183,20 +183,22 @@ describe("fromEffect", () => {
     ["lockResource", "for a lock"],
     ["lockState", "for a lock"],
     ["commit", "to commit"],
+    ["readState", "to read state"],
   ] as const)("stops waiting in %s when the signal aborts", async (operation, waitingFor) => {
     const reason = new Error("run cancelled");
     const controller = new AbortController();
     const connection = await fromEffect(
       "driver",
-      Effect.succeed(
-        connectionOver(
+      Effect.succeed({
+        ...connectionOver(
           transactionOver({
             lockResource: () => Effect.never,
             lockState: () => Effect.never,
             commit: Effect.never,
           }),
         ),
-      ),
+        readState: () => Effect.never,
+      }),
     ).connect();
     const transaction = await connection.begin();
     const waiting = {
@@ -204,6 +206,7 @@ describe("fromEffect", () => {
         transaction.lockResource({ pipeline: "p", resource: "r" }, controller.signal),
       lockState: () => transaction.lockState("p", controller.signal),
       commit: () => transaction.commit(controller.signal),
+      readState: () => connection.readState("p", controller.signal),
     }[operation]();
 
     controller.abort(reason);

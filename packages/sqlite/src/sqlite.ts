@@ -20,6 +20,9 @@ const STATE_TABLE = quote("_datatap_state");
 
 const CREATE_STATE_TABLE = `CREATE TABLE IF NOT EXISTS ${STATE_TABLE} (pipeline_name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)`;
 
+const STATE_TABLE_EXISTS =
+  "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_datatap_state'";
+
 const READ_STATE = `SELECT state FROM ${STATE_TABLE} WHERE pipeline_name = ?`;
 
 const WRITE_STATE = `INSERT INTO ${STATE_TABLE} (pipeline_name, state, updated_at) VALUES (?, ?, ?) ON CONFLICT (pipeline_name) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`;
@@ -37,6 +40,10 @@ export const session = (database: DatabaseSync, busyTimeoutMs: number) => {
 
   const readState = (pipeline: string) =>
     attempt(() => {
+      if (database.prepare(STATE_TABLE_EXISTS).get() === undefined) {
+        return undefined;
+      }
+
       const state = database.prepare(READ_STATE).get(pipeline)?.["state"];
 
       return typeof state === "string" ? state : undefined;
@@ -61,7 +68,7 @@ export const session = (database: DatabaseSync, busyTimeoutMs: number) => {
               database.exec("BEGIN IMMEDIATE");
               state = "open";
             }),
-          )
+          ).pipe(Effect.andThen(exec(CREATE_STATE_TABLE)))
         : Effect.void,
     );
 
@@ -116,7 +123,10 @@ export const session = (database: DatabaseSync, busyTimeoutMs: number) => {
     };
   };
 
-  return { readState, begin: Effect.sync(transaction) };
+  return {
+    readState: (pipeline: string) => retryBusy(readState(pipeline)),
+    begin: Effect.sync(transaction),
+  };
 };
 
 export const sqlite = (options: SqliteOptions): Destination => {
@@ -136,8 +146,6 @@ export const sqlite = (options: SqliteOptions): Destination => {
               (owned) => Effect.sync(() => owned.close()),
             )
           : options.database;
-
-      yield* retryWhileBusy(busyTimeoutMs)(attempt(() => database.exec(CREATE_STATE_TABLE)));
 
       return session(database, busyTimeoutMs);
     }),

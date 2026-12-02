@@ -41,7 +41,7 @@ const makeResource = (spec: ResourceSpec, table: string, beforeFirstRecord: () =
 
 const stateOf = async (destination: Destination) => {
   const connection = await destination.connect();
-  const state = await connection.readState(PIPELINE);
+  const state = await connection.readState(PIPELINE, new AbortController().signal);
 
   await connection.close();
 

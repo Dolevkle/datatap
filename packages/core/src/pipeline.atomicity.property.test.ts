@@ -41,7 +41,7 @@ const withoutLoadId = ({ [LOAD_ID]: _loadId, ...row }: Row) => row;
 
 const snapshot = async (destination: MemoryDestination) => {
   const connection = await destination.connect();
-  const state = await connection.readState("atomic");
+  const state = await connection.readState("atomic", new AbortController().signal);
 
   await connection.close();
 

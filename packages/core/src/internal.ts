@@ -39,7 +39,7 @@ export interface EffectConnection {
 const run = <A>(operation: Operation<A>) =>
   Effect.runPromise(operation.pipe(Effect.mapError(({ cause }) => cause)));
 
-const untilAborted = (waitingFor: string, operation: Operation<void>, signal: AbortSignal) =>
+const untilAborted = <A>(waitingFor: string, operation: Operation<A>, signal: AbortSignal) =>
   run(
     operation.pipe(
       Effect.raceFirst(
@@ -70,7 +70,8 @@ export const fromEffect = (
     );
 
     return {
-      readState: (pipeline) => run(connection.readState(pipeline)),
+      readState: (pipeline, signal) =>
+        untilAborted("to read state", connection.readState(pipeline), signal),
       begin: async () => {
         const transaction = await run(connection.begin);
 
