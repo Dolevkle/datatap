@@ -24,14 +24,10 @@ export const toEpochMicros = (value: string): bigint | undefined => {
     offsetMinutes = "0",
   ] = parts;
   const offset = (sign === "-" ? -1 : 1) * (Number(offsetHours) * 60 + Number(offsetMinutes));
-  const millis = Date.UTC(
-    Number(year),
-    Number(month) - 1,
-    Number(day),
-    Number(hour),
-    Number(minute) - offset,
-    Number(second),
-  );
+  const instant = new Date(0);
+  instant.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  instant.setUTCHours(Number(hour), Number(minute) - offset, Number(second));
+  const millis = instant.getTime();
 
   return (
     BigInt(millis) * 1000n + BigInt(fraction.padEnd(MICROS_DIGITS, "0").slice(0, MICROS_DIGITS))

@@ -45,6 +45,53 @@ const failingAfterStateWrite = (inner: Storage): Storage => ({
   },
 });
 
+const failingFirstDelete = (inner: Storage): Storage => {
+  let deletes = 0;
+
+  return {
+    read: (key) => inner.read(key),
+    write: (key, body, condition) => inner.write(key, body, condition),
+    upload: (key) => inner.upload(key),
+    delete: async (key) => {
+      deletes += 1;
+
+      if (deletes === 1) {
+        throw new Error("first delete failed");
+      }
+
+      await inner.delete(key);
+    },
+  };
+};
+
+const failingFirstAbort = (inner: Storage): Storage => {
+  let aborts = 0;
+
+  return {
+    read: (key) => inner.read(key),
+    write: (key, body, condition) => inner.write(key, body, condition),
+    delete: (key) => inner.delete(key),
+    upload: async (key) => {
+      const upload = await inner.upload(key);
+
+      return {
+        part: (bytes) => upload.part(bytes),
+        complete: () => upload.complete(),
+        abort: async () => {
+          aborts += 1;
+          await upload.abort();
+
+          if (aborts === 1) {
+            throw new Error("first abort reported a failure");
+          }
+        },
+      };
+    },
+  };
+};
+
+const tags: TableSchema = { ...notes, name: "tags" };
+
 const failingSecondCompletion = (inner: Storage): Storage => {
   let completions = 0;
 
@@ -232,6 +279,48 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     expect(readdirSync(join(directory, "notes"))).toHaveLength(1);
   });
 
+  it("still removes its other files when one delete fails after a state conflict", async () => {
+    const connection = await filesystem({
+      storage: failingFirstDelete(storage()),
+      format,
+    }).connect();
+    const slow = await connection.begin();
+    const fast = await connection.begin();
+    await slow.readState("race");
+    await fast.readState("race");
+    await slow.insert(notes, [{ _datatap_load_id: "slow", id: 1 }]);
+    await slow.insert(tags, [{ _datatap_load_id: "slow", id: 1 }]);
+    await fast.writeState("race", "{}");
+    await fast.commit(new AbortController().signal);
+    await slow.writeState("race", "{}");
+
+    await expect(slow.commit(new AbortController().signal)).rejects.toMatchObject({
+      _tag: "StateConflict",
+    });
+    await connection.close();
+
+    expect({
+      notes: readdirSync(join(directory, "notes")).length,
+      tags: readdirSync(join(directory, "tags")),
+    }).toStrictEqual({ notes: 1, tags: [] });
+  });
+
+  it("still aborts its other uploads when one abort fails on rollback", async () => {
+    const connection = await filesystem({
+      storage: failingFirstAbort(storage()),
+      format,
+    }).connect();
+    const transaction = await connection.begin();
+    await transaction.readState("aborted");
+    await transaction.insert(notes, [{ _datatap_load_id: "a", id: 1 }]);
+    await transaction.insert(tags, [{ _datatap_load_id: "a", id: 1 }]);
+
+    await transaction.rollback();
+    await connection.close();
+
+    expect(readdirSync(join(directory, "_datatap", "tmp"))).toStrictEqual([]);
+  });
+
   it("removes its files and fails as transient when the state lock is held", async () => {
     mkdirSync(join(directory, "_datatap"));
     writeFileSync(join(directory, "_datatap", "locked.json.lock"), "");
@@ -285,6 +374,14 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     expect((await manifestOf(storage(), "named"))?.files["rows"]?.[0]).toMatch(
       new RegExp(`^rows/${result.loadId}-[0-9a-z]{6}\\.${format}$`),
     );
+  });
+
+  it("names the folder of a table with letters outside ASCII exactly as the table", async () => {
+    const rows = defineResource({ name: "Café Orders", load: () => [{ id: 1 }] });
+
+    await createPipeline({ name: "unicode", destination: destination() }).run(rows);
+
+    expect(readdirSync(directory).toSorted()).toStrictEqual(["_datatap", "café_orders"]);
   });
 
   it("writes one file for many batches of the same columns", async () => {
@@ -457,6 +554,7 @@ describe("filesystem destination writing parquet", () => {
     ).rejects.toMatchObject({
       _tag: "UnwritableValue",
       kind: "data",
+      hint: expect.stringContaining("Convert the value in the resource's map"),
     });
     await transaction.rollback();
     await connection.close();

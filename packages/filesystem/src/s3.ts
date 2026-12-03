@@ -106,18 +106,6 @@ const isConflict = (error: unknown) => {
   return name !== undefined && CONFLICTS.has(name);
 };
 
-const concat = (chunks: ReadonlyArray<Uint8Array>) => {
-  const joined = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.length;
-  }
-
-  return joined;
-};
-
 export const s3 = (options: S3Options): Storage => {
   const { bucket } = options;
   const client = options.client ?? new S3Client({});
@@ -194,7 +182,7 @@ export const s3 = (options: S3Options): Storage => {
     const sendPart = async () => {
       const UploadId = await startedUpload();
       const PartNumber = parts.length + 1;
-      const Body = concat(buffered);
+      const Body = Buffer.concat(buffered);
       buffered.length = 0;
       bufferedSize = 0;
       const sent = await client.send(
@@ -214,7 +202,9 @@ export const s3 = (options: S3Options): Storage => {
       },
       complete: async () => {
         if (uploadId === undefined) {
-          await client.send(new PutObjectCommand({ Bucket: bucket, Key, Body: concat(buffered) }));
+          await client.send(
+            new PutObjectCommand({ Bucket: bucket, Key, Body: Buffer.concat(buffered) }),
+          );
 
           return;
         }

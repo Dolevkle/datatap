@@ -7,7 +7,7 @@ const intBetween = (minimum: number, maximum: number) =>
   Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 
 const Instant = Schema.Struct({
-  seconds: intBetween(0, 4_102_444_800),
+  seconds: intBetween(-62_135_596_800, 4_102_444_800),
   micros: intBetween(0, 999_999),
   offsetMinutes: Schema.Literals([0, -300, -210, 60, 345, 840]),
   separator: Schema.Literals(["T", " "]),

@@ -1,11 +1,11 @@
-import type { Destination, FailureClassification, Row, TableSchema } from "@datatap/core";
+import type { Destination, Row, TableSchema } from "@datatap/core";
 import { DriverError, attemptPromise, fromEffect } from "@datatap/core/internal";
 import type { EffectTransaction } from "@datatap/core/internal";
 import { Effect, Predicate, Random, Schema } from "effect";
 
 import { createEncoder } from "./encoding.ts";
 import type { FileEncoder, FileFormat } from "./encoding.ts";
-import { InvalidStateObject, MergeNotSupported } from "./errors.ts";
+import { InvalidStateObject, MergeNotSupported, StateConflict } from "./errors.ts";
 import type { Storage, Upload } from "./storage.ts";
 
 export interface FilesystemOptions {
@@ -51,8 +51,6 @@ export const stateKey = (pipeline: string) => `_datatap/${encodeURIComponent(pip
 
 const text = new TextEncoder();
 
-const fail = (cause: unknown) => Effect.fail(new DriverError({ cause }));
-
 const loadState = Effect.fnUntraced(function* (storage: Storage, pipeline: string) {
   const key = stateKey(pipeline);
   const stored = yield* attemptPromise(() => storage.read(key));
@@ -87,21 +85,28 @@ const loadState = Effect.fnUntraced(function* (storage: Storage, pipeline: strin
 });
 
 const removeFiles = (storage: Storage, keys: ReadonlyArray<string>, message: string) =>
-  Effect.forEach(keys, (key) => attemptPromise(() => storage.delete(key)), {
-    discard: true,
-  }).pipe(Effect.ignore({ log: "Warn", message }));
+  Effect.forEach(
+    keys,
+    (key) =>
+      attemptPromise(() => storage.delete(key)).pipe(Effect.ignore({ log: "Warn", message })),
+    { discard: true },
+  );
+
+const sameFiles = (left: ReadonlyArray<string> = [], right: ReadonlyArray<string> = []) =>
+  left.length === right.length && left.every((key, index) => key === right[index]);
 
 const fileName = (table: TableSchema, rows: ReadonlyArray<Row>, format: FileFormat) =>
   Effect.map(Random.nextIntBetween(0, 36 ** 6), (suffix) => {
     const loadId = rows[0]?.[LOAD_ID_COLUMN];
     const prefix = typeof loadId === "string" ? loadId : "load";
 
-    return `${encodeURIComponent(table.name)}/${prefix}-${suffix.toString(36).padStart(6, "0")}.${format}`;
+    return `${table.name}/${prefix}-${suffix.toString(36).padStart(6, "0")}.${format}`;
   });
 
 const transaction = (storage: Storage, format: FileFormat): EffectTransaction => {
   const tables = new Map<string, TableWrite>();
   let loaded: LoadedState | undefined;
+  let claimedTable = "";
   let written: { readonly pipeline: string; readonly state: string } | undefined;
 
   const tableWrite = (name: string) => {
@@ -141,10 +146,12 @@ const transaction = (storage: Storage, format: FileFormat): EffectTransaction =>
   const insert = Effect.fnUntraced(function* (table: TableSchema, rows: ReadonlyArray<Row>) {
     const entry = tableWrite(table.name);
 
-    if (entry.open !== undefined && entry.open.encoder.columns !== table.columns.length) {
-      if (format === "parquet") {
-        yield* closeFile(entry);
-      }
+    if (
+      format === "parquet" &&
+      entry.open !== undefined &&
+      entry.open.encoder.columns !== table.columns.length
+    ) {
+      yield* closeFile(entry);
     }
 
     const file = entry.open ?? (yield* openFile(table, rows));
@@ -211,14 +218,30 @@ const transaction = (storage: Storage, format: FileFormat): EffectTransaction =>
   });
 
   return {
-    lockResource: () => Effect.void,
-    lockState: () => Effect.void,
-    readState: (pipeline) =>
-      Effect.map(loadState(storage, pipeline), (state) => {
-        loaded = state;
-
-        return state.state;
+    lockResource: ({ resource }) =>
+      Effect.sync(() => {
+        claimedTable = resource;
       }),
+    lockState: () => Effect.void,
+    readState: Effect.fnUntraced(function* (pipeline: string) {
+      const state = yield* loadState(storage, pipeline);
+
+      if (
+        loaded !== undefined &&
+        !sameFiles(loaded.files[claimedTable], state.files[claimedTable])
+      ) {
+        return yield* new DriverError({
+          cause: new StateConflict({
+            key: stateKey(pipeline),
+            message: `Another run committed files of ${claimedTable} after this run read the state of ${pipeline}.`,
+          }),
+        });
+      }
+
+      loaded = state;
+
+      return state.state;
+    }),
     applySchemaChanges: () => Effect.void,
     truncate: (table) =>
       Effect.sync(() => {
@@ -226,10 +249,12 @@ const transaction = (storage: Storage, format: FileFormat): EffectTransaction =>
       }),
     insert,
     upsert: (table) =>
-      fail(
-        new MergeNotSupported({
-          table: table.name,
-          message: `Resource ${table.name} uses write: "merge", which the filesystem destination does not support.`,
+      Effect.fail(
+        new DriverError({
+          cause: new MergeNotSupported({
+            table: table.name,
+            message: `Resource ${table.name} uses write: "merge", which the filesystem destination does not support.`,
+          }),
         }),
       ),
     writeState: (pipeline, state) =>
@@ -256,7 +281,12 @@ const transaction = (storage: Storage, format: FileFormat): EffectTransaction =>
     rollback: Effect.suspend(() =>
       Effect.forEach(
         [...pendingFiles(), ...openFiles()],
-        (file) => (file.completed ? Effect.void : attemptPromise(() => file.upload.abort())),
+        (file) =>
+          file.completed
+            ? Effect.void
+            : attemptPromise(() => file.upload.abort()).pipe(
+                Effect.ignore({ log: "Warn", message: "Could not abort an upload" }),
+              ),
         { discard: true },
       ),
     ),
@@ -265,8 +295,6 @@ const transaction = (storage: Storage, format: FileFormat): EffectTransaction =>
 
 export const filesystem = (options: FilesystemOptions): Destination => {
   const { storage, format } = options;
-  const classify = (error: unknown): FailureClassification | undefined => storage.classify?.(error);
-
   return fromEffect(
     "filesystem",
     Effect.succeed({
@@ -274,6 +302,6 @@ export const filesystem = (options: FilesystemOptions): Destination => {
         Effect.map(loadState(storage, pipeline), (state) => state.state),
       begin: Effect.sync(() => transaction(storage, format)),
     }),
-    classify,
+    storage.classify,
   );
 };

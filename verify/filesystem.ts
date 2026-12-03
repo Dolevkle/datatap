@@ -11,6 +11,7 @@ import { s3 } from "datatap/filesystem/s3";
 import { existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 
+import { isNumber, isObject, isString, read } from "./read.ts";
 import { parseState } from "./report.ts";
 import type { Snapshot, TableStats } from "./report.ts";
 
@@ -118,47 +119,22 @@ interface Manifest {
   readonly files: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 
-const property = (value: unknown, name: string) => {
-  let found: unknown;
-
-  if (typeof value === "object" && value !== null) {
-    found = Object.getOwnPropertyDescriptor(value, name)?.value;
-  }
-
-  return found;
-};
-
-const textOf = (value: unknown, name: string) => {
-  const found = property(value, name);
-
-  return typeof found === "string" ? found : undefined;
-};
-
-const numberOf = (value: unknown, name: string) => {
-  const found = property(value, name);
-
-  return typeof found === "number" ? found : undefined;
-};
-
-const keysOf = (value: unknown, name: string): ReadonlyArray<string> => {
-  const found = property(value, name);
-
-  return Array.isArray(found) ? found.filter((key) => typeof key === "string") : [];
-};
+const keysOf = (value: unknown, name: string): ReadonlyArray<string> =>
+  (read(Array.isArray, value, name) ?? []).filter(isString);
 
 const parseManifest = (json: string | undefined): Manifest => {
   const parsed: unknown = json === undefined ? undefined : JSON.parse(json);
-  const files = property(parsed, "files");
+  const files = read(isObject, parsed, "files");
 
   return {
-    state: textOf(parsed, "state"),
+    state: read(isString, parsed, "state"),
     files: new Map(
-      typeof files === "object" && files !== null
-        ? Object.keys(files).map((table): [string, ReadonlyArray<string>] => [
+      files === undefined
+        ? []
+        : Object.keys(files).map((table): [string, ReadonlyArray<string>] => [
             table,
             keysOf(files, table),
-          ])
-        : [],
+          ]),
     ),
   };
 };
@@ -167,11 +143,11 @@ const parseRow = (line: string): StoredRow => {
   const parsed: unknown = JSON.parse(line);
 
   return {
-    id: numberOf(parsed, "id"),
-    loadId: textOf(parsed, "_datatap_load_id") ?? null,
-    status: textOf(parsed, "status"),
-    updatedAt: textOf(parsed, "updated_at"),
-    customersId: numberOf(parsed, "_customers_id"),
+    id: read(isNumber, parsed, "id"),
+    loadId: read(isString, parsed, "_datatap_load_id") ?? null,
+    status: read(isString, parsed, "status"),
+    updatedAt: read(isString, parsed, "updated_at"),
+    customersId: read(isNumber, parsed, "_customers_id"),
   };
 };
 
