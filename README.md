@@ -211,6 +211,7 @@ const pages = notion.resource("pages", {
 - A number, or a numeric string, that you put in `body` under an offset or page-number parameter is where paging starts, as it is for a query parameter on a GET.
 - `next-url`, `link-header` and `auto` send the next request as a POST of the same body to the new URL.
 - A redirect follows `fetch`: 301, 302 and 303 turn a POST into a GET with no body and no `content-type`, and 307 and 308 send the method and body again.
+- A POST body never leaves the origin it was sent to. A next link, or a 307 or 308 redirect, that would send the POST to another origin fails the run with a `data` error that names both URLs, and nothing is sent there. A 301, 302 or 303 redirect drops the body, so it can lead to another origin.
 - A POST is retried like a GET, because these are read queries. Do not use `method: "POST"` for an endpoint that changes data.
 - A paginator that asks for the same method, URL and body twice fails the run with a `data` error, so a cursor that only changes inside the body is not mistaken for a loop, and a body that repeats is.
 - `resource()` throws a `TypeError` for a `method` other than `"GET"` and `"POST"`, for a `body` without `method: "POST"`, and for a `body` that is not a plain object of JSON values (an array, a `Map`, a `Date`, `undefined` or `NaN` anywhere inside it, a circular reference). TypeScript rejects the same mistakes.

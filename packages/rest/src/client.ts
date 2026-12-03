@@ -286,8 +286,18 @@ export class RestClient extends Context.Service<
             });
           }
 
+          const next = followRedirect(current, response.status, target);
+
+          if (next.method === "POST" && target.origin !== current.url.origin) {
+            return yield* new ResponseError({
+              url: href,
+              message: `POST ${current.url.href} returned ${response.status} with a Location on another origin, ${redacted(target)}, and datatap does not send a POST body from ${current.url.origin} to another origin.`,
+              cause: undefined,
+            });
+          }
+
           yield* discardBody(response, current.url.href);
-          current = followRedirect(current, response.status, target);
+          current = next;
           response = yield* send(current);
         }
 

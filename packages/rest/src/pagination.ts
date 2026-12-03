@@ -79,9 +79,16 @@ const resolveLink = (link: string, page: Page): NextPage => {
   const url = new URL(link, page.request.url);
   const problem = fetchProblem(url);
 
-  return problem === undefined
-    ? { kind: "next", request: withUrl(page.request, url) }
-    : { kind: "invalid", message: `The next-page link ${problem}: ${redacted(url)}` };
+  if (problem !== undefined) {
+    return { kind: "invalid", message: `The next-page link ${problem}: ${redacted(url)}` };
+  }
+
+  return page.request.method === "POST" && url.origin !== page.request.url.origin
+    ? {
+        kind: "invalid",
+        message: `The next-page link ${redacted(url)} is on another origin, and datatap does not send a POST body from ${page.request.url.origin} to another origin.`,
+      }
+    : { kind: "next", request: withUrl(page.request, url) };
 };
 
 const followUrl = (page: Page, value: JsonValue | undefined, path: string): NextPage => {
