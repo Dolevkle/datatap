@@ -98,12 +98,18 @@ For an API that hands out short-lived access tokens, pass `oauth2ClientCredentia
 ```ts
 import { oauth2ClientCredentials, rest } from "datatap/rest";
 
+const { CLIENT_ID, CLIENT_SECRET } = process.env;
+
+if (CLIENT_ID === undefined || CLIENT_SECRET === undefined) {
+  throw new Error("Set CLIENT_ID and CLIENT_SECRET.");
+}
+
 const api = rest({
   baseUrl: "https://api.example.com/v2",
   auth: oauth2ClientCredentials({
     tokenUrl: "https://auth.example.com/oauth/token",
-    clientId: process.env.CLIENT_ID,
-    clientSecret: process.env.CLIENT_SECRET,
+    clientId: CLIENT_ID,
+    clientSecret: CLIENT_SECRET,
     scope: "read:orders",
     params: { audience: "https://api.example.com/" },
   }),
