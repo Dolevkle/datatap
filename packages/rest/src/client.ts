@@ -217,9 +217,10 @@ export class RestClient extends Context.Service<
         const href = first.url.href;
 
         const sendOnce = Effect.fnUntraced(function* (current: PageRequest) {
+          const credentials = yield* credentialsFor(current.url, request.signal);
+
           yield* throttle();
 
-          const credentials = yield* credentialsFor(current.url, request.signal);
           const target = authorize(credentials.auth, origin, current.url, request.headers);
 
           if (current.method === "POST") {
