@@ -6,26 +6,19 @@ export type Row = Readonly<Record<string, string | number | bigint | boolean | n
 
 export type SchemaChange = typeof SchemaChangeSchema.Type;
 
-export interface ResourceScope {
-  readonly pipeline: string;
-  readonly resource: string;
-}
-
 export interface DestinationTransaction {
-  readonly lockResource: (scope: ResourceScope, signal: AbortSignal) => Promise<void>;
-  readonly lockState: (pipeline: string, signal: AbortSignal) => Promise<void>;
-  readonly readState: (pipeline: string) => Promise<string | undefined>;
+  readonly claim: (table: string, signal: AbortSignal) => Promise<string | undefined>;
   readonly applySchemaChanges: (changes: ReadonlyArray<SchemaChange>) => Promise<void>;
   readonly truncate: (table: TableSchema) => Promise<void>;
   readonly insert: (table: TableSchema, rows: ReadonlyArray<Row>) => Promise<void>;
   readonly upsert: (table: TableSchema, rows: ReadonlyArray<Row>) => Promise<void>;
-  readonly writeState: (pipeline: string, state: string) => Promise<void>;
+  readonly writeState: (table: string, state: string) => Promise<void>;
   readonly commit: (signal: AbortSignal) => Promise<void>;
   readonly rollback: () => Promise<void>;
 }
 
 export interface DestinationConnection {
-  readonly readState: (pipeline: string, signal: AbortSignal) => Promise<string | undefined>;
+  readonly readState: (table: string, signal: AbortSignal) => Promise<string | undefined>;
   readonly begin: () => Promise<DestinationTransaction>;
   readonly close: () => Promise<void>;
 }

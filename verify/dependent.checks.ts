@@ -1,17 +1,17 @@
 import type { Checker } from "./checker.ts";
-import type { Incremental } from "./report.ts";
+import type { CursorState } from "./report.ts";
 
 type Step = (check: Checker) => void;
 
 const START = "2026-01-01T00:00:00.000Z";
-const NOTES_CURSOR: Incremental = {
-  cursor: "updated_at",
-  lastValue: "2026-01-01T00:02:00.000Z",
+const NOTES_CURSOR: CursorState = {
+  field: "updated_at",
+  value: "2026-01-01T00:02:00.000Z",
   boundary: ["[103]", "[203]", "[303]", "[403]", "[503]"],
 };
-const GROWN_NOTES_CURSOR: Incremental = {
-  cursor: "updated_at",
-  lastValue: "2026-06-01T00:05:00.000Z",
+const GROWN_NOTES_CURSOR: CursorState = {
+  field: "updated_at",
+  value: "2026-06-01T00:05:00.000Z",
   boundary: ["[504]"],
 };
 const CUSTOMERS = [1, 2, 3, 4, 5];
@@ -56,7 +56,7 @@ const dependentFail: Step = (check) => {
   );
   check.rows("customers", 5);
   check.missing("notes");
-  check.stateResources(["customers"]);
+  check.stateTables(["customers"]);
 };
 
 const dependentRecover: Step = (check) => {
@@ -79,7 +79,7 @@ const dependentRecover: Step = (check) => {
   check.loadIds("notes", [run.loadId]);
   check.cursor(NOTES_CURSOR, "notes");
   check.equal("notes-carry-parent-id", check.evidence.snapshot.misparented, 0);
-  check.stateResources(["customers", "notes"]);
+  check.stateTables(["customers", "notes"]);
 };
 
 const dependentGrow: Step = (check) => {
@@ -89,7 +89,7 @@ const dependentGrow: Step = (check) => {
   check.equal(
     "notes-requests-send-the-child-cursor",
     servedNotes(check.server("server")),
-    CUSTOMERS.map((customer) => noteRequest(customer, 1, String(NOTES_CURSOR.lastValue), 2)),
+    CUSTOMERS.map((customer) => noteRequest(customer, 1, String(NOTES_CURSOR.value), 2)),
   );
   check.equal("outcomes", run.outcomes, ["customers:loaded:5", "notes:loaded:5"]);
   check.rows("notes", 20);
@@ -106,7 +106,7 @@ const dependentRepeat: Step = (check) => {
     "notes-requests-send-the-child-cursor",
     servedNotes(check.server("server")),
     CUSTOMERS.map((customer) =>
-      noteRequest(customer, 1, String(GROWN_NOTES_CURSOR.lastValue), customer === 5 ? 1 : 0),
+      noteRequest(customer, 1, String(GROWN_NOTES_CURSOR.value), customer === 5 ? 1 : 0),
     ),
   );
   check.equal("outcomes", run.outcomes, ["customers:loaded:5", "notes:loaded:0"]);
@@ -136,10 +136,36 @@ const dependentDrop: Step = (check) => {
   check.equal("notes-carry-parent-id", check.evidence.snapshot.misparented, 0);
 };
 
+const dependentConcurrent: Step = (check) => {
+  const run = check.run("run");
+  const lines = check.server("server");
+
+  check.exit("run", run, 0);
+  check.equal(
+    "notes-gate-opened-by-three-requests",
+    lines.filter((line) => line.startsWith("notes-gate-opened ")),
+    ["notes-gate-opened count 3"],
+  );
+  check.equal(
+    "notes-requests-each-served-once",
+    servedNotes(lines).toSorted(),
+    CUSTOMERS.flatMap((customer) => [
+      noteRequest(customer, 1, START, 2),
+      noteRequest(customer, 2, START, 1),
+    ]).toSorted(),
+  );
+  check.equal("outcomes", run.outcomes, ["customers:loaded:5", "notes:loaded:15"]);
+  check.rows("notes", 15);
+  check.loadIds("notes", [run.loadId]);
+  check.cursor(NOTES_CURSOR, "notes");
+  check.equal("notes-carry-parent-id", check.evidence.snapshot.misparented, 0);
+};
+
 export const dependentSteps: ReadonlyArray<readonly [string, Step]> = [
   ["dependent/fail", dependentFail],
   ["dependent/recover", dependentRecover],
   ["dependent/grow", dependentGrow],
   ["dependent/repeat", dependentRepeat],
   ["dependent-drop/run", dependentDrop],
+  ["dependent-concurrent/run", dependentConcurrent],
 ];

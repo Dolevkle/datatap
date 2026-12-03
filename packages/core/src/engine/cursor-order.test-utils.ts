@@ -1,26 +1,21 @@
 import { Predicate } from "effect";
 
-import type { IncrementalValue } from "../resource.ts";
-import { defineResource } from "../resource.ts";
+import type { CursorValue } from "../writes.ts";
+import { resource } from "../resource.ts";
 import { makeCursorTracker } from "./incremental.ts";
 
-const events = defineResource({
-  name: "events",
+const events = resource("events", {
   primaryKey: "id",
-  incremental: { field: "cursor" },
+  cursor: { field: "cursor" },
   load: () => [],
 });
 
-type CursorInput = IncrementalValue | Date;
+type CursorInput = CursorValue | Date;
 
-const storedFormOf = (value: CursorInput): IncrementalValue =>
+const storedFormOf = (value: CursorInput): CursorValue =>
   Predicate.isDate(value) ? value.toISOString() : value;
 
-const recordAt = (cursor: CursorInput) =>
-  new Map<string, unknown>([
-    ["id", 1],
-    ["cursor", cursor],
-  ]);
+const recordAt = (cursor: CursorInput) => ({ id: 1, cursor });
 
 const loadedBoundary = (() => {
   const firstRun = makeCursorTracker(events, undefined);
@@ -32,8 +27,8 @@ const loadedBoundary = (() => {
 
 const admission = (value: CursorInput, stored: CursorInput, boundary: ReadonlyArray<string>) =>
   makeCursorTracker(events, {
-    cursor: "cursor",
-    lastValue: storedFormOf(stored),
+    field: "cursor",
+    value: storedFormOf(stored),
     boundary,
   })?.admit(recordAt(value)).kind;
 

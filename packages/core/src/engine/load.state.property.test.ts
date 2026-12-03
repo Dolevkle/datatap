@@ -4,8 +4,8 @@ import { Effect, Schema } from "effect";
 import { intBetween, shuffled } from "../property.test-utils.ts";
 import { memory } from "../memory.ts";
 import type { MemoryDestination } from "../memory.ts";
-import { createPipeline } from "../pipeline.ts";
-import { defineResource } from "../resource.ts";
+import { datatap } from "../datatap.ts";
+import { resource } from "../resource.ts";
 import type { Resource } from "../resource.ts";
 import { StateJson } from "../state.ts";
 
@@ -20,69 +20,60 @@ const Scenario = Schema.Struct({
   otherOrder: Schema.Array(intBetween(0, 99)).check(Schema.isMinLength(1)),
 });
 
-const PIPELINE = "trackers";
-
 const decodeState = Schema.decodeUnknownSync(StateJson);
 
-const storedState = async (destination: MemoryDestination) => {
+const stateOf = async (destination: MemoryDestination, table: string) => {
   const connection = await destination.connect();
-  const raw = await connection.readState(PIPELINE, new AbortController().signal);
+  const raw = await connection.readState(table, new AbortController().signal);
 
   await connection.close();
 
   return raw === undefined ? undefined : decodeState(raw);
 };
 
-const entryOf = (state: Awaited<ReturnType<typeof storedState>>, table: string) => ({
-  resource: state?.resources[table],
-  table: state?.tables[table],
-});
+const statesOf = async (destination: MemoryDestination, tables: ReadonlyArray<string>) =>
+  Promise.all(tables.map(async (table) => [table, await stateOf(destination, table)] as const));
 
-const seeded = defineResource({
-  name: "seeded",
-  incremental: { field: "cursor" },
+const seeded = resource("seeded", {
+  cursor: { field: "cursor" },
   load: () => [{ id: 0, cursor: 5 }],
 });
 
 const runInOrder = async (resources: ReadonlyArray<Resource>) => {
   const destination = memory();
-  const pipeline = createPipeline({ name: PIPELINE, destination });
-  const othersBefore: Array<ReturnType<typeof entryOf>> = [];
-  const othersAfter: Array<ReturnType<typeof entryOf>> = [];
+  const tap = datatap({ destination });
+  const tables = [seeded, ...resources].map(({ table }) => table).toSorted();
+  const othersBefore: Array<Awaited<ReturnType<typeof statesOf>>> = [];
+  const othersAfter: Array<Awaited<ReturnType<typeof statesOf>>> = [];
   const reruns: Array<number | undefined> = [];
 
-  await pipeline.run(seeded);
+  await tap.run(seeded);
 
-  for (const resource of resources) {
-    const others = [seeded, ...resources].filter((other) => other !== resource);
-    const before = await storedState(destination);
+  for (const loaded of resources) {
+    const others = tables.filter((table) => table !== loaded.table);
 
-    await pipeline.run(resource);
-
-    const after = await storedState(destination);
-
-    othersBefore.push(...others.map((other) => entryOf(before, other.tableName)));
-    othersAfter.push(...others.map((other) => entryOf(after, other.tableName)));
+    othersBefore.push(await statesOf(destination, others));
+    await tap.run(loaded);
+    othersAfter.push(await statesOf(destination, others));
   }
 
-  for (const resource of resources) {
-    reruns.push((await pipeline.run(resource)).resources[0]?.rowCount);
+  for (const loaded of resources) {
+    reruns.push((await tap.run(loaded)).resources[0]?.rowCount);
   }
 
-  return { state: await storedState(destination), othersBefore, othersAfter, reruns };
+  return { state: await statesOf(destination, tables), othersBefore, othersAfter, reruns };
 };
 
-describe("per-resource state in a shared pipeline", () => {
+describe("per-table state", () => {
   it.effect.prop(
-    "never changes another resource's entry, ends in the same state in any run order, and keeps every cursor",
+    "never changes another table's state, ends in the same state in any run order, and keeps every cursor",
     [Scenario],
     ([scenario]) =>
       Effect.gen(function* () {
         const resources = scenario.resources.map(({ name, records }, index) =>
-          defineResource({
-            name,
-            tableName: `${name}_${index}`,
-            incremental: { field: "cursor" },
+          resource(name, {
+            table: `${name}_${index}`,
+            cursor: { field: "cursor" },
             load: () => records,
           }),
         );

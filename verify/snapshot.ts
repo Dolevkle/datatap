@@ -5,7 +5,6 @@ import { Pool } from "pg";
 import { parseState } from "./report.ts";
 import type { Snapshot, StoredState, TableStats } from "./report.ts";
 
-export const PIPELINE = "verify";
 const TABLES = ["customers", "orders", "notes"];
 
 type Cell = string | number | bigint | boolean | null;
@@ -56,13 +55,16 @@ const toStats = (
   };
 };
 
-const stateOf = (
-  row: Readonly<Record<string, Cell | Uint8Array>> | undefined,
-): StoredState | "missing" => {
-  const state = row?.["state"];
+const STATE_SQL = "SELECT table_name, state FROM _datatap_state ORDER BY table_name";
 
-  return typeof state === "string" ? parseState(state) : "missing";
-};
+const statesOf = (
+  rows: ReadonlyArray<Readonly<Record<string, Cell | Uint8Array>>>,
+): StoredState | "missing" =>
+  rows.length === 0
+    ? "missing"
+    : Object.fromEntries(
+        rows.map((row) => [String(row["table_name"]), parseState(String(row["state"]))]),
+      );
 
 export const snapshotSqlite = (path: string): Snapshot => {
   if (!existsSync(path)) {
@@ -112,9 +114,7 @@ export const snapshotSqlite = (path: string): Snapshot => {
           )[0]?.["n"],
         )
       : 0,
-    state: present.has("_datatap_state")
-      ? stateOf(all("SELECT state FROM _datatap_state WHERE pipeline_name = ?", PIPELINE)[0])
-      : "missing",
+    state: present.has("_datatap_state") ? statesOf(all(STATE_SQL)) : "missing",
   };
 
   database.close();
@@ -180,13 +180,10 @@ export const snapshotPostgres = async (
         )
       : 0,
     state: present.has("_datatap_state")
-      ? stateOf(
-          (
-            await all(
-              `SELECT state::text AS state FROM "${schema}"._datatap_state WHERE pipeline_name = $1`,
-              [PIPELINE],
-            )
-          )[0],
+      ? statesOf(
+          await all(
+            `SELECT table_name, state::text AS state FROM "${schema}"._datatap_state ORDER BY table_name`,
+          ),
         )
       : "missing",
   };

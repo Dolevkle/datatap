@@ -1,4 +1,4 @@
-import { createPipeline, defineResource, RunError } from "@datatap/core";
+import { datatap, resource, RunError } from "@datatap/core";
 import type { Destination, TableSchema } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
@@ -33,7 +33,7 @@ const runErrorOf = async (run: Promise<unknown>) => {
   return error;
 };
 
-const rowsOf = (resource: string) => defineResource({ name: resource, load: () => [{ id: 1 }] });
+const rowsOf = (name: string) => resource(name, { load: () => [{ id: 1 }] });
 
 const countOf = (path: string, table: string) => {
   const database = new DatabaseSync(path);
@@ -119,14 +119,12 @@ describe("two runs on one file", () => {
     const holder = new DatabaseSync(path);
 
     holder.exec(
-      "CREATE TABLE _datatap_state (pipeline_name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)",
+      "CREATE TABLE _datatap_state (table_name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)",
     );
     holder.exec("BEGIN IMMEDIATE");
 
     const error = await runErrorOf(
-      createPipeline({ name: "busy", destination: sqlite({ path, busyTimeoutMs: 0 }) }).run(
-        rowsOf("rows"),
-      ),
+      datatap({ destination: sqlite({ path, busyTimeoutMs: 0 }) }).run(rowsOf("rows")),
     );
 
     expect([error.kind, error.retryable]).toStrictEqual(["transient", true]);
@@ -139,24 +137,17 @@ describe("two runs on one file", () => {
     const path = join(directory, "lazy.db");
     const { promise: gate, resolve: openGate } = Promise.withResolvers<void>();
     const { promise: waiting, resolve: markWaiting } = Promise.withResolvers<void>();
-    const slow = defineResource({
-      name: "slow",
+    const slow = resource("slow", {
       async *load() {
         markWaiting();
         await gate;
         yield { id: 1 };
       },
     });
-    const first = createPipeline({
-      name: "lazy",
-      destination: sqlite({ path, busyTimeoutMs: 0 }),
-    }).run(slow);
+    const first = datatap({ destination: sqlite({ path, busyTimeoutMs: 0 }) }).run(slow);
 
     await waiting;
-    await createPipeline({
-      name: "lazy",
-      destination: sqlite({ path, busyTimeoutMs: 0 }),
-    }).run(rowsOf("quick"));
+    await datatap({ destination: sqlite({ path, busyTimeoutMs: 0 }) }).run(rowsOf("quick"));
     openGate();
     await first;
 
@@ -189,17 +180,14 @@ describe("two runs on one file", () => {
     holder.exec("CREATE TABLE other (id INTEGER)");
 
     const error = await runErrorOf(
-      createPipeline({ name: "fresh", destination: sqlite({ path, busyTimeoutMs: 60_000 }) }).run(
-        rowsOf("rows"),
-        {
-          signal: cancel.signal,
-          onProgress: (event) => {
-            if (event.kind === "resource-started") {
-              cancel.abort();
-            }
-          },
+      datatap({ destination: sqlite({ path, busyTimeoutMs: 60_000 }) }).run(rowsOf("rows"), {
+        signal: cancel.signal,
+        onProgress: (event) => {
+          if (event.kind === "resource-started") {
+            cancel.abort();
+          }
         },
-      ),
+      }),
     );
 
     expect(error.kind).toBe("cancelled");
@@ -252,7 +240,7 @@ describe("two runs on one file", () => {
 
     const transaction = await connection.begin();
 
-    expect(await transaction.readState("anything")).toBeUndefined();
+    expect(await transaction.claim("anything", new AbortController().signal)).toBeUndefined();
     await transaction.commit(new AbortController().signal);
     await connection.close();
     expect(tablesOf(path)).toStrictEqual(["_datatap_state"]);
@@ -274,7 +262,7 @@ describe("cancelling a commit that waits for a reader", () => {
     const connection = await sqlite({ database: shared, busyTimeoutMs: 60_000 }).connect();
     const transaction = await connection.begin();
 
-    await transaction.lockResource({ pipeline: "p", resource: "rows" }, cancel.signal);
+    await transaction.claim("rows", cancel.signal);
     await transaction.applySchemaChanges([{ kind: "create-table", table }]);
     await transaction.insert(table, [{ id: 1 }]);
     reader.exec("BEGIN");
@@ -308,8 +296,7 @@ describe("cancelling a commit that waits for a reader", () => {
     reader.prepare("SELECT count(*) FROM sqlite_master").get();
 
     const error = await runErrorOf(
-      createPipeline({
-        name: "reader",
+      datatap({
         destination: cancelledOnceCommitting(sqlite({ path, busyTimeoutMs: 60_000 }), cancel),
       }).run(rowsOf("rows"), { signal: cancel.signal }),
     );

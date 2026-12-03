@@ -1,13 +1,7 @@
 import { Context, Effect, Exit, Layer } from "effect";
 import { constVoid } from "effect/Function";
 
-import type {
-  Destination,
-  DestinationTransaction,
-  ResourceScope,
-  Row,
-  SchemaChange,
-} from "../destination.ts";
+import type { Destination, DestinationTransaction, Row, SchemaChange } from "../destination.ts";
 import { whenCancelled } from "../abort.ts";
 import { DestinationError } from "../errors.ts";
 import { classifyCause, describeCause } from "../failure.ts";
@@ -67,9 +61,7 @@ const callDestination = <A>(
   );
 
 export interface TransactionClient {
-  readonly lockResource: (scope: ResourceScope) => Effect.Effect<void, DestinationError>;
-  readonly lockState: (pipeline: string) => Effect.Effect<void, DestinationError>;
-  readonly readState: (pipeline: string) => Effect.Effect<string | undefined, DestinationError>;
+  readonly claim: (table: string) => Effect.Effect<string | undefined, DestinationError>;
   readonly applySchemaChanges: (
     changes: ReadonlyArray<SchemaChange>,
   ) => Effect.Effect<void, DestinationError>;
@@ -82,20 +74,15 @@ export interface TransactionClient {
     table: TableSchema,
     rows: ReadonlyArray<Row>,
   ) => Effect.Effect<void, DestinationError>;
-  readonly writeState: (pipeline: string, state: string) => Effect.Effect<void, DestinationError>;
-}
-
-interface CancellableRun {
-  readonly pipeline: string;
-  readonly signal: AbortSignal;
+  readonly writeState: (table: string, state: string) => Effect.Effect<void, DestinationError>;
 }
 
 export class DestinationClient extends Context.Service<
   DestinationClient,
   {
-    readonly readState: (pipeline: string) => Effect.Effect<string | undefined, DestinationError>;
+    readonly readState: (table: string) => Effect.Effect<string | undefined, DestinationError>;
     readonly transaction: <A, E, R>(
-      run: CancellableRun,
+      signal: AbortSignal,
       work: (transaction: TransactionClient) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | DestinationError | CancelledError, R>;
   }
@@ -113,16 +100,10 @@ export class DestinationClient extends Context.Service<
         );
 
         const wrap = (transaction: DestinationTransaction): TransactionClient => ({
-          lockResource: (scope) =>
-            callDestination(destination, "lock a resource", (signal) =>
-              transaction.lockResource(scope, signal),
+          claim: (table) =>
+            callDestination(destination, "claim a table", (signal) =>
+              transaction.claim(table, signal),
             ),
-          lockState: (pipeline) =>
-            callDestination(destination, "lock state", (signal) =>
-              transaction.lockState(pipeline, signal),
-            ),
-          readState: (pipeline) =>
-            callDestination(destination, "read state", () => transaction.readState(pipeline)),
           applySchemaChanges: (changes) =>
             callDestination(destination, "apply schema changes", () =>
               transaction.applySchemaChanges(changes),
@@ -133,21 +114,19 @@ export class DestinationClient extends Context.Service<
             callDestination(destination, "insert rows", () => transaction.insert(table, rows)),
           upsert: (table, rows) =>
             callDestination(destination, "upsert rows", () => transaction.upsert(table, rows)),
-          writeState: (pipeline, state) =>
-            callDestination(destination, "write state", () =>
-              transaction.writeState(pipeline, state),
-            ),
+          writeState: (table, state) =>
+            callDestination(destination, "write state", () => transaction.writeState(table, state)),
         });
 
         const transaction = <A, E, R>(
-          run: CancellableRun,
+          signal: AbortSignal,
           work: (client: TransactionClient) => Effect.Effect<A, E, R>,
         ) => {
-          const cancelled = whenCancelled(run.pipeline, run.signal);
+          const cancelled = whenCancelled(signal);
           const commit = (open: DestinationTransaction) =>
-            callDestination(destination, "commit", () => open.commit(run.signal)).pipe(
+            callDestination(destination, "commit", () => open.commit(signal)).pipe(
               Effect.catchIf(
-                () => run.signal.aborted,
+                () => signal.aborted,
                 () => cancelled,
               ),
             );
@@ -172,9 +151,9 @@ export class DestinationClient extends Context.Service<
         };
 
         return DestinationClient.of({
-          readState: (pipeline) =>
+          readState: (table) =>
             callDestination(destination, "read state", (signal) =>
-              connection.readState(pipeline, signal),
+              connection.readState(table, signal),
             ),
           transaction,
         });

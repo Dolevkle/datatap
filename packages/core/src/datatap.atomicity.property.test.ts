@@ -5,8 +5,8 @@ import { intBetween } from "./property.test-utils.ts";
 import type { Row } from "./destination.ts";
 import { memory } from "./memory.ts";
 import type { MemoryDestination } from "./memory.ts";
-import { createPipeline } from "./pipeline.ts";
-import { defineResource } from "./resource.ts";
+import { datatap } from "./datatap.ts";
+import { resource } from "./resource.ts";
 import { RunError } from "./run-error.ts";
 
 const Records = Schema.Array(
@@ -41,7 +41,7 @@ const withoutLoadId = ({ [LOAD_ID]: _loadId, ...row }: Row) => row;
 
 const snapshot = async (destination: MemoryDestination) => {
   const connection = await destination.connect();
-  const state = await connection.readState("atomic", new AbortController().signal);
+  const state = await connection.readState("items", new AbortController().signal);
 
   await connection.close();
 
@@ -78,15 +78,14 @@ const makeResource = (
   load: () => Iterable<object>,
 ) => {
   const options = {
-    name: "items",
     primaryKey: "id",
-    incremental: incremental === "cursor" ? { field: "cursor" } : undefined,
+    cursor: incremental === "cursor" ? { field: "cursor" } : undefined,
     load,
   };
 
   return write === "merge"
-    ? defineResource({ ...options, write })
-    : defineResource({ ...options, write });
+    ? resource("items", { ...options, write })
+    : resource("items", { ...options, write });
 };
 
 describe("a failed run", () => {
@@ -98,23 +97,19 @@ describe("a failed run", () => {
         const { seed, next } = scenario;
         const failure = { ...scenario.failure, at: Math.min(scenario.failure.at, next.length) };
         const runAll = (destination: MemoryDestination, failed: Failure | undefined) => {
-          const pipeline = createPipeline({
-            name: "atomic",
-            destination,
-            batchSize: scenario.batchSize,
-          });
+          const tap = datatap({ destination, batchSize: scenario.batchSize });
           const resource = (items: ReadonlyArray<object>, failing: Failure | undefined) =>
             makeResource(scenario.write, scenario.incremental, () => failingAt(items, failing));
 
-          return { seed: resource(seed, undefined), next: resource(next, failed), pipeline };
+          return { seed: resource(seed, undefined), next: resource(next, failed), tap };
         };
 
         const failing = memory();
         const run = runAll(failing, failure);
-        yield* Effect.promise(() => run.pipeline.run(run.seed));
+        yield* Effect.promise(() => run.tap.run(run.seed));
         const before = yield* Effect.promise(() => snapshot(failing));
         const outcome = yield* Effect.promise(() =>
-          run.pipeline.run(run.next).then(
+          run.tap.run(run.next).then(
             () => "loaded",
             (error: unknown) => (error instanceof RunError ? error.cause._tag : String(error)),
           ),
@@ -122,12 +117,12 @@ describe("a failed run", () => {
         const afterFailure = yield* Effect.promise(() => snapshot(failing));
 
         const retry = runAll(failing, undefined);
-        yield* Effect.promise(() => retry.pipeline.run(retry.next));
+        yield* Effect.promise(() => retry.tap.run(retry.next));
 
         const reference = memory();
         const clean = runAll(reference, undefined);
-        yield* Effect.promise(() => clean.pipeline.run(clean.seed));
-        yield* Effect.promise(() => clean.pipeline.run(clean.next));
+        yield* Effect.promise(() => clean.tap.run(clean.seed));
+        yield* Effect.promise(() => clean.tap.run(clean.next));
 
         expect(outcome).toBe(failure.kind === "source-throws" ? "ExtractError" : "DataError");
         expect(afterFailure).toStrictEqual(before);

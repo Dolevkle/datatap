@@ -2,26 +2,24 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { Row } from "./destination.ts";
 import { memory } from "./memory.ts";
-import { createPipeline } from "./pipeline.ts";
-import { defineResource } from "./resource.ts";
-import { defineSource } from "./source.ts";
+import { datatap } from "./datatap.ts";
+import { resource } from "./resource.ts";
 
 const withoutLoadId = (rows: ReadonlyArray<Row>) =>
   rows.map(({ _datatap_load_id: _loadId, ...row }) => row);
 
-describe("createPipeline", () => {
+describe("datatap", () => {
   it("loads records from an async generator into a new table", async () => {
     const destination = memory();
-    const pipeline = createPipeline({ name: "github", destination });
-    const issues = defineResource({
-      name: "issues",
+    const tap = datatap({ destination });
+    const issues = resource("issues", {
       async *load() {
         yield { id: 1, title: "Crash", author: { login: "ada" }, createdAt: new Date(0) };
         yield { id: 2, title: "Typo", labels: ["docs"] };
       },
     });
 
-    const result = await pipeline.run(issues);
+    const result = await tap.run(issues);
 
     expect(result.resources).toStrictEqual([
       {
@@ -47,12 +45,11 @@ describe("createPipeline", () => {
 
   it("accepts pages and plain iterables", async () => {
     const destination = memory();
-    const users = defineResource({
-      name: "users",
+    const users = resource("users", {
       load: () => [[{ id: 1 }, { id: 2 }], { id: 3 }],
     });
 
-    await createPipeline({ name: "pages", destination, batchSize: 2 }).run([users]);
+    await datatap({ destination, batchSize: 2 }).run([users]);
 
     expect(withoutLoadId(destination.rows("users"))).toStrictEqual([
       { id: 1 },
@@ -61,17 +58,12 @@ describe("createPipeline", () => {
     ]);
   });
 
-  it("loads every resource of a source into its own table", async () => {
+  it("loads every resource of a list into its own table", async () => {
     const destination = memory();
-    const source = defineSource({
-      name: "shop",
-      resources: [
-        defineResource({ name: "orders", load: () => [{ id: 1 }] }),
-        defineResource({ name: "customers", tableName: "people", load: () => [{ id: 7 }] }),
-      ],
-    });
-
-    const result = await createPipeline({ name: "shop", destination }).run(source);
+    const result = await datatap({ destination }).run([
+      resource("orders", { load: () => [{ id: 1 }] }),
+      resource("customers", { table: "people", load: () => [{ id: 7 }] }),
+    ]);
 
     expect(result.resources.map(({ table }) => table)).toStrictEqual(["orders", "people"]);
     expect(destination.tables().map(({ name }) => name)).toStrictEqual(["orders", "people"]);
@@ -79,10 +71,9 @@ describe("createPipeline", () => {
 
   it("replaces a table's rows on every run", async () => {
     const destination = memory();
-    const pipeline = createPipeline({ name: "replace", destination });
+    const tap = datatap({ destination });
     let run = 0;
-    const plans = defineResource({
-      name: "plans",
+    const plans = resource("plans", {
       write: "replace",
       load: () => {
         run += 1;
@@ -91,18 +82,17 @@ describe("createPipeline", () => {
       },
     });
 
-    await pipeline.run(plans);
-    await pipeline.run(plans);
+    await tap.run(plans);
+    await tap.run(plans);
 
     expect(withoutLoadId(destination.rows("plans"))).toStrictEqual([{ id: 3 }]);
   });
 
   it("merges records by primary key, keeping the last version", async () => {
     const destination = memory();
-    const pipeline = createPipeline({ name: "merge", destination });
+    const tap = datatap({ destination });
     let run = 0;
-    const tickets = defineResource({
-      name: "tickets",
+    const tickets = resource("tickets", {
       write: "merge",
       primaryKey: "id",
       load: () => {
@@ -118,8 +108,8 @@ describe("createPipeline", () => {
       },
     });
 
-    await pipeline.run(tickets);
-    await pipeline.run(tickets);
+    await tap.run(tickets);
+    await tap.run(tickets);
 
     expect(withoutLoadId(destination.rows("tickets"))).toStrictEqual([
       { id: 1, status: "pending" },
@@ -129,10 +119,9 @@ describe("createPipeline", () => {
 
   it("evolves the schema across runs without losing data", async () => {
     const destination = memory();
-    const pipeline = createPipeline({ name: "evolve", destination });
+    const tap = datatap({ destination });
     let run = 0;
-    const products = defineResource({
-      name: "products",
+    const products = resource("products", {
       load: () => {
         run += 1;
 
@@ -140,8 +129,8 @@ describe("createPipeline", () => {
       },
     });
 
-    await pipeline.run(products);
-    const second = await pipeline.run(products);
+    await tap.run(products);
+    const second = await tap.run(products);
 
     expect(second.resources[0]?.schemaChanges).toStrictEqual([
       {
@@ -168,12 +157,11 @@ describe("incremental loading", () => {
 
   it("passes the stored cursor to load and skips records it already has", async () => {
     const destination = memory();
-    const pipeline = createPipeline({ name: "sync", destination });
+    const tap = datatap({ destination });
     const seen: Array<unknown> = [];
-    const events = defineResource({
-      name: "events",
+    const events = resource("events", {
       primaryKey: "id",
-      incremental: { field: "updated_at", start: "2026-01-01" },
+      cursor: { field: "updated_at", start: "2026-01-01" },
       load: ({ lastValue }) => {
         seen.push(lastValue);
 
@@ -181,9 +169,9 @@ describe("incremental loading", () => {
       },
     });
 
-    await pipeline.run(events);
+    await tap.run(events);
     changes.push({ id: 3, updated_at: "2026-01-02" }, { id: 4, updated_at: "2026-01-03" });
-    const second = await pipeline.run(events);
+    const second = await tap.run(events);
 
     expect(seen).toStrictEqual(["2026-01-01", "2026-01-02"]);
     expect(second.resources[0]?.rowCount).toBe(2);
@@ -193,14 +181,13 @@ describe("incremental loading", () => {
   });
 
   it("fails with a DataError when a record has no cursor", async () => {
-    const pipeline = createPipeline({ name: "sync", destination: memory() });
-    const events = defineResource({
-      name: "events",
-      incremental: { field: "updated_at" },
-      load: () => [{ id: 1 }],
+    const tap = datatap({ destination: memory() });
+    const events = resource("events", {
+      cursor: { field: "updated_at" },
+      load: (): ReadonlyArray<object> => [{ id: 1 }],
     });
 
-    await expect(pipeline.run(events)).rejects.toMatchObject({
+    await expect(tap.run(events)).rejects.toMatchObject({
       _tag: "RunError",
       cause: { _tag: "DataError", resource: "events" },
     });
@@ -210,9 +197,9 @@ describe("incremental loading", () => {
 describe("run options", () => {
   it("reports progress as resources start, batches load and resources commit", async () => {
     const events: Array<unknown> = [];
-    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }, { id: 2 }, { id: 3 }] });
+    const rows = resource("rows", { load: () => [{ id: 1 }, { id: 2 }, { id: 3 }] });
 
-    await createPipeline({ name: "progress", destination: memory(), batchSize: 2 }).run(rows, {
+    await datatap({ destination: memory(), batchSize: 2 }).run(rows, {
       onProgress: (event) => {
         events.push(event);
       },
@@ -228,15 +215,14 @@ describe("run options", () => {
 
   it("reports the estimated total a resource sets", async () => {
     const events: Array<unknown> = [];
-    const rows = defineResource({
-      name: "rows",
+    const rows = resource("rows", {
       *load({ setEstimatedTotal }) {
         setEstimatedTotal(40);
         yield { id: 1 };
       },
     });
 
-    await createPipeline({ name: "estimate", destination: memory() }).run(rows, {
+    await datatap({ destination: memory() }).run(rows, {
       onProgress: (event) => {
         events.push(event);
       },
@@ -254,8 +240,8 @@ describe("run options", () => {
   it("keeps loading when onProgress throws", async () => {
     const destination = memory();
 
-    const result = await createPipeline({ name: "progress", destination }).run(
-      defineResource({ name: "rows", load: () => [{ id: 1 }] }),
+    const result = await datatap({ destination }).run(
+      resource("rows", { load: () => [{ id: 1 }] }),
       {
         onProgress: () => {
           throw new Error("UI not ready");
@@ -268,11 +254,10 @@ describe("run options", () => {
 
   it("reloads everything on a full refresh, ignoring the stored incremental value", async () => {
     const destination = memory();
-    const pipeline = createPipeline({ name: "refresh", destination });
+    const tap = datatap({ destination });
     const seen: Array<unknown> = [];
-    const events = defineResource({
-      name: "events",
-      incremental: { field: "at", start: 0 },
+    const events = resource("events", {
+      cursor: { field: "at", start: 0 },
       load: ({ lastValue }) => {
         seen.push(lastValue);
 
@@ -280,9 +265,9 @@ describe("run options", () => {
       },
     });
 
-    await pipeline.run(events);
-    const incremental = await pipeline.run(events);
-    const refreshed = await pipeline.run(events, { fullRefresh: true });
+    await tap.run(events);
+    const incremental = await tap.run(events);
+    const refreshed = await tap.run(events, { fullRefresh: true });
 
     expect(seen).toStrictEqual([0, 2, 0]);
     expect(incremental.resources[0]?.rowCount).toBe(0);

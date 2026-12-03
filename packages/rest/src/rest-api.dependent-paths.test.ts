@@ -1,12 +1,11 @@
-import { RunError, createPipeline, memory } from "@datatap/core";
+import { datatap, memory, RunError } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import { http, HttpResponse } from "msw/http";
 
 import type { JsonObject } from "./json.ts";
 import { listenDuringTests, server } from "./msw.test-utils.ts";
-import { restApi } from "./rest-api.ts";
-import type { RestResourceOptions } from "./types.ts";
+import { rest } from "./rest.ts";
 
 listenDuringTests();
 
@@ -42,7 +41,7 @@ const isUsable = (value: string | number | boolean) => {
 
 const Unusable = Schema.Literals(["missing", "null", "object", "array"]);
 
-const loadOnce = async (parent: JsonObject, resources: ReadonlyArray<RestResourceOptions>) => {
+const loadOnce = async (parent: JsonObject, childPath: string) => {
   const requests: Array<string> = [];
 
   server.resetHandlers();
@@ -55,8 +54,10 @@ const loadOnce = async (parent: JsonObject, resources: ReadonlyArray<RestResourc
     }),
   );
 
-  const outcome = await createPipeline({ name: "outcome", destination: memory() })
-    .run(restApi({ name: "api", client: { baseUrl: API }, resources }))
+  const api = rest({ baseUrl: API });
+  const parents = api.resource("parents");
+  const outcome = await datatap({ destination: memory() })
+    .run([parents, api.resource("items", { path: childPath, parent: parents })])
     .then(
       () => ({ kind: "loaded" }) as const,
       (error: unknown) =>
@@ -75,10 +76,7 @@ describe("dependent resource paths", () => {
     ([scalar]) =>
       Effect.promise(async () => {
         const value = typeof scalar === "object" ? String.fromCharCode(...scalar) : scalar;
-        const { requests, outcome } = await loadOnce({ ref: value }, [
-          { name: "parents" },
-          { name: "items", parent: { resource: "parents" }, endpoint: "parents/{ref}/items" },
-        ]);
+        const { requests, outcome } = await loadOnce({ ref: value }, "parents/{ref}/items");
         expect({
           kind: outcome.kind,
           segments: requests.map((path) => path.split("/")),
@@ -105,10 +103,7 @@ describe("dependent resource paths", () => {
           object: { ref: { id: { deep: 1 } } },
           array: { ref: { id: [1] } },
         }[unusable];
-        const { requests, outcome } = await loadOnce(parent, [
-          { name: "parents" },
-          { name: "items", parent: { resource: "parents" }, endpoint: "parents/{ref.id}/items" },
-        ]);
+        const { requests, outcome } = await loadOnce(parent, "parents/{ref.id}/items");
 
         expect({ ...outcome, requests }).toStrictEqual({
           kind: "data",

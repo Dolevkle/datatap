@@ -60,7 +60,7 @@ const session = Effect.fnUntraced(function* (pool: Pool, schema: string) {
   yield* query(LOCK, [JSON.stringify(["datatap-setup", schema])]);
   yield* query(`CREATE SCHEMA IF NOT EXISTS ${quote(schema)}`);
   yield* query(
-    `CREATE TABLE IF NOT EXISTS ${stateTable} (pipeline_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS ${stateTable} (table_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,
   );
   yield* query("COMMIT");
 
@@ -75,10 +75,10 @@ const session = Effect.fnUntraced(function* (pool: Pool, schema: string) {
       yield* query(LOCK, [JSON.stringify(key)]);
     }).pipe(Effect.onInterrupt(() => Effect.sync(() => release(client, true))));
 
-  const readState = (pipeline: string) =>
+  const readState = (table: string) =>
     query<{ readonly state: string }>(
-      `SELECT state::text AS state FROM ${stateTable} WHERE pipeline_name = $1`,
-      [pipeline],
+      `SELECT state::text AS state FROM ${stateTable} WHERE table_name = $1`,
+      [table],
     ).pipe(Effect.map((result) => result.rows[0]?.state));
 
   const writeRows = (table: TableSchema, rows: ReadonlyArray<Row>, mode: "insert" | "upsert") =>
@@ -89,10 +89,8 @@ const session = Effect.fnUntraced(function* (pool: Pool, schema: string) {
     );
 
   const transaction: EffectTransaction = {
-    lockResource: ({ pipeline, resource }) =>
-      lockUntilCommit(["datatap-resource", schema, pipeline, resource]),
-    lockState: (pipeline) => lockUntilCommit(["datatap-state", schema, pipeline]),
-    readState,
+    claim: (table) =>
+      Effect.andThen(lockUntilCommit(["datatap-table", schema, table]), readState(table)),
     applySchemaChanges: (changes) =>
       Effect.forEach(
         changes,
@@ -108,10 +106,10 @@ const session = Effect.fnUntraced(function* (pool: Pool, schema: string) {
       query(`DELETE FROM ${quote(schema)}.${quote(table.name)}`).pipe(Effect.asVoid),
     insert: (table, rows) => writeRows(table, rows, "insert"),
     upsert: (table, rows) => writeRows(table, rows, "upsert"),
-    writeState: (pipeline, state) =>
+    writeState: (table, state) =>
       query(
-        `INSERT INTO ${stateTable} (pipeline_name, state, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (pipeline_name) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at`,
-        [pipeline, state],
+        `INSERT INTO ${stateTable} (table_name, state, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (table_name) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at`,
+        [table, state],
       ).pipe(Effect.asVoid),
     commit: query("COMMIT").pipe(Effect.asVoid),
     rollback: Effect.suspend(() =>

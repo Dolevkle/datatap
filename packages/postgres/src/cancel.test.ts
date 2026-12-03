@@ -1,4 +1,4 @@
-import { createPipeline, defineResource, RunError } from "@datatap/core";
+import { datatap, resource, RunError } from "@datatap/core";
 import type { Destination, LoadResult } from "@datatap/core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vite-plus/test";
@@ -79,22 +79,21 @@ describe("cancelling a run while Postgres commits", () => {
     const schema = freshSchema();
     const destination = postgres({ connectionString: databaseUrl, schema });
     let nextId = 1;
-    const events = defineResource({
-      name: "events",
-      incremental: { field: "id" },
+    const events = resource("events", {
+      cursor: { field: "id" },
       load: () => [{ id: nextId++ }],
     });
-    const later = defineResource({ name: "later", load: () => [{ id: 1 }] });
+    const later = resource("later", { load: () => [{ id: 1 }] });
 
-    await createPipeline({ name: "shop", destination }).run(events);
+    await datatap({ destination }).run(events);
 
     const unlock = await delayCommitsUntilUnlocked(schema);
     const cancel = new AbortController();
     const committing = Promise.withResolvers<void>();
-    const run = createPipeline({
-      name: "shop",
-      destination: announcingCommit(destination, committing.resolve),
-    }).run([events, later], { signal: cancel.signal });
+    const run = datatap({ destination: announcingCommit(destination, committing.resolve) }).run(
+      [events, later],
+      { signal: cancel.signal },
+    );
 
     await committing.promise;
     cancel.abort();
@@ -104,8 +103,8 @@ describe("cancelling a run while Postgres commits", () => {
     const stored = await pool.query<{ readonly id: string }>(
       `SELECT id::text AS id FROM "${schema}".events ORDER BY id`,
     );
-    const state = await pool.query<{ readonly cursor: string; readonly later: boolean }>(
-      `SELECT state #>> '{resources,events,incremental,lastValue}' AS cursor, jsonb_exists(state -> 'resources', 'later') AS later FROM "${schema}"._datatap_state`,
+    const state = await pool.query<{ readonly table_name: string; readonly cursor: string }>(
+      `SELECT table_name, state #>> '{cursor,value}' AS cursor FROM "${schema}"._datatap_state ORDER BY table_name`,
     );
 
     expect({
@@ -124,7 +123,7 @@ describe("cancelling a run while Postgres commits", () => {
         ["later", "skipped", undefined],
       ],
       stored: ["1", "2"],
-      state: [{ cursor: "2", later: false }],
+      state: [{ table_name: "events", cursor: "2" }],
     });
   });
 });

@@ -26,8 +26,29 @@ export const normalizeIdentifier = (identifier: string) => {
   return LEADING_DIGIT.test(snake) ? `_${snake}` : snake;
 };
 
-export const nestedIdentifier = (parent: string, child: string) =>
-  `${parent}${NESTING_SEPARATOR}${normalizeIdentifier(child)}`;
+export const nestedIdentifier = (
+  parent: string,
+  child: string,
+  normalize: (identifier: string) => string = normalizeIdentifier,
+) => `${parent}${NESTING_SEPARATOR}${normalize(child)}`;
+
+export const memoizedNormalizer = () => {
+  const names = new Map<string, string>();
+
+  return (identifier: string) => {
+    const known = names.get(identifier);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const name = normalizeIdentifier(identifier);
+
+    names.set(identifier, name);
+
+    return name;
+  };
+};
 
 export const variantIdentifier = (column: string, type: string) =>
   `${column}${NESTING_SEPARATOR}v_${type}`;

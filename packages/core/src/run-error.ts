@@ -9,7 +9,6 @@ export class CancelledError extends Schema.TaggedError<
   CancelledError,
   { readonly brand: unique symbol }
 >()("CancelledError", {
-  pipeline: Schema.String,
   message: Schema.String,
   hint: Schema.optional(Schema.String),
 }) {
@@ -22,7 +21,7 @@ export class CancelledError extends Schema.TaggedError<
   }
 }
 
-export const PipelineError = Schema.Union([
+export const ResourceError = Schema.Union([
   ExtractError,
   DataError,
   DestinationError,
@@ -30,16 +29,15 @@ export const PipelineError = Schema.Union([
   CancelledError,
 ]);
 
-export type PipelineError = typeof PipelineError.Type;
+export type ResourceError = typeof ResourceError.Type;
 
 export class RunError extends Schema.TaggedError<RunError, { readonly brand: unique symbol }>()(
   "RunError",
   {
-    pipeline: Schema.String,
     loadId: Schema.String,
     message: Schema.String,
     resources: Schema.Array(ResourceOutcome),
-    cause: PipelineError,
+    cause: ResourceError,
   },
 ) {
   get kind() {

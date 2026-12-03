@@ -1,4 +1,4 @@
-import { createPipeline, memory } from "@datatap/core";
+import { datatap, memory } from "@datatap/core";
 import type { ProgressEvent } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
@@ -6,7 +6,7 @@ import { http, HttpResponse } from "msw/http";
 
 import type { JsonObject } from "./json.ts";
 import { listenDuringTests, server } from "./msw.test-utils.ts";
-import { restApi } from "./rest-api.ts";
+import { rest } from "./rest.ts";
 
 listenDuringTests();
 
@@ -64,27 +64,20 @@ describe("dependent resources", () => {
         );
 
         const destination = memory();
-        const result = await createPipeline({ name: "dependent", destination }).run(
-          restApi({
-            name: "api",
-            client: { baseUrl: API },
-            resources: [
-              {
-                name: "parents",
-                endpoint: {
-                  path: "parents",
-                  params: { state: "all" },
-                  paginator: { type: "offset", limit: parentPageSize },
-                },
-              },
-              {
-                name: "items",
-                parent: { resource: "parents", include: ["id", "meta.name"] },
-                endpoint: { path: "parents/{id}/items", paginator: { type: "page-number" } },
-              },
-            ],
+        const api = rest({ baseUrl: API });
+        const parentResource = api.resource("parents", {
+          params: { state: "all" },
+          paginate: { type: "offset", limit: parentPageSize },
+        });
+        const result = await datatap({ destination }).run([
+          parentResource,
+          api.resource("items", {
+            path: "parents/{id}/items",
+            parent: parentResource,
+            include: ["id", "meta.name"],
+            paginate: { type: "page-number" },
           }),
-        );
+        ]);
 
         const expectedItems = parents.flatMap((parent, index) =>
           Array.from({ length: childCounts[index] ?? 0 }, (_, position) => ({
@@ -132,9 +125,9 @@ const Kept = Schema.Array(
   }),
 ).check(Schema.isBetweenLength(1, 5));
 
-const keepFlagged = (record: JsonObject) => (record["kept"] === true ? record : undefined);
+const keepFlagged = (record: JsonObject) => record["kept"] === true;
 
-describe("a parent record its own map drops", () => {
+describe("a parent record its own filter drops", () => {
   it.effect.prop(
     "has no children fetched or stored, at any depth of the chain",
     [Kept],
@@ -165,26 +158,24 @@ describe("a parent record its own map drops", () => {
 
         const destination = memory();
 
-        await createPipeline({ name: "dropped", destination }).run(
-          restApi({
-            name: "api",
-            client: { baseUrl: API },
-            resources: [
-              { name: "parents", map: keepFlagged },
-              {
-                name: "items",
-                parent: { resource: "parents", include: ["id"] },
-                endpoint: "parents/{id}/items",
-                map: keepFlagged,
-              },
-              {
-                name: "notes",
-                parent: { resource: "items", include: ["id"] },
-                endpoint: "items/{id}/notes",
-              },
-            ],
+        const api = rest({ baseUrl: API });
+        const parentResource = api.resource("parents", { filter: keepFlagged });
+        const itemResource = api.resource("items", {
+          path: "parents/{id}/items",
+          parent: parentResource,
+          include: ["id"],
+          filter: keepFlagged,
+        });
+
+        await datatap({ destination }).run([
+          parentResource,
+          itemResource,
+          api.resource("notes", {
+            path: "items/{id}/notes",
+            parent: itemResource,
+            include: ["id"],
           }),
-        );
+        ]);
 
         const rowsOf = (table: string) =>
           destination.tables().some((schema) => schema.name === table)
@@ -228,30 +219,22 @@ describe("dependent resource events", () => {
       ),
     );
 
-    await createPipeline({ name: "totals", destination: memory() }).run(
-      restApi({
-        name: "api",
-        client: { baseUrl: API },
-        resources: [
-          {
-            name: "parents",
-            endpoint: {
-              path: "parents",
-              dataPath: "rows",
-              paginator: { type: "offset", limit: 5, totalPath: "total" },
-            },
-          },
-          {
-            name: "items",
-            parent: { resource: "parents" },
-            endpoint: {
-              path: "parents/{id}/items",
-              dataPath: "rows",
-              paginator: { type: "offset", limit: 5, totalPath: "total" },
-            },
-          },
-        ],
-      }),
+    const api = rest({ baseUrl: API });
+    const parents = api.resource("parents", {
+      dataPath: "rows",
+      paginate: { type: "offset", limit: 5, totalPath: "total" },
+    });
+
+    await datatap({ destination: memory() }).run(
+      [
+        parents,
+        api.resource("items", {
+          path: "parents/{id}/items",
+          parent: parents,
+          dataPath: "rows",
+          paginate: { type: "offset", limit: 5, totalPath: "total" },
+        }),
+      ],
       { onProgress: (event) => events.push(event) },
     );
 

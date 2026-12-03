@@ -1,26 +1,25 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
 
-import { defineResource } from "../resource.ts";
+import { resource } from "../resource.ts";
 import {
+  cursorOf,
   CursorValue,
   Instant,
-  NotACursorText,
-  Spelling,
-  WrittenInstant,
-  cursorOf,
   intBetween,
+  NotACursorText,
   spellEpochMicros,
+  Spelling,
   spellInstant,
   writeInstant,
+  WrittenInstant,
 } from "../property.test-utils.ts";
 import { cursorOrder, reversed } from "./cursor-order.test-utils.ts";
 import { makeCursorTracker } from "./incremental.ts";
 
-const events = defineResource({
-  name: "events",
+const events = resource("events", {
   primaryKey: "id",
-  incremental: { field: "cursor" },
+  cursor: { field: "cursor" },
   load: () => [],
 });
 
@@ -28,11 +27,7 @@ const FirstRunCursor = Schema.Union([WrittenInstant, NotACursorText]);
 
 const isNotACursorText = Schema.is(NotACursorText);
 
-const recordAt = (id: number, cursor: unknown) =>
-  new Map<string, unknown>([
-    ["id", id],
-    ["cursor", cursor],
-  ]);
+const recordAt = (id: number, cursor: unknown) => ({ id, cursor });
 
 describe("incremental cursor order", () => {
   it.prop("treats every cursor value as equal to itself", [CursorValue], ([value]) => {
@@ -97,11 +92,11 @@ describe("incremental cursor order", () => {
 
       expect({
         later,
-        stored: first?.state()?.lastValue,
+        stored: first?.state()?.value,
         admission: second?.admit(recordAt(-1, later)),
       }).toStrictEqual({
         later,
-        stored: first?.state()?.lastValue,
+        stored: first?.state()?.value,
         admission: { kind: "keep" },
       });
     },

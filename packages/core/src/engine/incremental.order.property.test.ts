@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import type { IncrementalValue } from "../resource.ts";
-import { CursorString, cursorOf } from "../property.test-utils.ts";
+import type { CursorValue } from "../writes.ts";
+import { cursorOf, CursorString } from "../property.test-utils.ts";
 import { cursorOrder } from "./cursor-order.test-utils.ts";
 
 const isAtMost = (order: ReturnType<typeof cursorOrder>) => order === -1 || order === 0;
 
-const orderings = (values: readonly [IncrementalValue, IncrementalValue, IncrementalValue]) => {
+const orderings = (values: readonly [CursorValue, CursorValue, CursorValue]) => {
   const [a, b, c] = values;
 
   return [

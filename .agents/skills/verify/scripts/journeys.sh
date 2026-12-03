@@ -7,7 +7,7 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop"
+ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
@@ -336,7 +336,7 @@ journey_destination_failure() {
     check destination-failure/race
     plain_step destination-failure settle
   else
-    bad_password_url="$(echo "$postgres_url" | sed 's#^\(postgres://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
+    bad_password_url="$(echo "$postgres_url" | sed 's#^\(postgres\(ql\)\{0,1\}://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
     refused_url="$(echo "$postgres_url" | sed 's#@\([^:/]*\):[0-9]*/#@\1:1/#')"
     failing_destination_run auth "$bad_password_url"
     failing_destination_run refused "$refused_url"
@@ -361,6 +361,10 @@ journey_dependent() {
 
 journey_dependent_drop() {
   plain_step dependent-drop run -- --notes --drop-customer 2
+}
+
+journey_dependent_concurrent() {
+  plain_step dependent-concurrent run --gate-notes 3 -- --notes --concurrency 3
 }
 
 for journey in $journeys; do

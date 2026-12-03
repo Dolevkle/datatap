@@ -1,0 +1,12 @@
+description: A REST client with concurrency above 1 still fetches the children of one parent at a time.
+--- a/packages/rest/src/load.ts
++++ b/packages/rest/src/load.ts
+@@ -78,7 +78,7 @@
+     ),
+   );
+ 
+-  return plan.concurrency === 1
++  return true
+     ? parents.pipe(Stream.flatMap(childPages))
+     : parents.pipe(
+         Stream.mapEffect((parent) => Stream.runCollect(childPages(parent)), {

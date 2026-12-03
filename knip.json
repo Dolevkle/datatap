@@ -11,7 +11,7 @@
       "entry": ["*.ts"]
     },
     "verify": {
-      "entry": ["pipeline.ts"]
+      "entry": ["pipeline.ts", "bench.ts"]
     }
   },
   "ignore": [".agents/**"],

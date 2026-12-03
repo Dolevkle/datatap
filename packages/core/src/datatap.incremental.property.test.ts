@@ -4,8 +4,8 @@ import { Effect, Schema } from "effect";
 import { intBetween, shuffled, spellEpochMicros, Spelling } from "./property.test-utils.ts";
 import { memory } from "./memory.ts";
 import type { MemoryDestination } from "./memory.ts";
-import { createPipeline } from "./pipeline.ts";
-import { defineResource } from "./resource.ts";
+import { datatap } from "./datatap.ts";
+import { resource } from "./resource.ts";
 import type { ResourceContext } from "./resource.ts";
 
 const Update = Schema.Struct({
@@ -109,30 +109,25 @@ describe("incremental merge sync through memory()", () => {
       Effect.gen(function* () {
         const api = makeApi();
         const destination = memory();
-        const pipeline = createPipeline({
-          name: "sync",
-          destination,
-          batchSize: scenario.batchSize,
-        });
+        const tap = datatap({ destination, batchSize: scenario.batchSize });
         let delivery: Delivery = scenario.rerun;
-        const items = defineResource({
-          name: "items",
+        const items = resource("items", {
           write: "merge",
           primaryKey: "id",
-          incremental: { field: "cursor" },
+          cursor: { field: "cursor" },
           load: (context) => api.since(context, delivery),
         });
 
         for (const round of scenario.rounds) {
           round.updates.forEach(api.apply);
           delivery = round.delivery;
-          yield* Effect.promise(() => pipeline.run(items));
+          yield* Effect.promise(() => tap.run(items));
 
           expect(storedItems(destination)).toStrictEqual(api.current());
         }
 
         delivery = scenario.rerun;
-        const rerun = yield* Effect.promise(() => pipeline.run(items));
+        const rerun = yield* Effect.promise(() => tap.run(items));
 
         expect(rerun.resources.map(({ rowCount }) => rowCount)).toStrictEqual([0]);
         expect(storedItems(destination)).toStrictEqual(api.current());

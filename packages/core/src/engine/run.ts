@@ -1,17 +1,15 @@
 import { Clock, Effect, Random } from "effect";
 
-import type { PipelineError } from "../run-error.ts";
+import type { ResourceError } from "../run-error.ts";
 import type { LoadedResource, ResourceOutcome } from "../outcomes.ts";
 import type { Resource } from "../resource.ts";
 import { whenCancelled } from "../abort.ts";
 import { RunError } from "../run-error.ts";
-import { DestinationClient } from "./client.ts";
-import { decodeState, loadResource } from "./load.ts";
+import { loadResource } from "./load.ts";
 import type { LoadContext } from "./load.ts";
 import { Progress } from "./progress.ts";
 
 export interface LoadResult {
-  readonly pipeline: string;
   readonly loadId: string;
   readonly resources: ReadonlyArray<LoadedResource>;
 }
@@ -20,11 +18,10 @@ export const runFailed = (
   context: LoadContext,
   resources: ReadonlyArray<Resource>,
   loaded: ReadonlyArray<LoadedResource>,
-  error: PipelineError,
+  error: ResourceError,
   failedAt: number | undefined,
 ) =>
   new RunError({
-    pipeline: context.pipeline,
     loadId: context.loadId,
     message: error.message,
     cause: error,
@@ -33,7 +30,7 @@ export const runFailed = (
         loaded[index] ?? {
           status: index === failedAt ? "failed" : "skipped",
           resource: resource.name,
-          table: resource.tableName,
+          table: resource.table,
         },
     ),
   });
@@ -45,46 +42,33 @@ export const makeLoadId = Effect.gen(function* () {
   return `${millis.toString(36)}${suffix.toString(36).padStart(4, "0")}`;
 });
 
-export const runPipeline = Effect.fn("runPipeline")(function* (
+export const runResources = Effect.fn("runResources")(function* (
   context: LoadContext,
   resources: ReadonlyArray<Resource>,
 ) {
-  yield* Effect.annotateCurrentSpan({ pipeline: context.pipeline, loadId: context.loadId });
+  yield* Effect.annotateCurrentSpan({ loadId: context.loadId });
 
-  const client = yield* DestinationClient;
   const progress = yield* Progress;
   const loaded: Array<LoadedResource> = [];
-  const cancelled = whenCancelled(context.pipeline, context.signal);
-  const failRun = (failedAt: number | undefined) => (error: PipelineError) =>
+  const failRun = (failedAt: number | undefined) => (error: ResourceError) =>
     runFailed(context, resources, loaded, error, failedAt);
-  const stored = yield* client
-    .readState(context.pipeline)
-    .pipe(Effect.raceFirst(cancelled), Effect.mapError(failRun(undefined)));
-  let state = yield* decodeState(context.pipeline, stored).pipe(
-    Effect.mapError(failRun(undefined)),
-  );
 
   for (const [index, resource] of resources.entries()) {
     if (context.signal.aborted) {
-      return yield* cancelled.pipe(Effect.mapError(failRun(undefined)));
+      return yield* whenCancelled(context.signal).pipe(Effect.mapError(failRun(undefined)));
     }
 
-    const outcome = yield* loadResource(context, state, resource).pipe(
+    const load = yield* loadResource(context, resource).pipe(
       Effect.tapError((error) =>
         progress.report({ kind: "resource-failed", resource: resource.name, error }),
       ),
       Effect.mapError(failRun(index)),
     );
 
-    state = outcome.state;
-    loaded.push(outcome.load);
+    loaded.push(load);
   }
 
-  const result: LoadResult = {
-    pipeline: context.pipeline,
-    loadId: context.loadId,
-    resources: loaded,
-  };
+  const result: LoadResult = { loadId: context.loadId, resources: loaded };
 
   return result;
 });

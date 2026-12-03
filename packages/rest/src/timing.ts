@@ -27,7 +27,7 @@ interface HttpFailure {
 
 const RATE_LIMITED: HttpFailure = {
   kind: "rate-limit",
-  hint: "Lower client.requestsPerSecond, raise retry.maxRetries, or run less often.",
+  hint: "Lower requestsPerSecond, raise retry.maxRetries, or run less often.",
 };
 
 const signalsRateLimit = (headers: Headers) =>
@@ -38,7 +38,10 @@ const HTTP_FAILURES: ReadonlyArray<
 > = [
   [(status) => status === 429, RATE_LIMITED],
   [(status, headers) => status === 403 && signalsRateLimit(headers), RATE_LIMITED],
-  [(status) => status === 401, { kind: "auth", hint: "Check the credentials in client.auth." }],
+  [
+    (status) => status === 401,
+    { kind: "auth", hint: "Check the credentials in the auth option of rest()." },
+  ],
   [
     (status) => status === 403,
     {

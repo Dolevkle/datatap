@@ -1,23 +1,23 @@
-import { createPipeline, memory } from "@datatap/core";
+import { datatap, memory } from "@datatap/core";
+import type { Resource } from "@datatap/core";
 import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vite-plus/test";
 
 import { listenDuringTests, server } from "./msw.test-utils.ts";
-import { restApi } from "./rest-api.ts";
-import type { RestResourceOptions, ClientOptions } from "./types.ts";
+import { rest } from "./rest.ts";
+import type { RestOptions } from "./types.ts";
 
 listenDuringTests();
 
 const API = "https://api.example.com";
 const CDN = "https://cdn.example.net";
 
-const load = async (client: ClientOptions, resource: RestResourceOptions) => {
+const load = async (resource: Resource) => {
   const destination = memory();
-  const result = await createPipeline({ name: "audit", destination }).run(
-    restApi({ name: "api", client, resources: [resource] }),
-  );
 
-  return { destination, result };
+  await datatap({ destination }).run(resource);
+
+  return destination;
 };
 
 describe("link-header pagination", () => {
@@ -38,9 +38,10 @@ describe("link-header pagination", () => {
         }),
       );
 
-      const { destination } = await load(
-        { baseUrl: API, paginator: { type } },
-        { name: "products", endpoint: { path: "products", params: { fields: "id,title" } } },
+      const destination = await load(
+        rest({ baseUrl: API, paginate: type }).resource("products", {
+          params: { fields: "id,title" },
+        }),
       );
 
       expect(destination.rows("products").map((row) => row["id"])).toStrictEqual([1, 2]);
@@ -68,7 +69,7 @@ describe("credentials across redirects", () => {
         }),
       );
 
-      await load({ baseUrl: API, auth }, { name: "export" });
+      await load(rest({ baseUrl: API, auth }).resource("export"));
 
       expect(sentToCdn).toStrictEqual([null]);
     },
@@ -90,7 +91,7 @@ const urlsSeenOnCdn = () => {
 };
 
 describe("query api key across origins", () => {
-  const client: ClientOptions = {
+  const options: RestOptions = {
     baseUrl: API,
     auth: { type: "api-key", location: "query", name: "key", value: "TOPSECRET" },
     retry: { baseDelayMs: 0, maxRetries: 0 },
@@ -108,7 +109,7 @@ describe("query api key across origins", () => {
       ),
     );
 
-    await load(client, { name: "things" });
+    await load(rest(options).resource("things"));
 
     expect(seen).toStrictEqual([`${CDN}/things`]);
   });
@@ -124,7 +125,7 @@ describe("query api key across origins", () => {
       ),
     );
 
-    await load(client, { name: "things" });
+    await load(rest(options).resource("things"));
 
     expect(seen).toStrictEqual([`${CDN}/things?page=2`]);
   });
@@ -153,7 +154,7 @@ describe("user headers across redirects", () => {
   it("drops authorization and cookie headers on a redirect to another origin", async () => {
     const seen = headersSeenAfterRedirect(`${CDN}/export.json`, ["authorization", "cookie"]);
 
-    await load({ baseUrl: API, headers: credentialHeaders }, { name: "export" });
+    await load(rest({ baseUrl: API, headers: credentialHeaders }).resource("export"));
 
     expect(seen).toStrictEqual([{ authorization: null, cookie: null }]);
   });
@@ -162,12 +163,11 @@ describe("user headers across redirects", () => {
     const seen = headersSeenAfterRedirect(`${CDN}/export.json`, ["x-api-key"]);
 
     await load(
-      {
+      rest({
         baseUrl: API,
         auth: { type: "api-key", name: "X-Api-Key", value: "TOPSECRET" },
         headers: { "x-api-key": "TOPSECRET" },
-      },
-      { name: "export" },
+      }).resource("export"),
     );
 
     expect(seen).toStrictEqual([{ "x-api-key": null }]);
@@ -176,10 +176,7 @@ describe("user headers across redirects", () => {
   it("keeps authorization and cookie headers on a same-origin redirect", async () => {
     const seen = headersSeenAfterRedirect(`${API}/export.json`, ["authorization", "cookie"]);
 
-    await load(
-      { baseUrl: API },
-      { name: "export", endpoint: { path: "export", headers: credentialHeaders } },
-    );
+    await load(rest({ baseUrl: API }).resource("export", { headers: credentialHeaders }));
 
     expect(seen).toStrictEqual([credentialHeaders]);
   });

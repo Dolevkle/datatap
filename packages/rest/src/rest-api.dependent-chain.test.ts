@@ -1,9 +1,10 @@
-import { RunError, createPipeline, memory } from "@datatap/core";
-import { describe, expect, it } from "vite-plus/test";
+import { datatap, memory, RunError } from "@datatap/core";
+import { Schema } from "effect";
 import { http, HttpResponse } from "msw/http";
+import { describe, expect, it } from "vite-plus/test";
 
 import { listenDuringTests, server } from "./msw.test-utils.ts";
-import { restApi } from "./rest-api.ts";
+import { rest } from "./rest.ts";
 
 listenDuringTests();
 
@@ -42,30 +43,27 @@ describe("a child with an incremental cursor", () => {
     );
 
     const destination = memory();
-    const pipeline = createPipeline({ name: "chain", destination });
-    const github = restApi({
-      name: "github",
-      client: { baseUrl: API, paginator: { type: "single-page" } },
-      resources: [
-        {
-          name: "issues",
-          incremental: { field: "updated", param: "updated_since", start: "2026-01-01" },
-        },
-        {
-          name: "comments",
-          write: "merge",
-          primaryKey: "id",
-          parent: { resource: "issues", include: ["number"] },
-          endpoint: "issues/{number}/comments",
-          incremental: { field: "at", param: "since", start: "2026-01-01" },
-        },
-      ],
+    const tap = datatap({ destination });
+    const api = rest({ baseUrl: API, paginate: "single-page" });
+    const issues = api.resource("issues", {
+      cursor: { field: "updated", param: "updated_since", start: "2026-01-01" },
     });
+    const github = [
+      issues,
+      api.resource("comments", {
+        path: "issues/{number}/comments",
+        parent: issues,
+        include: ["number"],
+        write: "merge",
+        primaryKey: "id",
+        cursor: { field: "at", param: "since", start: "2026-01-01" },
+      }),
+    ];
 
-    const first = await pipeline.run(github);
+    const first = await tap.run(github);
 
     comments = [...comments, { id: 13, at: "2026-02-04" }];
-    const second = await pipeline.run(github);
+    const second = await tap.run(github);
 
     expect(first.resources.map((load) => load.rowCount)).toStrictEqual([2, 3]);
     expect(second.resources.map((load) => load.rowCount)).toStrictEqual([0, 1]);
@@ -91,13 +89,13 @@ describe("a child with an incremental cursor", () => {
 });
 
 describe("a chain of three resources", () => {
-  it("reads each placeholder from the parent's raw record, even after the parent's map drops the field", async () => {
+  it("reads each placeholder and included field from the parent record its schema decoded", async () => {
     server.use(
       http.get(`${API}/orgs`, () => HttpResponse.json([{ login: "acme", plan: "pro" }])),
       http.get(`${API}/orgs/:login/repos`, ({ params }) =>
         HttpResponse.json([
-          { slug: `${String(params["login"])}-web`, stars: 3 },
-          { slug: `${String(params["login"])}-api`, stars: 5 },
+          { slug: `${String(params["login"])}-web`, stars: "3" },
+          { slug: `${String(params["login"])}-api`, stars: "5" },
         ]),
       ),
       http.get(`${API}/repos/:slug/issues`, ({ params }) =>
@@ -107,30 +105,30 @@ describe("a chain of three resources", () => {
 
     const destination = memory();
 
-    await createPipeline({ name: "orgs", destination }).run(
-      restApi({
-        name: "api",
-        client: { baseUrl: API },
-        resources: [
-          { name: "orgs", map: () => ({ kept: true }) },
-          {
-            name: "repos",
-            parent: { resource: "orgs", include: ["plan"] },
-            endpoint: "orgs/{login}/repos",
-            map: (repo) => ({ stars: repo["stars"] }),
-          },
-          {
-            name: "issues",
-            parent: { resource: "repos", include: ["slug", "stars"] },
-            endpoint: "repos/{slug}/issues",
-          },
-        ],
+    const api = rest({ baseUrl: API });
+    const orgs = api.resource("orgs");
+    const repos = api.resource("repos", {
+      path: "orgs/{login}/repos",
+      parent: orgs,
+      include: ["plan"],
+      schema: Schema.toStandardSchemaV1(
+        Schema.Struct({ slug: Schema.String, stars: Schema.FiniteFromString }),
+      ),
+    });
+
+    await datatap({ destination }).run([
+      orgs,
+      repos,
+      api.resource("issues", {
+        path: "repos/{slug}/issues",
+        parent: repos,
+        include: ["slug", "stars"],
       }),
-    );
+    ]);
 
     expect(destination.rows("repos")).toMatchObject([
-      { stars: 3, _orgs_plan: "pro" },
-      { stars: 5, _orgs_plan: "pro" },
+      { slug: "acme-web", stars: 3, _orgs_plan: "pro" },
+      { slug: "acme-api", stars: 5, _orgs_plan: "pro" },
     ]);
     expect(
       destination.rows("issues").map((row) => [row["id"], row["_repos_slug"], row["_repos_stars"]]),
@@ -142,28 +140,21 @@ describe("a chain of three resources", () => {
 });
 
 describe("included parent fields", () => {
-  it("fail the run instead of overwriting a field the child's map produced", async () => {
+  it("fail the run instead of overwriting a field the child record already has", async () => {
     server.use(
       http.get(`${API}/parents`, () => HttpResponse.json([{ id: 1 }])),
-      http.get(`${API}/parents/:id/items`, () => HttpResponse.json([{ id: 9 }])),
+      http.get(`${API}/parents/:id/items`, () =>
+        HttpResponse.json([{ id: 9, _parents_id: "mine" }]),
+      ),
     );
 
-    const failure = await createPipeline({ name: "conflict", destination: memory() })
-      .run(
-        restApi({
-          name: "api",
-          client: { baseUrl: API },
-          resources: [
-            { name: "parents" },
-            {
-              name: "items",
-              parent: { resource: "parents", include: ["id"] },
-              endpoint: "parents/{id}/items",
-              map: (item) => ({ id: item["id"], _parents_id: "mine" }),
-            },
-          ],
-        }),
-      )
+    const api = rest({ baseUrl: API });
+    const parents = api.resource("parents");
+    const failure = await datatap({ destination: memory() })
+      .run([
+        parents,
+        api.resource("items", { path: "parents/{id}/items", parent: parents, include: ["id"] }),
+      ])
       .catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(RunError);
@@ -180,28 +171,25 @@ describe("included parent fields", () => {
       http.get(`${API}/parents/:id/items`, () => HttpResponse.json([{ id: 9 }])),
     );
 
-    const source = restApi({
-      name: "api",
-      client: { baseUrl: API },
-      resources: [
-        { name: "parents" },
-        { name: "items", parent: { resource: "parents" }, endpoint: "parents/{id}/items" },
-      ],
+    const api = rest({ baseUrl: API });
+    const items = api.resource("items", {
+      path: "parents/{id}/items",
+      parent: api.resource("parents"),
     });
     const yielded: Array<unknown> = [];
 
-    for await (const page of source.resources[1]?.load({
+    for await (const page of items.load({
       lastValue: undefined,
       signal: new AbortController().signal,
       setEstimatedTotal: () => undefined,
-    }) ?? []) {
+    })) {
       yielded.push(page);
     }
 
     expect(yielded).toStrictEqual([[{ id: 9 }]]);
   });
 
-  it("drop a child record the child's map drops, and keep the parent's other children", async () => {
+  it("drop a child record the child's filter rejects, and keep the parent's other children", async () => {
     server.use(
       http.get(`${API}/parents`, () => HttpResponse.json([{ id: 1 }, { id: 2 }])),
       http.get(`${API}/parents/:id/items`, ({ params }) =>
@@ -214,21 +202,18 @@ describe("included parent fields", () => {
 
     const destination = memory();
 
-    await createPipeline({ name: "drops", destination }).run(
-      restApi({
-        name: "api",
-        client: { baseUrl: API },
-        resources: [
-          { name: "parents" },
-          {
-            name: "items",
-            parent: { resource: "parents", include: ["id"] },
-            endpoint: "parents/{id}/items",
-            map: (item) => (item["keep"] === true ? { id: item["id"] } : undefined),
-          },
-        ],
+    const api = rest({ baseUrl: API });
+    const parents = api.resource("parents");
+
+    await datatap({ destination }).run([
+      parents,
+      api.resource("items", {
+        path: "parents/{id}/items",
+        parent: parents,
+        include: ["id"],
+        filter: (item) => item["keep"] === true,
       }),
-    );
+    ]);
 
     expect(destination.rows("items").map((row) => [row["id"], row["_parents_id"]])).toStrictEqual([
       ["1b", 1],

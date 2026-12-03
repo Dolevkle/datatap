@@ -1,26 +1,23 @@
-import { createPipeline } from "datatap";
-import { restApi } from "datatap/rest";
+import { datatap } from "datatap";
+import { rest } from "datatap/rest";
 import { sqlite } from "datatap/sqlite";
 import { DatabaseSync } from "node:sqlite";
 
 const database = new DatabaseSync(process.argv[2] ?? "products.db");
 
-const shop = restApi({
-  name: "dummyjson",
-  client: {
-    baseUrl: "https://dummyjson.com",
-    paginator: {
-      type: "offset",
-      limit: 50,
-      offsetParam: "skip",
-      limitParam: "limit",
-      totalPath: "total",
-    },
+const dummyjson = rest({
+  baseUrl: "https://dummyjson.com",
+  paginate: {
+    type: "offset",
+    limit: 50,
+    offsetParam: "skip",
+    limitParam: "limit",
+    totalPath: "total",
   },
-  resources: [{ name: "products", write: "replace" }],
 });
+const products = dummyjson.resource("products", { write: "replace" });
 
-const result = await createPipeline({ name: "shop", destination: sqlite({ database }) }).run(shop);
+const result = await datatap({ destination: sqlite({ database }) }).run(products);
 const load = result.resources[0];
 
 console.log(`Loaded ${load?.rowCount ?? 0} products`);

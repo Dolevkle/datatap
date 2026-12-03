@@ -73,5 +73,12 @@ export const batches = (table: TableSchema, rows: ReadonlyArray<Row>) => {
   );
 };
 
+const DIGITS_PAST_MICROSECONDS = /(?<=\.\d{6})\d+/;
+
+const postgresValue = (type: ColumnType, value: Row[string] | undefined) =>
+  type === "timestamp" && typeof value === "string"
+    ? value.replace(DIGITS_PAST_MICROSECONDS, "")
+    : (value ?? null);
+
 export const rowValues = (table: TableSchema, rows: ReadonlyArray<Row>) =>
-  rows.flatMap((row) => table.columns.map(({ name }) => row[name] ?? null));
+  rows.flatMap((row) => table.columns.map(({ name, type }) => postgresValue(type, row[name])));

@@ -1,4 +1,4 @@
-import { createPipeline, defineResource } from "datatap";
+import { datatap, resource } from "datatap";
 import { sqlite } from "datatap/sqlite";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
@@ -7,11 +7,10 @@ import { DatabaseSync } from "node:sqlite";
 const file = new URL("data/orders.csv", import.meta.url);
 const database = new DatabaseSync(process.argv[2] ?? "orders.db");
 
-const orders = defineResource({
-  name: "orders",
+const orders = resource("orders", {
   write: "merge",
   primaryKey: "order_id",
-  incremental: { field: "created_at" },
+  cursor: { field: "created_at" },
   async *load() {
     const lines = createInterface({ input: createReadStream(file), crlfDelay: Infinity });
     let header: ReadonlyArray<string> | undefined;
@@ -22,18 +21,22 @@ const orders = defineResource({
       if (header === undefined) {
         header = cells;
       } else if (line.trim() !== "") {
-        const record = new Map(header.map((column, index) => [column, cells[index] ?? null]));
+        const record = new Map<string, string | number | null>(
+          header.map((column, index) => [column, cells[index] ?? null]),
+        );
 
-        yield { ...Object.fromEntries(record), total: Number(record.get("total")) };
+        record.set("total", Number(record.get("total")));
+
+        yield Object.fromEntries(record);
       }
     }
   },
 });
 
-const pipeline = createPipeline({ name: "orders-csv", destination: sqlite({ database }) });
+const tap = datatap({ destination: sqlite({ database }) });
 
 for (const attempt of ["first run", "second run"]) {
-  const result = await pipeline.run(orders);
+  const result = await tap.run(orders);
 
   console.log(`${attempt}: ${result.resources[0]?.rowCount ?? 0} new or changed orders`);
 }

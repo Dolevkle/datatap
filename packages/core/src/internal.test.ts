@@ -2,15 +2,13 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import type { FailureClassification } from "./failure.ts";
-import { DriverError, attempt, attemptPromise, fromEffect } from "./internal.ts";
+import { attempt, attemptPromise, DriverError, fromEffect } from "./internal.ts";
 import type { EffectConnection, EffectTransaction } from "./internal.ts";
 
 const transient = (): FailureClassification => ({ kind: "transient" });
 
 const transactionOver = (overrides: Partial<EffectTransaction>): EffectTransaction => ({
-  lockResource: () => Effect.void,
-  lockState: () => Effect.void,
-  readState: () => Effect.undefined,
+  claim: () => Effect.undefined,
   applySchemaChanges: () => Effect.void,
   truncate: () => Effect.void,
   insert: () => Effect.void,
@@ -22,7 +20,7 @@ const transactionOver = (overrides: Partial<EffectTransaction>): EffectTransacti
 });
 
 const connectionOver = (transaction: EffectTransaction): EffectConnection => ({
-  readState: (pipeline) => Effect.succeed(`state of ${pipeline}`),
+  readState: (table) => Effect.succeed(`state of ${table}`),
   begin: Effect.succeed(transaction),
 });
 
@@ -140,48 +138,40 @@ describe("fromEffect", () => {
       Effect.succeed(
         connectionOver(
           transactionOver({
-            lockResource: record("lockResource"),
-            lockState: record("lockState"),
+            claim: (table) => Effect.succeed(`claimed ${table}`),
             applySchemaChanges: record("applySchemaChanges"),
             truncate: record("truncate"),
             insert: record("insert"),
             upsert: record("upsert"),
             writeState: record("writeState"),
-            readState: (pipeline) => Effect.succeed(`inside ${pipeline}`),
           }),
         ),
       ),
     ).connect();
     const transaction = await connection.begin();
     const signal = new AbortController().signal;
-    const scope = { pipeline: "p", resource: "r" };
 
-    await transaction.lockResource(scope, signal);
-    await transaction.lockState("p", signal);
+    expect(await transaction.claim("t", signal)).toBe("claimed t");
     await transaction.applySchemaChanges([{ kind: "create-table", table }]);
     await transaction.truncate(table);
     await transaction.insert(table, [{ id: 1 }]);
     await transaction.upsert(table, [{ id: 2 }]);
-    await transaction.writeState("p", "{}");
+    await transaction.writeState("t", "{}");
     await transaction.commit(signal);
     await transaction.rollback();
 
-    expect(await connection.readState("p", signal)).toBe("state of p");
-    expect(await transaction.readState("p")).toBe("inside p");
+    expect(await connection.readState("t", signal)).toBe("state of t");
     expect(seen).toStrictEqual([
-      ["lockResource", scope],
-      ["lockState", "p"],
       ["applySchemaChanges", [{ kind: "create-table", table }]],
       ["truncate", table],
       ["insert", table, [{ id: 1 }]],
       ["upsert", table, [{ id: 2 }]],
-      ["writeState", "p", "{}"],
+      ["writeState", "t", "{}"],
     ]);
   });
 
   it.each([
-    ["lockResource", "for a lock"],
-    ["lockState", "for a lock"],
+    ["claim", "for a lock"],
     ["commit", "to commit"],
     ["readState", "to read state"],
   ] as const)("stops waiting in %s when the signal aborts", async (operation, waitingFor) => {
@@ -192,8 +182,7 @@ describe("fromEffect", () => {
       Effect.succeed({
         ...connectionOver(
           transactionOver({
-            lockResource: () => Effect.never,
-            lockState: () => Effect.never,
+            claim: () => Effect.never,
             commit: Effect.interruptible(Effect.never),
           }),
         ),
@@ -202,11 +191,9 @@ describe("fromEffect", () => {
     ).connect();
     const transaction = await connection.begin();
     const waiting = {
-      lockResource: () =>
-        transaction.lockResource({ pipeline: "p", resource: "r" }, controller.signal),
-      lockState: () => transaction.lockState("p", controller.signal),
+      claim: () => transaction.claim("t", controller.signal),
       commit: () => transaction.commit(controller.signal),
-      readState: () => connection.readState("p", controller.signal),
+      readState: () => connection.readState("t", controller.signal),
     }[operation]();
 
     controller.abort(reason);

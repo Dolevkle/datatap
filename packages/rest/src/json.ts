@@ -6,9 +6,7 @@ export interface JsonObject {
   readonly [key: string]: JsonValue;
 }
 
-export interface MappedRecord {
-  readonly [key: string]: JsonValue | undefined;
-}
+export type RestRecord = object;
 
 export type Selection =
   | { readonly kind: "records"; readonly records: ReadonlyArray<JsonObject> }
@@ -24,7 +22,8 @@ export const readPath = (value: JsonValue, path: string) =>
   path
     .split(".")
     .reduce<JsonValue | undefined>(
-      (current, segment) => (isJsonObject(current) ? current[segment] : undefined),
+      (current, segment) =>
+        isJsonObject(current) && Object.hasOwn(current, segment) ? current[segment] : undefined,
       value,
     );
 

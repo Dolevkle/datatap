@@ -1,4 +1,4 @@
-import type { IncrementalValue } from "@datatap/core";
+import type { CursorValue } from "@datatap/core";
 import { Effect, Option, Stream } from "effect";
 
 import { RestClient } from "./client.ts";
@@ -8,7 +8,6 @@ import type { JsonObject } from "./json.ts";
 import { estimatedTotalOf, firstPage, nextPage } from "./pagination.ts";
 import type { Paginator } from "./pagination.ts";
 import type { ResourcePlan } from "./plan.ts";
-import type { ClientOptions } from "./types.ts";
 
 const LEADING_SLASHES = /^\/+/;
 
@@ -20,31 +19,30 @@ export interface ResolvedEndpoint {
 }
 
 export const resolveEndpoint = (
-  client: ClientOptions,
-  { resource, endpoint }: ResourcePlan,
+  plan: ResourcePlan,
   path: string,
-  lastValue: IncrementalValue | undefined,
+  lastValue: CursorValue | undefined,
 ): ResolvedEndpoint => {
-  const base = client.baseUrl.endsWith("/") ? client.baseUrl : `${client.baseUrl}/`;
+  const base = plan.baseUrl.endsWith("/") ? plan.baseUrl : `${plan.baseUrl}/`;
   const url = new URL(path.replace(LEADING_SLASHES, ""), base);
-  const { incremental } = resource;
+  const { cursor } = plan;
 
-  for (const [name, value] of Object.entries(endpoint.params ?? {})) {
+  for (const [name, value] of Object.entries(plan.params)) {
     url.searchParams.set(name, String(value));
   }
 
-  if (incremental !== undefined && lastValue !== undefined) {
+  if (cursor !== undefined && lastValue !== undefined) {
     url.searchParams.set(
-      incremental.param,
-      incremental.toParam === undefined ? String(lastValue) : incremental.toParam(lastValue),
+      cursor.param,
+      cursor.toParam === undefined ? String(lastValue) : cursor.toParam(lastValue),
     );
   }
 
   return {
     url,
-    headers: new Headers({ accept: "application/json", ...client.headers, ...endpoint.headers }),
-    dataPath: endpoint.dataPath,
-    paginator: endpoint.paginator ?? client.paginator ?? { type: "auto" },
+    headers: new Headers({ accept: "application/json", ...plan.headers }),
+    dataPath: plan.dataPath,
+    paginator: plan.paginator,
   };
 };
 

@@ -1,4 +1,4 @@
-import { createPipeline, defineResource, RunError } from "@datatap/core";
+import { datatap, resource, RunError } from "@datatap/core";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,9 +45,9 @@ const runErrorOf = async (run: Promise<unknown>) => {
   return error;
 };
 
-const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+const rows = resource("rows", { load: () => [{ id: 1 }] });
 
-const readings = (id: number) => defineResource({ name: "readings", load: () => [{ id }] });
+const readings = (id: number) => resource("readings", { load: () => [{ id }] });
 
 describe("node:sqlite errors", () => {
   it("classifies a busy database as transient with a hint about busyTimeoutMs", () => {
@@ -154,7 +154,7 @@ describe("sqlite failure kinds in a run", () => {
 
     const readonly = new DatabaseSync(path, { readOnly: true });
     const error = await runErrorOf(
-      createPipeline({ name: "readonly", destination: sqlite({ database: readonly }) }).run(rows),
+      datatap({ destination: sqlite({ database: readonly }) }).run(rows),
     );
 
     expect([error.kind, error.retryable]).toStrictEqual(["auth", false]);
@@ -165,14 +165,14 @@ describe("sqlite failure kinds in a run", () => {
 
   it("rejects a value a constraint refuses as data and keeps the driver error as the cause", async () => {
     const database = new DatabaseSync(join(directory, "data.db"));
-    const pipeline = createPipeline({ name: "constrained", destination: sqlite({ database }) });
+    const tap = datatap({ destination: sqlite({ database }) });
 
-    await pipeline.run(readings(1));
+    await tap.run(readings(1));
     database.exec(
       "CREATE TRIGGER small BEFORE INSERT ON readings WHEN NEW.id >= 100 BEGIN SELECT RAISE(ABORT, 'too large'); END",
     );
 
-    const error = await runErrorOf(pipeline.run(readings(500)));
+    const error = await runErrorOf(tap.run(readings(500)));
 
     expect(error.cause).toMatchObject({ _tag: "DestinationError", operation: "insert rows" });
     expect([error.kind, error.retryable]).toStrictEqual(["data", false]);

@@ -2,18 +2,15 @@ import { Effect, Layer } from "effect";
 
 import type { Destination } from "./destination.ts";
 import { DestinationClient } from "./engine/client.ts";
-import { makeLoadId, runFailed, runPipeline } from "./engine/run.ts";
+import { makeLoadId, runFailed, runResources } from "./engine/run.ts";
 import type { LoadResult } from "./engine/run.ts";
 import { Progress } from "./engine/progress.ts";
 import type { ProgressEvent } from "./engine/progress.ts";
 import type { Resource } from "./resource.ts";
-import { requireName } from "./schema/naming.ts";
-import type { Source } from "./source.ts";
 
-export interface PipelineOptions {
-  readonly name: string;
+export interface DatatapOptions {
   readonly destination: Destination;
-  readonly batchSize?: number;
+  readonly batchSize?: number | undefined;
 }
 
 export interface RunOptions {
@@ -22,27 +19,17 @@ export interface RunOptions {
   readonly onProgress?: ((event: ProgressEvent) => void) | undefined;
 }
 
-export type RunTarget = Source | Resource | ReadonlyArray<Resource>;
-
-export interface Pipeline {
-  readonly name: string;
-  readonly run: (target: RunTarget, options?: RunOptions) => Promise<LoadResult>;
+export interface Datatap {
+  readonly run: (
+    resources: Resource | ReadonlyArray<Resource>,
+    options?: RunOptions,
+  ) => Promise<LoadResult>;
 }
 
 const DEFAULT_BATCH_SIZE = 1000;
 
-const resourcesOf = (target: RunTarget): ReadonlyArray<Resource> => {
-  if ("kind" in target) {
-    return target.kind === "source" ? target.resources : [target];
-  }
-
-  return target;
-};
-
-export const createPipeline = (options: PipelineOptions): Pipeline => {
+export const datatap = (options: DatatapOptions): Datatap => {
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
-
-  requireName("pipeline", options.name);
 
   if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
     throw new TypeError(`batchSize must be a positive integer, got ${String(batchSize)}.`);
@@ -51,21 +38,19 @@ export const createPipeline = (options: PipelineOptions): Pipeline => {
   const destination = DestinationClient.layer(options.destination);
 
   return {
-    name: options.name,
     run: (target, runOptions) => {
-      const resources = resourcesOf(target);
+      const resources = "load" in target ? [target] : target;
       const services = Layer.mergeAll(destination, Progress.layer(runOptions?.onProgress));
       const signal = runOptions?.signal ?? new AbortController().signal;
       const program = Effect.gen(function* () {
         const context = {
-          pipeline: options.name,
           loadId: yield* makeLoadId,
           batchSize,
           fullRefresh: runOptions?.fullRefresh ?? false,
           signal,
         };
 
-        return yield* runPipeline(context, resources).pipe(
+        return yield* runResources(context, resources).pipe(
           Effect.provide(services),
           Effect.mapError((error) =>
             error._tag === "RunError" ? error : runFailed(context, resources, [], error, undefined),

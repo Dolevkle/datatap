@@ -53,7 +53,7 @@ export class DestinationError extends Schema.TaggedError<
 export class StateError extends Schema.TaggedError<StateError, { readonly brand: unique symbol }>()(
   "StateError",
   {
-    pipeline: Schema.String,
+    table: Schema.String,
     message: Schema.String,
     hint: Schema.optional(Schema.String),
     cause: Schema.Defect(),

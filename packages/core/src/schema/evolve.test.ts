@@ -1,24 +1,22 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
-import { defineResource } from "../resource.ts";
+import { resource } from "../resource.ts";
 import { evolveTable } from "./evolve.ts";
 import type { TableSchema } from "./types.ts";
 
-const records = <Fields extends object>(...items: ReadonlyArray<Fields>) =>
-  items.map((item) => new Map(Object.entries(item)));
+const records = <Fields extends object>(...items: ReadonlyArray<Fields>) => items;
 
-const issues = defineResource({ name: "issues", primaryKey: "id", load: () => [] });
+const issues = resource("issues", { primaryKey: "id", load: () => [] });
 
-const merged = defineResource({
-  name: "issues",
+const merged = resource("issues", {
   write: "merge",
   primaryKey: "id",
   load: () => [],
 });
 
 const mergeResource = (primaryKey: ReadonlyArray<string>) =>
-  defineResource({ name: "issues", write: "merge", primaryKey: [...primaryKey], load: () => [] });
+  resource("issues", { write: "merge", primaryKey: [...primaryKey], load: () => [] });
 
 const recordWith = (keys: ReadonlyArray<string>) =>
   records(Object.fromEntries(keys.map((key) => [key, 1])));
@@ -203,8 +201,7 @@ describe("evolveTable", () => {
   it.effect("refuses to change the primary key of a merge table", () =>
     Effect.gen(function* () {
       const first = yield* evolveTable(undefined, merged, records({ id: 1, org: "a" }), "l");
-      const byIdAndOrg = defineResource({
-        name: "issues",
+      const byIdAndOrg = resource("issues", {
         write: "merge",
         primaryKey: ["id", "org"],
         load: () => [],
@@ -222,8 +219,7 @@ describe("evolveTable", () => {
   it.effect("keeps merging when the primary key is only spelled differently", () =>
     Effect.gen(function* () {
       const first = yield* evolveTable(undefined, merged, records({ id: 1 }), "l");
-      const spelled = defineResource({
-        name: "issues",
+      const spelled = resource("issues", {
         write: "merge",
         primaryKey: "ID",
         load: () => [],

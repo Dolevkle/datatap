@@ -31,6 +31,8 @@ catalog:
   "@types/pg": 8.23.1
   "@stryker-mutator/core": 10.1.1
   "@stryker-mutator/vitest-runner": 10.1.1
+  "@standard-schema/spec": 1.1.0
+  zod: 4.6.7
 
 overrides:
   vite@*: "catalog:"
