@@ -1,7 +1,7 @@
 import { resource as coreResource } from "@datatap/core";
 import type { CursorValue, FieldPath, Resource, Writes } from "@datatap/core";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import { Effect, Option, Predicate, Ref, Schema, Stream } from "effect";
+import { Effect, Exit, Option, Predicate, Ref, Schema, Stream } from "effect";
 
 import type { Auth } from "./auth.ts";
 import { fetchProblem, redacted, RestClient } from "./client.ts";
@@ -233,9 +233,10 @@ const postBodyOf = (name: string, { method, body }: AnyResourceOptions): JsonObj
     return {};
   }
 
-  const snapshot = Schema.encodeUnknownOption(JsonText)(body).pipe(
-    Option.flatMap(Schema.decodeUnknownOption(JsonText)),
-  );
+  const encoded = Schema.encodeUnknownExit(JsonText)(body);
+  const snapshot = Exit.isSuccess(encoded)
+    ? Schema.decodeOption(JsonText)(encoded.value)
+    : Option.none();
 
   if (Option.isNone(snapshot) || !isJsonObject(snapshot.value)) {
     throw new TypeError(`Resource "${name}" has a body that is not a plain object of JSON values.`);

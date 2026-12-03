@@ -20,6 +20,16 @@ export interface ResolvedEndpoint {
   readonly paginator: Paginator;
 }
 
+const endpointHeaders = (plan: ResourcePlan) => {
+  const headers = new Headers({ accept: "application/json", ...plan.headers });
+
+  if (plan.postBody !== undefined) {
+    headers.delete("content-type");
+  }
+
+  return headers;
+};
+
 export const resolveEndpoint = (
   plan: ResourcePlan,
   path: string,
@@ -44,10 +54,10 @@ export const resolveEndpoint = (
         ? withParam(
             request,
             cursor.param,
-            cursor.toParam === undefined ? String(lastValue) : cursor.toParam(lastValue),
+            cursor.toParam === undefined ? lastValue : cursor.toParam(lastValue),
           )
         : request,
-    headers: new Headers({ accept: "application/json", ...plan.headers }),
+    headers: endpointHeaders(plan),
     dataPath: plan.dataPath,
     paginator: plan.paginator,
   };

@@ -171,7 +171,7 @@ const totalRecords = (scenario: Scenario) =>
     0,
   );
 
-const SINCE = "0";
+const SINCE = 0;
 
 const expectedBody = (scenario: Scenario, index: number): JsonObject => {
   const { paginator } = scenario;
@@ -316,5 +316,45 @@ describe("POST resources", () => {
         });
       }),
     { arbitrary: { runs: 200, size: 30 } },
+  );
+});
+
+const CursorStart = Schema.Union([
+  Schema.Int.check(Schema.isBetween({ minimum: -1000, maximum: 1_000_000 })),
+  Schema.String.check(Schema.isPattern(/^[\w .:+-]{0,12}$/)),
+]);
+
+describe("an incremental cursor without toParam", () => {
+  it.effect.prop(
+    "goes into a POST body as its JSON value and into a GET query as its text",
+    [Schema.Literals(["GET", "POST"]), CursorStart],
+    ([method, start]) =>
+      Effect.promise(async () => {
+        const sent: Array<unknown> = [];
+
+        server.resetHandlers(
+          http.all(`${API}/things`, async ({ request }) => {
+            sent.push(
+              request.method === "POST"
+                ? Schema.decodeSync(JsonBody)(await request.text())["since"]
+                : new URL(request.url).searchParams.get("since"),
+            );
+
+            return HttpResponse.json([]);
+          }),
+        );
+
+        const api = rest({ baseUrl: API, retry: { maxRetries: 0 } });
+        const cursor = { field: "id", param: "since", start } as const;
+
+        await datatap({ destination: memory() }).run(
+          method === "POST"
+            ? api.resource("things", { method, cursor, paginate: "single-page" })
+            : api.resource("things", { cursor, paginate: "single-page" }),
+        );
+
+        expect(sent).toStrictEqual([method === "POST" ? start : String(start)]);
+      }),
+    { arbitrary: { runs: 60 } },
   );
 });

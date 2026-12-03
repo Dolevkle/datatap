@@ -30,6 +30,7 @@ const BAD_NAMES = [
   "function",
   "circular",
   "nestedMap",
+  "throwingGetter",
 ] as const;
 
 const BAD_BODIES = {
@@ -47,6 +48,11 @@ const BAD_BODIES = {
   function: { a: () => 1 },
   circular,
   nestedMap: { a: new Map() },
+  throwingGetter: {
+    get a(): number {
+      throw new Error("boom");
+    },
+  },
 };
 
 const GOOD_NAMES = ["empty", "flat", "nested"] as const;

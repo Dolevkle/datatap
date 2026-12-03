@@ -206,15 +206,15 @@ const pages = notion.resource("pages", {
 });
 ```
 
-- `body` is a JSON object, sent as `JSON.stringify(body)` with `content-type: application/json`. Without a `body`, a POST sends `{}`. `resource()` copies the body, so changing your object later changes nothing.
-- On a POST resource, the paginator's parameters go into the body as top-level keys: `param` of a `cursor` or `page-number` paginator, and `offsetParam` and `limitParam` of an `offset` paginator. So do the `cursor.param` of an incremental resource, and its value. `params` always stays in the query string. A cursor from the response keeps its type, so a numeric cursor is sent as a number, and `page` and `offset` are numbers.
+- `body` is a JSON object, sent as `JSON.stringify(body)` with `content-type: application/json`, which replaces any `content-type` in `headers`. Without a `body`, a POST sends `{}`. `resource()` copies the body, so changing your object later changes nothing.
+- On a POST resource, the paginator's parameters go into the body as top-level keys: `param` of a `cursor` or `page-number` paginator, and `offsetParam` and `limitParam` of an `offset` paginator. So does the `cursor.param` of an incremental resource, with the stored value as it is: a number stays a number and a string stays a string, unless `toParam` turns it into text. In a GET query string it is always text. `params` always stays in the query string. A cursor from the response keeps its type, so a numeric cursor is sent as a number, and `page` and `offset` are numbers.
 - A number, or a numeric string, that you put in `body` under an offset or page-number parameter is where paging starts, as it is for a query parameter on a GET.
 - `next-url`, `link-header` and `auto` send the next request as a POST of the same body to the new URL. After a redirect, the next page builds on the request the redirect led to: after a 301, 302 or 303 it is a GET without a body, and a relative link resolves against the redirected URL.
 - A redirect follows `fetch`: 301, 302 and 303 turn a POST into a GET with no body and no `content-type`, and 307 and 308 send the method and body again.
 - A POST body never leaves the origin it was sent to. A next link, or a 307 or 308 redirect, that would send the POST to another origin fails the run with a `data` error that names both URLs, and nothing is sent there. A 301, 302 or 303 redirect drops the body, so it can lead to another origin.
 - A POST is retried like a GET, because these are read queries. Do not use `method: "POST"` for an endpoint that changes data.
 - A paginator that asks for the same method, URL and body twice fails the run with a `data` error, so a cursor that only changes inside the body is not mistaken for a loop, and a body that repeats is.
-- `resource()` throws a `TypeError` for a `method` other than `"GET"` and `"POST"`, for a `body` without `method: "POST"`, and for a `body` that is not a plain object of JSON values (an array, a `Map`, a `Date`, `undefined` or `NaN` anywhere inside it, a circular reference). TypeScript rejects the same mistakes.
+- `resource()` throws a `TypeError` for a `method` other than `"GET"` and `"POST"`, for a `body` without `method: "POST"`, and for a `body` that is not a plain object of JSON values (an array, a `Map`, a `Date`, `undefined` or `NaN` anywhere inside it, a circular reference, a getter that throws). TypeScript rejects the same mistakes.
 - Error messages name the method of the request: `POST https://... returned 500 ...`.
 
 ## When a run fails

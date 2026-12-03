@@ -12,6 +12,8 @@ const API = "https://api.example.com";
 
 const STATIC_BODY = { filter: { status: "open" }, sort: ["id"] } as const;
 
+const CONFIGURED_TYPE = { "content-type": "text/plain" };
+
 const Status = Schema.Literals([301, 302, 303, 307, 308]);
 
 const Method = Schema.Literals(["GET", "POST"]);
@@ -39,9 +41,12 @@ const resourceFor = (method: "GET" | "POST", options: { readonly paginate?: "sin
 
 describe("POST redirects", () => {
   it.effect.prop(
-    "turn into a GET without a body on 301, 302 and 303, and resend the method and body on 307 and 308",
-    [Schema.Array(Status).check(Schema.isMaxLength(5))],
-    ([statuses]) =>
+    "turn into a GET without a body or content-type on 301, 302 and 303, and resend the method and body on 307 and 308",
+    [
+      Schema.Array(Status).check(Schema.isMaxLength(5)),
+      Schema.Literals(["none", "client", "resource"]),
+    ],
+    ([statuses, configured]) =>
       Effect.promise(async () => {
         const seen: Array<{
           readonly method: string;
@@ -68,10 +73,15 @@ describe("POST redirects", () => {
         );
 
         const result = await datatap({ destination: memory() }).run(
-          rest({ baseUrl: API, retry: { maxRetries: 0 } }).resource("things", {
+          rest({
+            baseUrl: API,
+            retry: { maxRetries: 0 },
+            headers: configured === "client" ? CONFIGURED_TYPE : undefined,
+          }).resource("things", {
             path: "hop/0",
             method: "POST",
             body: STATIC_BODY,
+            headers: configured === "resource" ? CONFIGURED_TYPE : undefined,
             paginate: "single-page",
           }),
         );
