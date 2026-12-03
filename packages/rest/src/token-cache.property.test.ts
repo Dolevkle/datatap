@@ -132,7 +132,7 @@ describe("accessToken", () => {
     [Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))],
     ([failures]) =>
       Effect.gen(function* () {
-        const cache = makeTokenCache();
+        const cache = makeTokenCache<string>();
         let attempts = 0;
         const grant = Effect.suspend(() => {
           attempts += 1;

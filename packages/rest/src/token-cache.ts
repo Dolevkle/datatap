@@ -1,20 +1,27 @@
-import { Clock, Effect, Option, SynchronizedRef } from "effect";
-
-interface CachedToken {
-  readonly token: string;
-  readonly expiresAt: number;
-}
+import { Clock, Deferred, Effect, Exit, Ref } from "effect";
 
 interface Grant {
   readonly token: string;
   readonly expiresIn: number | undefined;
 }
 
-export type TokenCache = SynchronizedRef.SynchronizedRef<Option.Option<CachedToken>>;
+type TokenState<E> =
+  | { readonly kind: "none" }
+  | { readonly kind: "fresh"; readonly token: string; readonly expiresAt: number }
+  | { readonly kind: "fetching"; readonly outcome: Deferred.Deferred<string, E> };
+
+type Step<E> =
+  | { readonly kind: "use"; readonly token: string }
+  | { readonly kind: "wait"; readonly outcome: Deferred.Deferred<string, E> }
+  | { readonly kind: "fetch" };
+
+export type TokenCache<E> = Ref.Ref<TokenState<E>>;
 
 const MAX_SKEW_MS = 60_000;
 
-export const makeTokenCache = (): TokenCache => SynchronizedRef.makeUnsafe(Option.none());
+const NONE = { kind: "none" } as const;
+
+export const makeTokenCache = <E>(): TokenCache<E> => Ref.makeUnsafe<TokenState<E>>(NONE);
 
 export const expiryOf = (fetchedAt: number, expiresInSeconds: number | undefined) => {
   if (expiresInSeconds === undefined) {
@@ -26,25 +33,59 @@ export const expiryOf = (fetchedAt: number, expiresInSeconds: number | undefined
   return fetchedAt + lifetime - Math.min(MAX_SKEW_MS, lifetime / 2);
 };
 
-export const accessToken = <E>(cache: TokenCache, fetchGrant: Effect.Effect<Grant, E>) =>
-  SynchronizedRef.modifyEffect(
-    cache,
-    Effect.fnUntraced(function* (cached: Option.Option<CachedToken>) {
-      const now = yield* Clock.currentTimeMillis;
+const tokenOf = (grant: Grant) => grant.token;
 
-      if (Option.isSome(cached) && now < cached.value.expiresAt) {
-        return [cached.value.token, cached] as const;
-      }
+const stepOf =
+  <E>(now: number, claim: Deferred.Deferred<string, E>) =>
+  (state: TokenState<E>): readonly [Step<E>, TokenState<E>] => {
+    if (state.kind === "fresh" && now < state.expiresAt) {
+      return [{ kind: "use", token: state.token }, state];
+    }
 
-      const grant = yield* fetchGrant;
-      const fresh = { token: grant.token, expiresAt: expiryOf(now, grant.expiresIn) };
+    return state.kind === "fetching"
+      ? [{ kind: "wait", outcome: state.outcome }, state]
+      : [{ kind: "fetch" }, { kind: "fetching", outcome: claim }];
+  };
 
-      return [fresh.token, Option.some(fresh)] as const;
-    }),
-  );
+export const accessToken = Effect.fnUntraced(function* <E>(
+  cache: TokenCache<E>,
+  fetchGrant: Effect.Effect<Grant, E>,
+) {
+  for (;;) {
+    const now = yield* Clock.currentTimeMillis;
+    const claim = Deferred.makeUnsafe<string, E>();
+    const step = yield* Ref.modify(cache, stepOf(now, claim));
 
-export const discardToken = (cache: TokenCache, token: string) =>
-  SynchronizedRef.update(
-    cache,
-    Option.filter((cached) => cached.token !== token),
-  );
+    if (step.kind === "use") {
+      return step.token;
+    }
+
+    if (step.kind === "fetch") {
+      const grant = yield* fetchGrant.pipe(
+        Effect.onExit((exit) =>
+          Ref.set(
+            cache,
+            Exit.isSuccess(exit)
+              ? {
+                  kind: "fresh",
+                  token: exit.value.token,
+                  expiresAt: expiryOf(now, exit.value.expiresIn),
+                }
+              : NONE,
+          ).pipe(Effect.andThen(Deferred.done(claim, Exit.map(exit, tokenOf)))),
+        ),
+      );
+
+      return grant.token;
+    }
+
+    const shared = yield* Effect.exit(Deferred.await(step.outcome));
+
+    if (!Exit.hasInterrupts(shared)) {
+      return yield* shared;
+    }
+  }
+});
+
+export const discardToken = <E>(cache: TokenCache<E>, token: string) =>
+  Ref.update(cache, (state) => (state.kind === "fresh" && state.token === token ? NONE : state));

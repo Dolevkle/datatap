@@ -82,7 +82,7 @@ export class RestClient extends Context.Service<
   static readonly layer = (
     options: RestOptions,
     nextAllowedAt: Ref.Ref<number>,
-    tokens: TokenCache,
+    tokens: TokenCache<FetchError>,
   ) =>
     Layer.sync(RestClient, () => {
       const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -201,7 +201,13 @@ export class RestClient extends Context.Service<
           return { auth: undefined, token: undefined };
         }
 
-        const token = yield* accessToken(tokens, grantOf(auth, signal));
+        const grant = grantOf(auth, signal).pipe(
+          Effect.catchIf(
+            () => signal.aborted,
+            () => Effect.interrupt,
+          ),
+        );
+        const token = yield* accessToken(tokens, grant);
 
         return { auth: { type: "bearer", token } as const, token };
       });

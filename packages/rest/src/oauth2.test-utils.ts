@@ -1,4 +1,10 @@
+import { Effect, Predicate, Ref } from "effect";
 import { http, HttpResponse } from "msw/http";
+
+import { oauth2ClientCredentials } from "./auth.ts";
+import { RestClient } from "./client.ts";
+import { makeTokenCache } from "./token-cache.ts";
+import type { RestOptions } from "./types.ts";
 
 export const API = "https://api.example.com";
 
@@ -118,3 +124,36 @@ export const apiEndpoints = (
     ],
   };
 };
+
+export type Fetch = typeof globalThis.fetch;
+
+export const THINGS = `${API}/things`;
+
+const auth = oauth2ClientCredentials({ tokenUrl: TOKEN_URL, clientId: "id", clientSecret: "s" });
+
+export const getThings = Effect.fnUntraced(function* (signal: AbortSignal) {
+  const client = yield* RestClient;
+
+  return yield* client.get({
+    request: { method: "GET", url: new URL(THINGS) },
+    headers: new Headers(),
+    signal,
+  });
+});
+
+export const newController = () => new AbortController();
+
+export const liveSignal = () => newController().signal;
+
+export const clientLayer = (options: Omit<RestOptions, "baseUrl" | "auth">) =>
+  RestClient.layer({ baseUrl: API, auth, ...options }, Ref.makeUnsafe(0), makeTokenCache());
+
+export const urlOf = (input: Parameters<Fetch>[0]) => {
+  if (Predicate.isString(input)) {
+    return input;
+  }
+
+  return "href" in input ? input.href : input.url;
+};
+
+export const thingsEndpoint = () => http.get(THINGS, () => HttpResponse.json([{ id: 1 }]));
