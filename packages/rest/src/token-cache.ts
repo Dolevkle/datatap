@@ -47,6 +47,20 @@ const stepOf =
       : [{ kind: "fetch" }, { kind: "fetching", outcome: claim }];
   };
 
+const settle =
+  <E>(cache: TokenCache<E>, claim: Deferred.Deferred<string, E>, fetchedAt: number) =>
+  (exit: Exit.Exit<Grant, E>) =>
+    Ref.set(
+      cache,
+      Exit.isSuccess(exit)
+        ? {
+            kind: "fresh",
+            token: exit.value.token,
+            expiresAt: expiryOf(fetchedAt, exit.value.expiresIn),
+          }
+        : NONE,
+    ).pipe(Effect.andThen(Deferred.done(claim, Exit.map(exit, tokenOf))));
+
 export const accessToken = Effect.fnUntraced(function* <E>(
   cache: TokenCache<E>,
   fetchGrant: Effect.Effect<Grant, E>,
@@ -54,29 +68,22 @@ export const accessToken = Effect.fnUntraced(function* <E>(
   for (;;) {
     const now = yield* Clock.currentTimeMillis;
     const claim = Deferred.makeUnsafe<string, E>();
-    const step = yield* Ref.modify(cache, stepOf(now, claim));
+    const step = yield* Effect.uninterruptibleMask(
+      Effect.fnUntraced(function* (restore) {
+        const claimed = yield* Ref.modify(cache, stepOf(now, claim));
+
+        if (claimed.kind !== "fetch") {
+          return claimed;
+        }
+
+        const grant = yield* restore(fetchGrant).pipe(Effect.onExit(settle(cache, claim, now)));
+
+        return { kind: "use", token: grant.token } as const;
+      }),
+    );
 
     if (step.kind === "use") {
       return step.token;
-    }
-
-    if (step.kind === "fetch") {
-      const grant = yield* fetchGrant.pipe(
-        Effect.onExit((exit) =>
-          Ref.set(
-            cache,
-            Exit.isSuccess(exit)
-              ? {
-                  kind: "fresh",
-                  token: exit.value.token,
-                  expiresAt: expiryOf(now, exit.value.expiresIn),
-                }
-              : NONE,
-          ).pipe(Effect.andThen(Deferred.done(claim, Exit.map(exit, tokenOf)))),
-        ),
-      );
-
-      return grant.token;
     }
 
     const shared = yield* Effect.exit(Deferred.await(step.outcome));
