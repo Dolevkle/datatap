@@ -20,7 +20,7 @@ export const retryAfterMillis = (header: string | null, now: number) => {
 
 export const HttpFailureKind = Schema.Literals(["auth", "rate-limit", "transient", "data"]);
 
-interface HttpFailure {
+export interface HttpFailure {
   readonly kind: typeof HttpFailureKind.Type;
   readonly hint: string | undefined;
 }

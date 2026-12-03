@@ -3,6 +3,7 @@ import { Schema, SchemaTransformation } from "effect";
 import { authorize } from "./auth.ts";
 import type { Auth } from "./auth.ts";
 import { failureOfResponse } from "./timing.ts";
+import type { HttpFailure } from "./timing.ts";
 
 export type ClientCredentials = Extract<Auth, { readonly type: "oauth2-client-credentials" }>;
 
@@ -65,7 +66,7 @@ export const tokenRequestOf = (auth: ClientCredentials) => {
   };
 };
 
-export const tokenFailureOf = (status: number, headers: Headers) =>
+export const tokenFailureOf = (status: number, headers: Headers): HttpFailure =>
   status === 400 || status === 401
     ? {
         kind: "auth" as const,

@@ -67,13 +67,15 @@ export const sortedPairs = (pairs: ReadonlyArray<readonly [string, string]>) =>
     `${leftKey}=${leftValue}`.localeCompare(`${rightKey}=${rightValue}`),
   );
 
-export const issuing = (expiresIn: ExpiresIn) => (calls: ReadonlyArray<TokenCall>) => {
-  const access_token = `tok-${calls.length}`;
+export const issuing =
+  (expiresIn: ExpiresIn) =>
+  (calls: ReadonlyArray<TokenCall>): Response => {
+    const access_token = `tok-${calls.length}`;
 
-  return expiresIn === undefined
-    ? HttpResponse.json({ access_token, token_type: "Bearer" })
-    : HttpResponse.json({ access_token, token_type: "Bearer", expires_in: expiresIn });
-};
+    return expiresIn === undefined
+      ? HttpResponse.json({ access_token, token_type: "Bearer" })
+      : HttpResponse.json({ access_token, token_type: "Bearer", expires_in: expiresIn });
+  };
 
 export const apiEndpoints = (
   parents: number,
