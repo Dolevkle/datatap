@@ -1,13 +1,13 @@
 # Incremental merge
 
-A resource with `incremental` and `write: "merge"` sends its stored cursor as `since=`, drops records it already loaded at the boundary timestamp, and upserts changed records by primary key. A run after an API update loads only the changed records and leaves one row per key.
+A resource with `cursor: { field, param, start }` and `write: "merge"` sends its stored cursor as `since=`, drops records it already loaded at the boundary timestamp, and upserts changed records by primary key. A run after an API update loads only the changed records and leaves one row per key.
 
 ## Sub-features
 
-- `incr-since` the second run requests `since=<stored lastValue>`, not the start value.
+- `incr-since` the second run requests `since=<stored cursor value>`, not the start value.
 - `incr-boundary` records sharing the boundary timestamp (ids 249 and 250) are not loaded twice.
 - `incr-upsert` updated records replace their old rows, so the row count stays 250.
-- `incr-cursor` the stored `lastValue` and `boundary` move to the newest record.
+- `incr-cursor` the stored cursor `value` and `boundary` move to the newest record.
 
 ## How to get to it (user POV)
 

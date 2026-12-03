@@ -79,8 +79,8 @@ Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `
 | `cancel`             | `abort`, `rerun`       | `SIGTERM` while orders page 4 hangs, after one batch was written; then a clean rerun.                                                   |
 | `cancel-lock`        | `race`, `settle`       | Run B holds the `orders` lock (page 4 hangs); run A waits on it and gets `SIGTERM`; then B is released.                                 |
 | `cancel-commit`      | `seed`, `race`, `settle` | `hold-commits` makes the `customers` commit wait (Postgres: a deferred trigger on an advisory lock; SQLite: an open reader); the run gets `SIGTERM` while it waits, then the holder lets go. |
-| `destination-failure` | SQLite: `race`, `settle`. Postgres: `auth`, `refused`, `recover` | SQLite: run A times out (`--busy-timeout-ms 300`) on B's write lock. Postgres: a run with a wrong password, then one against a closed port. |
-| `dependent`          | `fail`, `recover`, `grow`, `repeat` | `notes` per customer: customer 3's notes answer 503 after three batches were written; a clean run; a run with one new note per customer; a run with nothing new. |
+| `destination-failure` | SQLite: `race`, `settle`. Postgres: `auth`, `refused`, `dropped`, `recover` | SQLite: run A times out (`--busy-timeout-ms 300`) on B's write lock. Postgres: a run with a wrong password, one against a closed port, and one whose connection the server ends mid-run. |
+| `dependent`          | `fail`, `recover`, `grow`, `repeat` | `notes` per customer: customer 3's notes answer 503 after earlier notes were written in batches of two; a clean run; a run with one new note per customer; a run with nothing new. |
 | `dependent-drop`     | `run`                  | `customers`' `filter` drops customer 2 (`--drop-customer 2`); `notes` must skip customer 2 entirely. |
 | `dependent-concurrent` | `run`                | `rest({ concurrency: 3 })` against a server that holds notes requests until three are open (`--gate-notes 3`); every note is stored once with its parent id. |
 

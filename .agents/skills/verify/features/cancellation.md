@@ -1,6 +1,6 @@
 # Cancellation
 
-An app cancels a run by aborting the `signal` it passed to `run(target, { signal })`. The run rejects with a `RunError` whose message is `Pipeline "<name>" was cancelled.` and whose `retryable` is `true`. Resources that finished earlier stay committed, the resource in progress rolls back, and resources after it are skipped. A run that is waiting for another run's lock stops waiting at once instead of after that run commits. A cancel does not interrupt a commit: a commit that completes reports its resource `loaded`, and a SQLite commit that is still waiting for a reader stops waiting and commits nothing.
+An app cancels a run by aborting the `signal` it passed to `datatap({ destination }).run(resources, { signal })`. The run rejects with a `RunError` whose message is `The run was cancelled.`, whose `kind` is `cancelled` and whose `retryable` is `true`. It rejects only after the resource in progress has rolled back. Resources that finished earlier stay committed, the resource in progress rolls back, and resources after it are skipped. A run that is waiting for another run's lock stops waiting at once instead of after that run commits. A cancel does not interrupt a commit: a commit that completes reports its resource `loaded`, and a SQLite commit that is still waiting for a reader stops waiting and commits nothing.
 
 ## Sub-features
 

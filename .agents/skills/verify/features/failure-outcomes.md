@@ -11,7 +11,7 @@ When the API fails partway through a resource, `run` rejects with a `RunError` t
 
 ## How to get to it (user POV)
 
-- The app catches `RunError` from `tap.run()` and decides from `retryable` and `resources` whether to schedule a retry.
+- The app catches `RunError` from `datatap({ destination }).run()` and decides from `retryable` and `resources` whether to schedule a retry.
 
 ## Driving it with verify/pipeline.ts
 

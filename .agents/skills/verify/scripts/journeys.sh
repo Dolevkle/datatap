@@ -336,7 +336,7 @@ journey_destination_failure() {
     check destination-failure/race
     plain_step destination-failure settle
   else
-    bad_password_url="$(echo "$postgres_url" | sed 's#^\(postgres://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
+    bad_password_url="$(echo "$postgres_url" | sed 's#^\(postgres\(ql\)\{0,1\}://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
     refused_url="$(echo "$postgres_url" | sed 's#@\([^:/]*\):[0-9]*/#@\1:1/#')"
     failing_destination_run auth "$bad_password_url"
     failing_destination_run refused "$refused_url"

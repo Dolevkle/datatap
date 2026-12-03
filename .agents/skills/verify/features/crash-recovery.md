@@ -10,7 +10,7 @@ When the process running datatap dies mid-resource, datatap keeps every earlier 
 
 ## How to get to it (user POV)
 
-- The app's process crashes, is OOM-killed, or is redeployed while `tap.run()` is in flight, and the app runs again on restart.
+- The app's process crashes, is OOM-killed, or is redeployed while `datatap({ destination }).run()` is in flight, and the app runs again on restart.
 
 ## Driving it with verify/pipeline.ts
 

@@ -4,7 +4,7 @@ A REST resource with `parent` and `include` loads the children of each parent re
 
 ## Sub-features
 
-- `dep-order` the child requests follow the parent's record order, and all pages of one parent come before the next parent.
+- `dep-order` at the default `concurrency: 1` the child requests follow the parent's record order, and all pages of one parent come before the next parent. Above 1 only the stored row order follows the parents.
 - `dep-parent-refetch` the parent's endpoint is fetched twice per run: once for the parent resource, once for the child.
 - `dep-include` every `notes` row stores its parent's `id` in `_customers_id`.
 - `dep-child-cursor` the child sends its own cursor as `since=` on every per-parent request, and stores one cursor for all parents.
@@ -14,16 +14,16 @@ A REST resource with `parent` and `include` loads the children of each parent re
 
 ## How to get to it (user POV)
 
-- The app declares `api.resource("notes", { path: "customers/{id}/notes", parent: customers, include: ["id"], cursor: { ... } })` and runs `tap.run([customers, notes])` on a schedule.
+- The app declares `api.resource("notes", { path: "customers/{id}/notes", parent: customers, include: ["id"], cursor: { ... } })` and runs `datatap({ destination }).run([customers, notes])` on a schedule.
 
 ## Driving it with verify/pipeline.ts
 
 Preconditions:
 
-- An empty SQLite path, or a Postgres URL from `postgres.sh up`. The journey runs against the `--notes` source, which has `customers` and `notes` and no `orders`.
+- An empty SQLite path, or a Postgres URL from `postgres.sh up`. The journey runs with the `--notes` flag, which swaps `orders` for `notes`: `customers` and `notes`, no `orders`.
 
 - **Whole journey.** Run `.agents/skills/verify/scripts/journeys.sh --journey dependent --sqlite <file>` or `--postgres <url>`.
-- **`dependent/fail` checks.** The server answers customer 3's notes with a 503 (`server-failed-customer-3`), after customers 1 and 2 were requested page by page (`notes-requests-in-parent-order`: customer 1 pages 1 and 2, customer 2 pages 1 and 2) and the six notes of customers 1 and 2 were already written in three batches (`batch-written-before-failure`, run with `--batch-size 2`). `customers-requests` is 2: the parent's endpoint was fetched for `customers` and again for `notes`. `outcomes` is `customers:loaded:5`, `notes:failed`, `retryable` is `true`, and `message-names-customer-3` finds `GET .../customers/3/notes ... returned 503`. In the database, `customers` has 5 rows, `notes-table` is `missing` and `state-tables` is `["customers"]`.
+- **`dependent/fail` checks.** The server answers customer 3's notes with a 503 (`server-failed-customer-3`), after customers 1 and 2 were requested page by page (`notes-requests-in-parent-order`: customer 1 pages 1 and 2, customer 2 pages 1 and 2) and the six notes of customers 1 and 2 were already being written in batches of two (`batch-written-before-failure` finds a `batch-loaded:notes:2` event, run with `--batch-size 2`). `customers-requests` is 2: the parent's endpoint was fetched for `customers` and again for `notes`. `outcomes` is `customers:loaded:5`, `notes:failed`, `retryable` is `true`, and `message-names-customer-3` finds `GET .../customers/3/notes ... returned 503`. In the database, `customers` has 5 rows, `notes-table` is `missing` and `state-tables` is `["customers"]`.
 - **`dependent/recover` checks.** A clean run requests customers 1 to 5 in order, two pages each, all with `since=2026-01-01T00:00:00.000Z`. `outcomes` is `customers:loaded:5`, `notes:loaded:15`. `notes-rows` and `notes-distinct-ids` are 15, `notes-load-ids` is this run's id, and `notes-carry-parent-id` is 0 (no row whose `_customers_id` differs from `id / 100`, including a missing column). `notes-state-cursor` is `value` `2026-01-01T00:02:00.000Z` with the five boundary ids `[103]` to `[503]`.
 - **`dependent/grow` checks.** With `--grow 1` each customer has a newer fourth note. Every customer is asked once with `since=2026-01-01T00:02:00.000Z` (`notes-requests-send-the-child-cursor`, 2 rows each: the boundary note and the new one). `outcomes` has `notes:loaded:5`, `notes-rows` is 20, `notes-load-ids` holds the recover run's id and this run's id, and the cursor is `2026-06-01T00:05:00.000Z` with boundary `[504]`.
 - **`dependent/repeat` checks.** Against the same server, every customer is asked with `since=2026-06-01T00:05:00.000Z`: customer 5 answers its boundary note, the others answer nothing. `outcomes` has `notes:loaded:0`, `notes-rows` stays 20, `notes-loads` stays 2 and the cursor does not move.
