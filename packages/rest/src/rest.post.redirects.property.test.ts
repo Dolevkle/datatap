@@ -182,3 +182,38 @@ describe("the page after a redirected POST", () => {
     { arbitrary: { runs: 80 } },
   );
 });
+
+describe("a next link back to where a redirected POST landed", () => {
+  it.effect.prop(
+    "fails as a loop without fetching that page again",
+    [Schema.Literals([301, 302, 303]), Via],
+    ([status, via]) =>
+      Effect.promise(async () => {
+        const finalUrl = `${API}/results/list`;
+        const seen: Array<Seen> = [];
+
+        server.resetHandlers(
+          http.all("*", async ({ request }) => {
+            await record(seen, request);
+
+            return request.url === FIRST
+              ? new HttpResponse(null, { status, headers: { location: finalUrl } })
+              : pageWithLink(via, 1, finalUrl);
+          }),
+        );
+
+        const outcome = await outcomeOf(
+          datatap({ destination: memory() }).run(resourceOf("POST", paginateOf(via))),
+        );
+
+        expect({ outcome, urls: seen.map((request) => request.url) }).toStrictEqual({
+          outcome: {
+            kind: "data",
+            message: `Resource "things" failed: The paginator asked for ${finalUrl} again after ${finalUrl}, which would never end.`,
+          },
+          urls: [FIRST, finalUrl],
+        });
+      }),
+    { arbitrary: { runs: 20 } },
+  );
+});

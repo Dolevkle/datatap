@@ -114,6 +114,48 @@ describe("POST redirects", () => {
   );
 });
 
+describe("a configured content-type", () => {
+  it.effect.prop(
+    "reaches every request of a GET resource",
+    [
+      Schema.Literals(["client", "resource"]),
+      Schema.Array(Schema.Literals([301, 302, 303, 307, 308])).check(Schema.isMaxLength(3)),
+    ],
+    ([configured, statuses]) =>
+      Effect.promise(async () => {
+        const seen: Array<string | null> = [];
+
+        server.resetHandlers(
+          http.get(`${API}/hop/:n`, ({ request, params }) => {
+            const hop = Number(params["n"]);
+            const status = statuses[hop];
+
+            seen.push(request.headers.get("content-type"));
+
+            return status === undefined
+              ? HttpResponse.json([{ id: hop }])
+              : new HttpResponse(null, { status, headers: { location: `/hop/${hop + 1}` } });
+          }),
+        );
+
+        await datatap({ destination: memory() }).run(
+          rest({
+            baseUrl: API,
+            retry: { maxRetries: 0 },
+            headers: configured === "client" ? CONFIGURED_TYPE : undefined,
+          }).resource("things", {
+            path: "hop/0",
+            headers: configured === "resource" ? CONFIGURED_TYPE : undefined,
+            paginate: "single-page",
+          }),
+        );
+
+        expect(seen).toStrictEqual(statuses.map(() => "text/plain").concat("text/plain"));
+      }),
+    { arbitrary: { runs: 20 } },
+  );
+});
+
 describe("POST pagination loops", () => {
   it.effect.prop(
     "fail as data when the cursor comes back unchanged, and name the method",

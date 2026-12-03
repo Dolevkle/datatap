@@ -14,7 +14,7 @@ const Token = Schema.String.check(Schema.isPattern(/^Z[\w"\\%+/=.~-]{11,40}$/));
 
 const Secret = Schema.String.check(Schema.isPattern(/^Q[\w"\\%+/=:. ~-]{6,29}\w$/));
 
-const Format = Schema.Literals(["raw", "bearer", "json", "form"]);
+const Format = Schema.Literals(["raw", "bearer", "json", "json-inside", "form"]);
 
 const Scenario = Schema.Struct({
   token: Token,
@@ -37,11 +37,17 @@ const formatted = (format: typeof Format.Type, value: string) => {
     case "json": {
       return JSON.stringify({ value });
     }
+    case "json-inside": {
+      return JSON.stringify({ value: `<${value}>` });
+    }
     case "form": {
       return new URLSearchParams({ value }).toString();
     }
   }
 };
+
+const shown = (format: typeof Format.Type) =>
+  format === "form" ? "value=[redacted]" : formatted(format, "[redacted]");
 
 const spellingsOf = (value: string) => [
   value,
@@ -95,17 +101,16 @@ describe("error messages built from server text", () => {
         const leaked = [...spellingsOf(token), ...spellingsOf(secret)].filter((spelling) =>
           message.includes(spelling),
         );
-
-        const prefix =
+        const shownEcho = `${".".repeat(padding)}${where === "token-status" ? formatted(tokenFormat, "no token yet") : shown(tokenFormat)} ${shown(secretFormat)}`;
+        const expected =
           where === "token-status"
-            ? `Resource "things" failed: POST ${TOKEN_URL} returned ${status} `
-            : `Resource "things" failed: GET ${API}/things returned ${status} `;
+            ? `POST ${TOKEN_URL} returned ${status} ${shownEcho}`
+            : `GET ${API}/things returned ${status} ${where === "api-body" ? `Failed: ${shownEcho.slice(0, 200)}` : shownEcho}`;
 
-        expect({
-          leaked,
-          prefixed: message.startsWith(prefix),
-          echoed: message.includes("[redacted]") || (where === "api-body" && padding > 0),
-        }).toStrictEqual({ leaked: [], prefixed: true, echoed: true });
+        expect({ leaked, message }).toStrictEqual({
+          leaked: [],
+          message: `Resource "things" failed: ${expected}`,
+        });
       }),
     { arbitrary: { runs: 150 } },
   );
