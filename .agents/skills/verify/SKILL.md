@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Drive datatap the way an app developer does and prove behavior with real runs. Runs real REST-to-SQLite or REST-to-Postgres loads against a local fixture API, can SIGKILL a run mid-resource, inject a 503 or overlap two runs, and checks the stored rows, cursors and state itself (one PASS or FAIL line per check, non-zero exit on any FAIL). Use to prove a change to the engine, a destination or datatap/rest works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
+description: Drive datatap the way an app developer does and prove behavior with real runs. Runs real REST-to-SQLite, REST-to-Postgres or REST-to-files (local directory or S3 on Floci) loads against a local fixture API, can SIGKILL a run mid-resource, inject a 503 or overlap two runs, and checks the stored rows, cursors and state itself (one PASS or FAIL line per check, non-zero exit on any FAIL). Use to prove a change to the engine, a destination or datatap/rest works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
 ---
 
 # Verify datatap
@@ -20,6 +20,8 @@ Paths below are relative to the repo root. Run everything from the repo root.
 | `.agents/skills/verify/scripts/journeys.sh`  | Runs every journey end to end against fresh databases, checks each step, and exits 1 if any check fails.                                                                                                                                      |
 | `.agents/skills/verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
 | `.agents/skills/verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
+| `.agents/skills/verify/scripts/floci.sh`     | Starts, prints the URL of and removes a disposable `floci/floci:2.6.0` S3 emulator named `datatap-verify-floci` on a random localhost port.                                                                                                   |
+| `verify/filesystem.ts`, `verify/filesystem.checks.ts` | The files destination: `--filesystem DIR` (`localDirectory`) or `--s3 URL --bucket NAME` (`s3()` on Floci, or on real S3 with `--s3 aws`), both JSON Lines. The snapshot reads each table's state object (`_datatap/<table>.json`) and the files its manifest lists, and lists every data file that no manifest lists (`strays`). |
 
 The harness builds two resources from one `rest()` source:
 
@@ -29,6 +31,8 @@ The harness builds two resources from one `rest()` source:
 With `run --notes` the run loads `customers` and a dependent resource `notes` instead of `orders`:
 
 - `notes`: `path: "customers/{id}/notes"`, `parent: customers`, `include: ["id"]`, `write: "merge"`, `primaryKey: "id"`, `cursor: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00.000Z" }`. The fixture serves 3 notes per customer (id `customer * 100 + n`, so the stored `_customers_id` must equal `id / 100`), two per page behind a `Link` header. `serve --grow K` adds K newer notes per customer, and `serve --fail-notes-of N` answers customer N's notes with a 503. `run --drop-customer N` gives `customers` a `filter` that drops customer N.
+
+With a files destination, `orders` uses `write: "append"`, because the filesystem destination refuses `merge`. Rows that the API updates are appended again, so the checks expect `rows` above `distinctIds` after `incremental/touch`. Every files step also checks `no-stray-files`: no data file outside the manifest.
 
 The run uses `batchSize: 50` (override with `run --batch-size N`), so the crash at page 4 lands after one 50-row batch was written inside the open `orders` transaction. Client retries are off (`maxRetries: 0`), so an injected failure fails the run at once.
 
@@ -63,7 +67,14 @@ All journeys, one command per destination:
 ```sh
 .agents/skills/verify/scripts/journeys.sh --sqlite "$SCRATCH/verify/verify.db"
 .agents/skills/verify/scripts/journeys.sh --postgres "$(.agents/skills/verify/scripts/postgres.sh url)"
+.agents/skills/verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files"
+.agents/skills/verify/scripts/journeys.sh --s3 "$(.agents/skills/verify/scripts/floci.sh up)"
+AWS_PROFILE=<profile> .agents/skills/verify/scripts/journeys.sh --s3 aws   # real S3: default credential chain and region
 ```
+
+`--s3 aws` creates real buckets named `datatap-verify-<run>-<journey>` (listed in the evidence folder's `buckets.txt`) and does not delete them: empty and delete each one when the run is done. A run costs cents.
+
+The files destinations run `crash`, `incremental`, `failure`, `schema`, `overlap-concurrent`, `cancel` and `destination-failure`; the other journeys need a database lock or `merge`. Each journey gets its own folder (`--filesystem`) or its own bucket (`--s3`, made with `node verify/pipeline.ts create-bucket --s3 URL --bucket NAME`). In `overlap-concurrent`, the losing run exits 1 as `transient` (a state conflict or a held local lock) after it removed its files. `destination-failure` holds the local lock file of `customers`' state object (`locked`), or points at a missing bucket (`no-bucket`) and a closed port (`unreachable`) on S3. The files destination has no connect step, so its first storage call is the state read of `customers`: each of these fails `customers` and skips `orders`.
 
 Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `.verify-evidence/journeys-<timestamp>/`). With `--sqlite`, each journey gets its own file next to the one you name (`verify-crash.db`, `verify-incremental.db`, ...), and the script refuses a path that already exists.
 
@@ -130,7 +141,7 @@ The [feature map](features/README.md) lists every journey and the end state that
 .agents/skills/verify/scripts/mutate.sh --out "$SCRATCH/verify-trust" [--postgres URL] [--mutation NAME]...
 ```
 
-It copies the repo (without `.git` and with `node_modules` linked) to a temporary directory, runs `journeys.sh` on the unmutated copy first and stops if that fails, then for each `mutations/<name>.patch` applies the patch with `git apply -p1`, runs `journeys.sh` on SQLite (and Postgres with `--postgres`), restores the copy's `packages/` from the repo and checks it matches again. Only `packages/` is restored, so a mutation patch must touch only files under `packages/`. It writes `matrix.json` (mutation, description, `file:line`, CAUGHT or MISSED, the first FAIL line per destination), `runs/<mutation>.log`, and `baseline.log`, a final unmutated run. Your working tree is never patched. A patch that no longer applies is reported `STALE`: regenerate it against the current source.
+Pass `--destination filesystem` (repeatable, with `sqlite` and `postgres`) to run a `filesystem-*` patch against the local-directory journeys; by default only SQLite (and Postgres with `--postgres`) run. It copies the repo (without `.git` and with `node_modules` linked) to a temporary directory, runs `journeys.sh` on the unmutated copy first and stops if that fails, then for each `mutations/<name>.patch` applies the patch with `git apply -p1`, runs `journeys.sh` on SQLite (and Postgres with `--postgres`), restores the copy's `packages/` from the repo and checks it matches again. Only `packages/` is restored, so a mutation patch must touch only files under `packages/`. It writes `matrix.json` (mutation, description, `file:line`, CAUGHT or MISSED, the first FAIL line per destination), `runs/<mutation>.log`, and `baseline.log`, a final unmutated run. Your working tree is never patched. A patch that no longer applies is reported `STALE`: regenerate it against the current source.
 
 When you change a check, rerun `mutate.sh`. When you fix a bug the journeys did not catch, add a journey step that fails without the fix, and add the bug as a patch in `mutations/`.
 
@@ -146,6 +157,7 @@ A proof is the command, the run output, the database after it, and the check lin
 
 ```sh
 .agents/skills/verify/scripts/postgres.sh down     # removes only the datatap-verify-pg container (or $DATATAP_VERIFY_PG)
+.agents/skills/verify/scripts/floci.sh down        # removes only the datatap-verify-floci container (or $DATATAP_VERIFY_FLOCI)
 rm -rf "$SCRATCH"/verify
 ```
 

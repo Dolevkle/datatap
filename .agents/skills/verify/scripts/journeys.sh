@@ -2,16 +2,20 @@
 set -eu
 
 usage() {
-  echo "usage: journeys.sh --sqlite FILE | --postgres URL [--evidence DIR] [--journey NAME]..." >&2
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --filesystem DIR | --s3 ENDPOINT [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
+  echo "filesystem and s3 journeys: $FILE_JOURNEYS" >&2
   exit 2
 }
 
 ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent"
+FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
 postgres_url=""
+filesystem_base=""
+s3_endpoint=""
 evidence="$root/.verify-evidence/journeys-$(date +%Y%m%d-%H%M%S)"
 journeys=""
 
@@ -20,15 +24,24 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --sqlite) sqlite_base="$2" ;;
     --postgres) postgres_url="$2" ;;
+    --filesystem) filesystem_base="$2" ;;
+    --s3) s3_endpoint="$2" ;;
     --evidence) evidence="$2" ;;
     --journey) journeys="$journeys $2" ;;
     *) usage ;;
   esac
   shift 2
 done
-[ -n "$sqlite_base$postgres_url" ] || usage
-[ -z "$sqlite_base" ] || [ -z "$postgres_url" ] || usage
-[ -n "$journeys" ] || journeys="$ALL_JOURNEYS"
+targets=0
+for value in "$sqlite_base" "$postgres_url" "$filesystem_base" "$s3_endpoint"; do
+  [ -z "$value" ] || targets=$((targets + 1))
+done
+[ "$targets" -eq 1 ] || usage
+files=""
+[ -z "$filesystem_base$s3_endpoint" ] || files=1
+if [ -z "$journeys" ]; then
+  if [ -n "$files" ]; then journeys="$FILE_JOURNEYS"; else journeys="$ALL_JOURNEYS"; fi
+fi
 
 mkdir -p "$evidence"
 checks_log="$evidence/checks.log"
@@ -69,6 +82,18 @@ use_database() {
     fi
     mkdir -p "$(dirname "$db")"
     target="--sqlite $db"
+  elif [ -n "$filesystem_base" ]; then
+    directory="$filesystem_base/$1"
+    if [ -e "$directory" ]; then
+      echo "$directory already exists; pass a --filesystem path whose journey folders do not exist yet" >&2
+      exit 2
+    fi
+    target="--filesystem $directory"
+  elif [ -n "$s3_endpoint" ]; then
+    bucket="datatap-verify-$(echo "${schema_prefix#verify_}" | tr _ -)-$1"
+    node "$harness" create-bucket --s3 "$s3_endpoint" --bucket "$bucket" >/dev/null
+    echo "$bucket" >>"$evidence/buckets.txt"
+    target="--s3 $s3_endpoint --bucket $bucket"
   else
     target="--postgres $postgres_url --schema ${schema_prefix}_$(echo "$1" | tr - _)"
   fi
@@ -312,7 +337,7 @@ journey_cancel_commit() {
 failing_destination_run() {
   serve "destination-failure-$1.server"
   good_target="$target"
-  target="--postgres $2 --schema ${schema_prefix}_destination_failure"
+  target="$2"
   run_now "destination-failure-$1.run" "$api"
   target="$good_target"
   stop "$server_pid"
@@ -320,7 +345,17 @@ failing_destination_run() {
 }
 
 journey_destination_failure() {
-  if [ -n "$sqlite_base" ]; then
+  if [ -n "$filesystem_base" ]; then
+    mkdir -p "$directory/_datatap"
+    : >"$directory/_datatap/customers.json.lock"
+    plain_step destination-failure locked
+    rm "$directory/_datatap/customers.json.lock"
+    plain_step destination-failure recover
+  elif [ -n "$s3_endpoint" ]; then
+    failing_destination_run no-bucket "--s3 $s3_endpoint --bucket $bucket-missing"
+    failing_destination_run unreachable "--s3 http://127.0.0.1:1 --bucket $bucket"
+    plain_step destination-failure recover
+  elif [ -n "$sqlite_base" ]; then
     serve destination-failure-race.server-b --hang-on-page 4
     server_b=$server_pid
     api_b=$api
@@ -338,8 +373,9 @@ journey_destination_failure() {
   else
     bad_password_url="$(echo "$postgres_url" | sed 's#^\(postgres\(ql\)\{0,1\}://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
     refused_url="$(echo "$postgres_url" | sed 's#@\([^:/]*\):[0-9]*/#@\1:1/#')"
-    failing_destination_run auth "$bad_password_url"
-    failing_destination_run refused "$refused_url"
+    pg_schema="--schema ${schema_prefix}_destination_failure"
+    failing_destination_run auth "--postgres $bad_password_url $pg_schema"
+    failing_destination_run refused "--postgres $refused_url $pg_schema"
     serve destination-failure-dropped.server --hang-on-page 4
     run_later destination-failure-dropped.run "$api"
     wait_for "$evidence/destination-failure-dropped.server.log" '^hanging /orders' "$run_pid" || true

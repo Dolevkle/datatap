@@ -1,3 +1,5 @@
+import { isBoolean, isNumber, isObject, isString, read } from "./read.ts";
+
 export interface TableStats {
   readonly rows: number;
   readonly distinctIds: number;
@@ -25,6 +27,7 @@ export interface Snapshot {
   readonly sample: ReadonlyArray<string>;
   readonly misparented: number;
   readonly state: StoredState | "missing";
+  readonly strays: ReadonlyArray<string>;
 }
 
 interface RunReport {
@@ -39,23 +42,6 @@ interface RunReport {
   readonly message: string | undefined;
   readonly progress: ReadonlyArray<string>;
 }
-
-type Guard<T> = (candidate: unknown) => candidate is T;
-
-const isString: Guard<string> = (candidate) => typeof candidate === "string";
-const isNumber: Guard<number> = (candidate) => typeof candidate === "number";
-const isBoolean: Guard<boolean> = (candidate) => typeof candidate === "boolean";
-const isObject: Guard<object> = (candidate) => typeof candidate === "object" && candidate !== null;
-
-const read = <T>(guard: Guard<T>, value: unknown, ...path: ReadonlyArray<string>) => {
-  let current: unknown = value;
-
-  for (const key of path) {
-    current = isObject(current) ? Object.getOwnPropertyDescriptor(current, key)?.value : undefined;
-  }
-
-  return guard(current) ? current : undefined;
-};
 
 const objects = (value: unknown, ...path: ReadonlyArray<string>): ReadonlyArray<object> => {
   const found = read(Array.isArray, value, ...path) ?? [];

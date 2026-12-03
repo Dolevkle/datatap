@@ -1,6 +1,7 @@
 import { Checker } from "./checker.ts";
 import type { Evidence } from "./checker.ts";
 import { dependentSteps } from "./dependent.checks.ts";
+import { filesystemSteps } from "./filesystem.checks.ts";
 import type { CursorState } from "./report.ts";
 
 const START = "2026-01-01T00:00:00.000Z";
@@ -161,7 +162,11 @@ const schemaFirst: Step = (check) => {
   check.equal("customers-stored-columns", tables["customers"]?.columns, CUSTOMER_COLUMNS);
   check.equal("orders-stored-columns", tables["orders"]?.columns, ORDER_COLUMNS);
   check.equal("customers-write", tables["customers"]?.writeDisposition, "replace");
-  check.equal("orders-write", tables["orders"]?.writeDisposition, "merge");
+  check.equal(
+    "orders-write",
+    tables["orders"]?.writeDisposition,
+    check.evidence.destination === "filesystem" ? "append" : "merge",
+  );
 };
 
 const schemaReplace: Step = (check) => {
@@ -424,8 +429,11 @@ const STEPS = new Map<string, Step>([
   ...dependentSteps,
 ]);
 
+const FILESYSTEM_STEPS = new Map<string, Step>(filesystemSteps);
+
 export const checkStep = (step: string, evidence: Evidence) => {
-  const definition = STEPS.get(step);
+  const filesystem = evidence.destination === "filesystem";
+  const definition = (filesystem ? FILESYSTEM_STEPS.get(step) : undefined) ?? STEPS.get(step);
   const journey = step.split("/")[0] ?? step;
   const checker = new Checker(step, {
     ...evidence,
@@ -437,6 +445,10 @@ export const checkStep = (step: string, evidence: Evidence) => {
     checker.holds("known-step", false, [...STEPS.keys()].join(", "), step);
   } else {
     definition(checker);
+  }
+
+  if (filesystem) {
+    checker.equal("no-stray-files", evidence.snapshot.strays, []);
   }
 
   return checker.results;
