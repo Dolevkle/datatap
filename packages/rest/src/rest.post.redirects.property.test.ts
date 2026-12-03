@@ -127,3 +127,58 @@ describe("a hop to another origin", () => {
     { arbitrary: { runs: 120 } },
   );
 });
+
+const AfterRedirect = Schema.Struct({
+  status: RedirectStatus,
+  crossOrigin: Schema.Boolean,
+  via: Via,
+  link: Schema.Literals(["page2", "?page=2", "/results/page2", "absolute"]),
+});
+
+describe("the page after a redirected POST", () => {
+  it.effect.prop(
+    "continues from the request the redirect produced: its method, its body and its URL as the base of a relative link",
+    [AfterRedirect],
+    ([{ status, crossOrigin, via, link }]) =>
+      Effect.promise(async () => {
+        const keepsBody = status >= 307;
+        const finalUrl = `${crossOrigin && !keepsBody ? OTHER : API}/results/list`;
+        const next = link === "absolute" ? `${new URL(finalUrl).origin}/results/page2` : link;
+        const secondUrl = new URL(next, finalUrl).href;
+        const seen: Array<Seen> = [];
+
+        server.resetHandlers(
+          http.all("*", async ({ request }) => {
+            await record(seen, request);
+
+            if (request.url === FIRST) {
+              return new HttpResponse(null, { status, headers: { location: finalUrl } });
+            }
+
+            return request.url === finalUrl
+              ? pageWithLink(via, 1, next)
+              : HttpResponse.json({ items: [{ id: 2 }] });
+          }),
+        );
+
+        const outcome = await outcomeOf(
+          datatap({ destination: memory() }).run(resourceOf("POST", paginateOf(via))),
+        );
+        const body = JSON.stringify({ q: "open" });
+        const sent = (url: string) =>
+          keepsBody
+            ? { method: "POST", url, contentType: "application/json", body }
+            : { method: "GET", url, contentType: null, body: "" };
+
+        expect({ outcome, seen }).toStrictEqual({
+          outcome: { rows: 2 },
+          seen: [
+            { method: "POST", url: FIRST, contentType: "application/json", body },
+            sent(finalUrl),
+            sent(secondUrl),
+          ],
+        });
+      }),
+    { arbitrary: { runs: 120 } },
+  );
+});

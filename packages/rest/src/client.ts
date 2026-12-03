@@ -20,7 +20,7 @@ export interface RestRequest {
 }
 
 export interface RestResponse {
-  readonly url: URL;
+  readonly request: PageRequest;
   readonly headers: Headers;
   readonly body: JsonValue;
 }
@@ -333,7 +333,7 @@ export class RestClient extends Context.Service<
               }),
           ),
         );
-        const result: RestResponse = { url: first.url, headers: response.headers, body };
+        const result: RestResponse = { request: current, headers: response.headers, body };
 
         return result;
       });

@@ -73,6 +73,9 @@ export const streamPages = (
       visited.add(describeRequest(request));
 
       const response = yield* client.get({ request, headers: endpoint.headers, signal });
+
+      visited.add(describeRequest(response.request));
+
       const selection = selectRecords(response.body, endpoint.dataPath);
 
       if (selection.kind === "invalid") {
@@ -84,7 +87,7 @@ export const streamPages = (
       }
 
       const page = {
-        request,
+        request: response.request,
         headers: response.headers,
         body: response.body,
         recordCount: selection.records.length,
@@ -106,7 +109,7 @@ export const streamPages = (
       if (next.kind === "next" && visited.has(describeRequest(next.request))) {
         return yield* new PaginationError({
           url: url.href,
-          message: `The paginator asked for ${describeRequest(next.request)} again after ${describeRequest(request)}, which would never end.`,
+          message: `The paginator asked for ${describeRequest(next.request)} again after ${describeRequest(response.request)}, which would never end.`,
         });
       }
 
