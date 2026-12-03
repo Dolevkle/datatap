@@ -135,6 +135,30 @@ const issues = github.resource("issues", { schema: Issue, write: "merge", primar
 
 `filter: (record) => boolean` keeps only the records it returns `true` for. It receives the schema's output.
 
+### Files and S3
+
+`datatap/filesystem` writes JSON Lines or Parquet files instead of database rows, to a local directory or to any S3-compatible object storage:
+
+```ts
+import { datatap } from "datatap";
+import { filesystem, localDirectory } from "datatap/filesystem";
+import { s3 } from "datatap/filesystem/s3";
+import { S3Client } from "@aws-sdk/client-s3";
+
+const local = filesystem({ storage: localDirectory("lake"), format: "parquet" });
+
+const lake = filesystem({
+  storage: s3({ bucket: "my-lake", prefix: "raw", client: new S3Client({ region: "eu-west-1" }) }),
+  format: "parquet",
+});
+
+const tap = datatap({ destination: lake });
+```
+
+`s3()` needs `@aws-sdk/client-s3` 3.700.0 or later (the first version with conditional writes), which you install only if you write to S3. Credentials, region and endpoint come from the `S3Client` you pass, or from the AWS SDK's default chain (environment, profile, SSO, IAM role) when you pass none. Set `endpoint` and `forcePathStyle` on the client for Cloudflare R2, MinIO and other S3-compatible services.
+
+Each run writes `<table>/<loadId>-<random>.parquet` files and updates the table's state object, `_datatap/<table>.json`, which lists the table's committed files. Query the files with DuckDB, Polars or Spark. Pick `datatap/sqlite` or `datatap/postgres` instead when you need `merge` or want to query tables with SQL directly.
+
 ### Dependent resources
 
 Some endpoints need a field of another record, such as the comments of each issue. Pass that other resource as the `parent` and put the field in the path:
@@ -250,10 +274,12 @@ try {
 - **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite` stores timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order. Postgres uses `timestamptz`. Both keep microseconds and drop any digits past them.
 - **Timestamps run from year 1 to 9999.** A string or `Date` is a timestamp only if it names an instant before the year 10000 in UTC, with a year from 1 and a UTC offset up to ±15:59, the most Postgres accepts. Anything outside that range, such as `0000-01-01T00:00:00Z`, is stored unchanged as text, so no destination refuses it.
 - **Large integers on SQLite.** Integers above 2^53 are stored exactly. To read them exactly, turn on BigInt reads: `statement.setReadBigInts(true)` with `node:sqlite`, or `statement.safeIntegers()` with `better-sqlite3`. Otherwise the read throws or loses precision.
+- **Files on the filesystem destination.** It cannot update rows in place, so `write: "merge"` fails with a `data` error. The data files are written first and the state object last, with a conditional write, so two overlapping runs that load the same table cannot both commit: the later one fails as `transient` and removes its files. Runs that load different tables both commit. A reader that follows the `files` list in a table's state object sees exactly the committed data. A reader that globs a table's folder can see the files of a run that failed while writing state, so it can see duplicates (never gaps); `_datatap_load_id` tells loads apart.
+- **Interrupted uploads on the filesystem destination.** A run that is killed leaves its unfinished upload behind, outside the table folders: an incomplete multipart upload on S3, a file in `_datatap/tmp/` on a local directory. Neither is visible to readers. On S3, add a lifecycle rule that aborts incomplete multipart uploads after a day, because S3 bills for their parts. On a local directory, delete the files in `_datatap/tmp/` when no run is active.
 - **Names before this release.** Earlier development builds dropped non-ASCII letters from table, column and primary key names (`café` became `caf`) and keyed cursors by resource name. Those names now keep their letters and cursors are keyed by table name, so data stored under an old name stays where it is, an old cursor is not read, and a `merge` table whose old key name changes fails until you drop it.
 - **State before this release.** Earlier development builds kept one `_datatap_state` row per pipeline, keyed by `pipeline_name`. This release keys it by `table_name` and cannot read the old table. Drop `_datatap_state` before the first run. Each resource then loads again from its `start`, so `append` tables get those records a second time.
 
-See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON and a local CSV file, and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
+See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON and a local CSV file (into SQLite and into Parquet files), and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
 
 ## Development
 

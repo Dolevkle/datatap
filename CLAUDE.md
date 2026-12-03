@@ -4,10 +4,11 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 
 ## Workspace
 
-- `packages/datatap`: the umbrella package users install (`npm install datatap`). It only re-exports: `datatap` is `@datatap/core`, and `datatap/rest`, `datatap/sqlite` and `datatap/postgres` are the other packages. Examples import from it. When you add a package, add a subpath here.
+- `packages/datatap`: the umbrella package users install (`npm install datatap`). It only re-exports: `datatap` is `@datatap/core`, and `datatap/rest`, `datatap/sqlite`, `datatap/postgres`, `datatap/filesystem` and `datatap/filesystem/s3` are the other packages. Examples import from it. When you add a package, add a subpath here.
 - `packages/core`: the public API (`datatap`, `resource`), the Effect engine in `src/engine`, schema inference in `src/schema`, the `memory()` destination, and `src/internal.ts`. That file is published as `@datatap/core/internal` for first-party packages only, carries no semver promise, and is not re-exported by `datatap`. Its `fromEffect` turns an Effect destination into the public Promise `Destination`. Published as `@datatap/core`. It must stay runtime-agnostic (Node, Bun, Deno, Cloudflare Workers), so `node:*` imports are banned there by lint.
 - `packages/sqlite`: the SQLite destination on `node:sqlite`, published as `@datatap/sqlite`. It is written in Effect and exposed through `fromEffect`, so `sqlite()` still returns the Promise-based `Destination`.
 - `packages/postgres`: the Postgres destination on `pg`, published as `@datatap/postgres`. Written in Effect and exposed through `fromEffect`, like SQLite. Its tests start a real Postgres 17 with Testcontainers from `src/container.test-utils.ts` (Vitest global setup), so **Docker must be running** for `vp test`. Each test uses its own random schema.
+- `packages/filesystem`: the filesystem destination (JSON Lines or Parquet files), published as `@datatap/filesystem`. Written in Effect behind `fromEffect`. It writes through the public Promise `Storage` interface; `localDirectory()` uses `node:fs` and `s3()` (subpath `./s3`) uses the optional peer `@aws-sdk/client-s3`. Its tests start Floci, an S3 emulator, with Testcontainers from `src/container.test-utils.ts`, so **Docker must be running**. Each test uses its own temp directory or bucket.
 - `packages/rest`: the declarative REST source (`rest`, whose `resource()` builds typed resources), published as `@datatap/rest`. Runtime-agnostic: it uses only `fetch`. Effect runs inside, with the `RestClient` service in `client.ts` handling fetch, auth, retries and throttling. Tests use MSW through `src/msw.test-utils.ts`.
 - `examples`: private workspace package of runnable programs that hit real APIs and files (`vpx examples/<name>.ts`). They are type-checked and linted but not run in tests, because they need the network. Update them when a public API changes, and add one for each new source or destination.
 - `verify`: private workspace package holding the harness behind the `verify` skill (`node verify/pipeline.ts serve|run|dump|check`). It is a test tool, not an example. It lives outside `examples` and `.agents` so `vp check` type-checks it against the public API and knip covers it. When a public API changes, fix it together with the examples.
@@ -38,12 +39,14 @@ Run all of these and make them pass before saying a change is finished:
 1. `vp check`
 2. `vp test`. The full run is required here: `--since-last-run` is for the inner loop, not for sign-off.
 3. `vp run knip`
-4. Stryker on every source file the change touches, with the whole suite (no `STRYKER_TESTS`). The Postgres tests need one shared database:
+4. Stryker on every source file the change touches, with the whole suite (no `STRYKER_TESTS`). The Postgres tests need one shared database, and the filesystem tests one shared S3 endpoint:
 
    ```sh
    export DATATAP_TEST_DATABASE_URL="$(.agents/skills/verify/scripts/postgres.sh up)"
+   export DATATAP_TEST_S3_ENDPOINT="$(.agents/skills/verify/scripts/floci.sh up)"
    vp run mutate --mutate "$(git diff --name-only origin/main -- 'packages/*/src/*.ts' ':!*.test.ts' ':!*.test-utils.ts' ':!*.fixture.ts' | paste -sd, -)"
    .agents/skills/verify/scripts/postgres.sh down
+   .agents/skills/verify/scripts/floci.sh down
    ```
 
    The `git diff` lists committed and uncommitted changes against `origin/main`, but not untracked files, so `git add` a new source file first. Read every `[Survived]` and `[NoCoverage]` mutant. Close each one a caller could notice, and quote the score table in your report or PR. Skip this step when the change touches no file under `packages/*/src` other than tests, and say so.

@@ -64,9 +64,10 @@ type ParentPath<Parent> = [Parent] extends [undefined] ? unknown : { readonly pa
 
 type Row<Item, Parent, Include extends ReadonlyArray<string>> = Item & Included<Parent, Include>;
 
-type RequestShape =
-  | { readonly method?: "GET" | undefined; readonly body?: undefined }
-  | { readonly method: "POST"; readonly body?: JsonObject | undefined };
+interface RequestShape {
+  readonly method?: "GET" | "POST" | undefined;
+  readonly body?: JsonObject | undefined;
+}
 
 export type RestResourceOptions<
   Path extends string = string,

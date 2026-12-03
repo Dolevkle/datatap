@@ -4,12 +4,13 @@ import { defineConfig } from "vite-plus";
 import type { UserConfig } from "vite-plus";
 import core from "./packages/core/vite.config.ts";
 import datatap from "./packages/datatap/vite.config.ts";
+import filesystem from "./packages/filesystem/vite.config.ts";
 import postgres from "./packages/postgres/vite.config.ts";
 import rest from "./packages/rest/vite.config.ts";
 import sqlite from "./packages/sqlite/vite.config.ts";
 import rootConfig from "./vite.config.ts";
 
-const packageConfigs = { core, datatap, postgres, rest, sqlite } satisfies Record<
+const packageConfigs = { core, datatap, filesystem, postgres, rest, sqlite } satisfies Record<
   string,
   UserConfig
 >;
@@ -70,6 +71,18 @@ if (projects.some((project) => project.test?.name === "postgres") && sharedDatab
       "Every Stryker worker, and every restart after a timed-out mutant, would start its own Postgres container.",
       'Share one database: DATATAP_TEST_DATABASE_URL="$(.agents/skills/verify/scripts/postgres.sh up)" vp run mutate ...',
       "Or leave the Postgres tests out: STRYKER_PROJECTS=core,sqlite,rest,datatap vp run mutate ...",
+    ].join("\n"),
+  );
+}
+
+const sharedS3Endpoint = process.env["DATATAP_TEST_S3_ENDPOINT"] ?? "";
+
+if (projects.some((project) => project.test?.name === "filesystem") && sharedS3Endpoint === "") {
+  throw new Error(
+    [
+      "Every Stryker worker, and every restart after a timed-out mutant, would start its own Floci container.",
+      'Share one endpoint: DATATAP_TEST_S3_ENDPOINT="$(.agents/skills/verify/scripts/floci.sh up)" vp run mutate ...',
+      "Or leave the filesystem tests out: STRYKER_PROJECTS=core,sqlite,rest,datatap,postgres vp run mutate ...",
     ].join("\n"),
   );
 }

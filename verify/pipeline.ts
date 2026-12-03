@@ -9,6 +9,12 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { checkStep } from "./checks.ts";
+import {
+  createBucket,
+  filesystemDestination,
+  filesystemTarget,
+  snapshotFilesystem,
+} from "./filesystem.ts";
 import { holdCommits } from "./hold-commits.ts";
 import { CLIENT_ID, CLIENT_SECRET, oauthEndpoints, sendJson } from "./oauth.server.ts";
 import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
@@ -48,6 +54,9 @@ const { positionals, values: options } = parseArgs({
     sqlite: { type: "string" },
     "busy-timeout-ms": { type: "string" },
     postgres: { type: "string" },
+    filesystem: { type: "string" },
+    s3: { type: "string" },
+    bucket: { type: "string" },
     schema: { type: "string", default: "verify" },
     "batch-size": { type: "string", default: "50" },
     "full-refresh": { type: "boolean", default: false },
@@ -262,7 +271,13 @@ const serve = () => {
   });
 };
 
+const target = filesystemTarget(options);
+
 const destination = () => {
+  if (target !== undefined) {
+    return filesystemDestination(target);
+  }
+
   if (options.sqlite !== undefined) {
     return sqlite({
       path: options.sqlite,
@@ -277,7 +292,7 @@ const destination = () => {
     return postgres({ connectionString: options.postgres, schema: options.schema });
   }
 
-  console.error("Pass --sqlite <file> or --postgres <url>");
+  console.error("Pass --sqlite <file>, --postgres <url>, --filesystem <dir> or --s3 <endpoint>");
   return process.exit(2);
 };
 
@@ -310,7 +325,11 @@ const run = async () => {
     primaryKey: "id",
     filter: dropped === undefined ? undefined : (row) => row["id"] !== dropped,
   });
-  const orders = shop.resource("orders", { write: "merge", primaryKey: "id", cursor });
+  const orders = shop.resource("orders", {
+    write: target === undefined ? "merge" : "append",
+    primaryKey: "id",
+    cursor,
+  });
   const search = shop.resource("orders", {
     path: "orders/search",
     method: "POST",
@@ -363,6 +382,10 @@ const run = async () => {
 };
 
 const snapshot = async () => {
+  if (target !== undefined) {
+    return { destination: "filesystem" as const, snapshot: await snapshotFilesystem(target) };
+  }
+
   if (options.sqlite !== undefined) {
     return { destination: "sqlite" as const, snapshot: snapshotSqlite(options.sqlite) };
   }
@@ -434,9 +457,11 @@ if (command === "serve") {
   await dropIdleTransactions(options.postgres);
 } else if (command === "hold-commits") {
   await holdCommits(options);
+} else if (command === "create-bucket") {
+  await createBucket(options);
 } else {
   console.error(
-    "Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked|drop-idle|hold-commits [options]",
+    "Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked|drop-idle|hold-commits|create-bucket [options]",
   );
   process.exitCode = 2;
 }
