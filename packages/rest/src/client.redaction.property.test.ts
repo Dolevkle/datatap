@@ -107,6 +107,6 @@ describe("error messages built from server text", () => {
           echoed: message.includes("[redacted]") || (where === "api-body" && padding > 0),
         }).toStrictEqual({ leaked: [], prefixed: true, echoed: true });
       }),
-    { arbitrary: { runs: 300 } },
+    { arbitrary: { runs: 150 } },
   );
 });

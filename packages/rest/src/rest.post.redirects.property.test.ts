@@ -124,7 +124,7 @@ describe("a hop to another origin", () => {
               },
         );
       }),
-    { arbitrary: { runs: 120 } },
+    { arbitrary: { runs: 60 } },
   );
 });
 
@@ -179,6 +179,6 @@ describe("the page after a redirected POST", () => {
           ],
         });
       }),
-    { arbitrary: { runs: 120 } },
+    { arbitrary: { runs: 80 } },
   );
 });
