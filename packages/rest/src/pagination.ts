@@ -1,10 +1,11 @@
+import { fetchProblem, redacted } from "./client.ts";
 import { readPath } from "./json.ts";
 import type { JsonValue } from "./json.ts";
 
-export type Paginator =
-  | { readonly type: "auto" }
-  | { readonly type: "single-page" }
-  | { readonly type: "link-header" }
+type NamedPaginator = "auto" | "single-page" | "link-header";
+
+export type Paginate =
+  | NamedPaginator
   | { readonly type: "next-url"; readonly path: string }
   | { readonly type: "cursor"; readonly path: string; readonly param: string }
   | {
@@ -21,7 +22,9 @@ export type Paginator =
       readonly totalPagesPath?: string | undefined;
     };
 
-export interface Page {
+export type Paginator = Exclude<Paginate, NamedPaginator> | { readonly type: NamedPaginator };
+
+interface Page {
   readonly url: URL;
   readonly headers: Headers;
   readonly body: JsonValue;
@@ -80,10 +83,18 @@ export const nextLink = (header: string | null) => {
   return undefined;
 };
 
-const resolveLink = (link: string, page: Page): NextPage =>
-  URL.canParse(link, page.url)
-    ? { kind: "next", url: new URL(link, page.url) }
-    : { kind: "invalid", message: `The next-page link "${link}" is not a valid URL.` };
+const resolveLink = (link: string, page: Page): NextPage => {
+  if (!URL.canParse(link, page.url)) {
+    return { kind: "invalid", message: `The next-page link "${link}" is not a valid URL.` };
+  }
+
+  const url = new URL(link, page.url);
+  const problem = fetchProblem(url);
+
+  return problem === undefined
+    ? { kind: "next", url }
+    : { kind: "invalid", message: `The next-page link ${problem}: ${redacted(url)}` };
+};
 
 const followUrl = (page: Page, value: JsonValue | undefined, path: string): NextPage => {
   if (value === undefined || value === null || value === "") {

@@ -11,7 +11,7 @@ A resource with `incremental` and `write: "merge"` sends its stored cursor as `s
 
 ## How to get to it (user POV)
 
-- The app runs the same pipeline on a schedule, and the API returns records updated since the last run.
+- The app runs the same resources on a schedule, and the API returns records updated since the last run.
 
 ## Driving it with verify/pipeline.ts
 
@@ -21,7 +21,7 @@ Preconditions:
 
 - **Whole journey.** Run `.agents/skills/verify/scripts/journeys.sh --journey incremental --sqlite <file>` or `--postgres <url>`.
 - **`incremental/seed` checks.** Ten `/orders` requests, the first `page=1 since=2026-01-01T00:00:00.000Z rows=25`, and 250 orders stored once.
-- **`incremental/touch` checks.** The server runs with `--touch 3`: orders 1–3 get `status: "refunded"` and `updated_at` `2026-06-01T00:0N:00Z`. `orders-requests` is exactly `page=1 since=2026-01-01T02:04:00.000Z rows=5` (ids 249 and 250 at the boundary plus ids 1–3). `outcomes` has `orders:loaded:3`. `orders-rows` and `orders-distinct-ids` stay 250, `orders-load-ids` holds the seed's and this run's load ids, `refunded-ids` is `[1,2,3]`, and `orders-state-cursor` is `lastValue` `2026-06-01T00:03:00.000Z` with boundary `["[3]"]`.
+- **`incremental/touch` checks.** The server runs with `--touch 3`: orders 1–3 get `status: "refunded"` and `updated_at` `2026-06-01T00:0N:00Z`. `orders-requests` is exactly `page=1 since=2026-01-01T02:04:00.000Z rows=5` (ids 249 and 250 at the boundary plus ids 1–3). `outcomes` has `orders:loaded:3`. `orders-rows` and `orders-distinct-ids` stay 250, `orders-load-ids` holds the seed's and this run's load ids, `refunded-ids` is `[1,2,3]`, and `orders-state-cursor` is `value` `2026-06-01T00:03:00.000Z` with boundary `["[3]"]`.
 - **`incremental/repeat` checks.** Against the same `--touch 3` server: one request `page=1 since=2026-06-01T00:03:00.000Z rows=1`, `orders:loaded:0`, still two load ids and the same cursor.
 
 ## Gotchas

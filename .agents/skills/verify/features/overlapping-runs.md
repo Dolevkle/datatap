@@ -1,17 +1,17 @@
 # Overlapping runs
 
-Two runs of one pipeline can overlap, for example a cron job that starts before the last one ends, or two jobs that each run some of the pipeline's resources. Each resource re-reads the state under a lock and merges only its own entries, so neither run loses the other's cursor, and rows are never written twice. On Postgres both runs succeed. On SQLite the second writer waits for the write lock (up to `busyTimeoutMs`, 5000 by default) and then succeeds, and nothing is corrupted.
+Two runs can overlap, for example a cron job that starts before the last one ends, or two jobs that each run some of the same resources. Each table has its own state row, and a resource reads it only after it claims the table under a lock that lasts until commit. So neither run touches the other's cursor, and rows are never written twice. On Postgres both runs succeed. On SQLite the second writer waits for the write lock (up to `busyTimeoutMs`, 5000 by default) and then succeeds, and nothing is corrupted.
 
 ## Sub-features
 
-- `overlap-merge` a run that writes only `customers` after another run committed `orders` keeps the `orders` cursor.
+- `overlap-merge` a run that writes only `customers` after another run committed `orders` leaves the `orders` cursor as it was.
 - `overlap-lock` a run that reaches a resource another run holds waits, then sees that run's cursor and loads nothing twice.
 - `overlap-fresh` two first runs that start together on an empty database load each record once. Both connect and succeed. On SQLite `connect` runs no SQL, so the one that finds the file locked waits for the other at its first write.
 
 ## How to get to it (user POV)
 
-- The app runs the pipeline on a schedule, and a slow run is still going when the next one starts.
-- The app runs one resource of a source on one schedule and the whole source on another.
+- The app runs its resources on a schedule, and a slow run is still going when the next one starts.
+- The app runs one resource on one schedule and all of them on another.
 
 ## Driving it with verify/pipeline.ts
 
@@ -27,6 +27,6 @@ Preconditions:
 
 ## Gotchas
 
-- On Postgres, `overlap-subset` is the only journey that catches a state merge built from the run-start snapshot. On SQLite run A never commits `orders`, so the journey cannot catch it there. When B also loads `orders`, its tracker restores the `orders` cursor and hides that bug, which is why B runs `--only customers`.
+- State is one row per table, so no run rebuilds another table's state, and the old bug of merging state from a run-start snapshot cannot be written any more. `overlap-subset` still catches a destination that touches other tables' rows when it writes one, which mutation `sqlite-state-write-clears-other-tables` plants. B runs `--only customers` so that it never writes the `orders` row itself.
 - `overlap-concurrent` depends on timing: the two runs may or may not collide. A pass does not prove the absence of a race. `overlap-locked` forces the collision deterministically.
 - `wait-blocked` counts every session in the database that waits on a lock. Do not run two journeys against one database at the same time.

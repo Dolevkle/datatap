@@ -1,11 +1,11 @@
 ---
 name: verify
-description: Drive datatap the way an app developer does and prove behavior with real runs. Runs a real REST-to-SQLite or REST-to-Postgres pipeline against a local fixture API, can SIGKILL a run mid-resource, inject a 503 or overlap two runs, and checks the stored rows, cursors and state itself (one PASS or FAIL line per check, non-zero exit on any FAIL). Use to prove a change to the engine, a destination or datatap/rest works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
+description: Drive datatap the way an app developer does and prove behavior with real runs. Runs real REST-to-SQLite or REST-to-Postgres loads against a local fixture API, can SIGKILL a run mid-resource, inject a 503 or overlap two runs, and checks the stored rows, cursors and state itself (one PASS or FAIL line per check, non-zero exit on any FAIL). Use to prove a change to the engine, a destination or datatap/rest works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
 ---
 
 # Verify datatap
 
-datatap is a library, so its user surface is a program that calls `createPipeline(...).run(...)`. This skill drives that program for real: a real HTTP server, a real `datatap/rest` source, a real SQLite file or Postgres 17 database, real process kills. Unit tests (MSW, `memory()`) are not proof of the run lifecycle; this is.
+datatap is a library, so its user surface is a program that calls `datatap({ destination }).run(resources)`. This skill drives that program for real: a real HTTP server, a real `datatap/rest` source, a real SQLite file or Postgres 17 database, real process kills. Unit tests (MSW, `memory()`) are not proof of the run lifecycle; this is.
 
 Paths below are relative to the repo root. Run everything from the repo root.
 
@@ -21,16 +21,16 @@ Paths below are relative to the repo root. Run everything from the repo root.
 | `.agents/skills/verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
 | `.agents/skills/verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
 
-The pipeline is named `verify` and has two resources from source `shop`:
+The harness builds two resources from one `rest()` source:
 
 - `customers`: 5 records, `write: "replace"`, `primaryKey: "id"`, a nested `address` object (flattens to `address__city`, `address__zip`).
-- `orders`: 250 records by default, `write: "merge"`, `primaryKey: "id"`, `incremental: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00.000Z" }`, `Link`-header pagination, 25 per page. Ids come in pairs that share an `updated_at`, so the boundary logic is exercised. `items` is an array (becomes a `json` column).
+- `orders`: 250 records by default, `write: "merge"`, `primaryKey: "id"`, `cursor: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00.000Z" }`, `Link`-header pagination, 25 per page. Ids come in pairs that share an `updated_at`, so the boundary logic is exercised. `items` is an array (becomes a `json` column).
 
-With `run --notes` the source has `customers` and a dependent resource `notes` instead of `orders`:
+With `run --notes` the run loads `customers` and a dependent resource `notes` instead of `orders`:
 
-- `notes`: `write: "merge"`, `primaryKey: "id"`, `parent: { resource: "customers", include: ["id"] }`, `endpoint: "customers/{id}/notes"`, `incremental: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00.000Z" }`. The fixture serves 3 notes per customer (id `customer * 100 + n`, so the stored `_customers_id` must equal `id / 100`), two per page behind a `Link` header. `serve --grow K` adds K newer notes per customer, and `serve --fail-notes-of N` answers customer N's notes with a 503. `run --drop-customer N` gives `customers` a `map` that drops customer N.
+- `notes`: `path: "customers/{id}/notes"`, `parent: customers`, `include: ["id"]`, `write: "merge"`, `primaryKey: "id"`, `cursor: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00.000Z" }`. The fixture serves 3 notes per customer (id `customer * 100 + n`, so the stored `_customers_id` must equal `id / 100`), two per page behind a `Link` header. `serve --grow K` adds K newer notes per customer, and `serve --fail-notes-of N` answers customer N's notes with a 503. `run --drop-customer N` gives `customers` a `filter` that drops customer N.
 
-The pipeline uses `batchSize: 50` (override with `run --batch-size N`), so the crash at page 4 lands after one 50-row batch was written inside the open `orders` transaction. Client retries are off (`maxRetries: 0`), so an injected failure fails the run at once.
+The run uses `batchSize: 50` (override with `run --batch-size N`), so the crash at page 4 lands after one 50-row batch was written inside the open `orders` transaction. Client retries are off (`maxRetries: 0`), so an injected failure fails the run at once.
 
 ## Launch
 
@@ -81,7 +81,8 @@ Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `
 | `cancel-commit`      | `seed`, `race`, `settle` | `hold-commits` makes the `customers` commit wait (Postgres: a deferred trigger on an advisory lock; SQLite: an open reader); the run gets `SIGTERM` while it waits, then the holder lets go. |
 | `destination-failure` | SQLite: `race`, `settle`. Postgres: `auth`, `refused`, `recover` | SQLite: run A times out (`--busy-timeout-ms 300`) on B's write lock. Postgres: a run with a wrong password, then one against a closed port. |
 | `dependent`          | `fail`, `recover`, `grow`, `repeat` | `notes` per customer: customer 3's notes answer 503 after three batches were written; a clean run; a run with one new note per customer; a run with nothing new. |
-| `dependent-drop`     | `run`                  | `customers`' `map` drops customer 2 (`--drop-customer 2`); `notes` must skip customer 2 entirely. |
+| `dependent-drop`     | `run`                  | `customers`' `filter` drops customer 2 (`--drop-customer 2`); `notes` must skip customer 2 entirely. |
+| `dependent-concurrent` | `run`                | `rest({ concurrency: 3 })` against a server that holds notes requests until three are open (`--gate-notes 3`); every note is stored once with its parent id. |
 
 After each step, `journeys.sh` runs `check <journey>/<step>`, which prints one line per check and exits 1 on any FAIL:
 
@@ -97,10 +98,10 @@ On SQLite, a second writer waits for the write lock for `busyTimeoutMs` (5000 by
 To drive the pieces by hand, for a scenario the journeys do not cover:
 
 ```sh
-node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang-on-page N] [--hang-customers] [--fail-on-page N] [--touch K] [--grow K] [--fail-notes-of N]
+node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang-on-page N] [--hang-customers] [--fail-on-page N] [--touch K] [--grow K] [--fail-notes-of N] [--gate-notes K]
 # prints: listening http://127.0.0.1:<port>; then one line per request: served|hanging|failing /orders page=N since=...
 # GET /release answers every hanging request and stops hanging.
-node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE] [--notes [--drop-customer N]]
+node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE] [--notes [--drop-customer N] [--concurrency N]]
 # prints: progress {...} per event, then result {...} or run-error {...} with message, kind, retryable and hint (exit code 1)
 # SIGTERM prints cancel-requested and aborts the run's signal, as an app would; SIGKILL is a crash
 node verify/pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])

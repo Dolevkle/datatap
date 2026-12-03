@@ -1,6 +1,6 @@
 # Crash recovery
 
-When the process running a pipeline dies mid-resource, datatap keeps every earlier resource committed and rolls back the resource in progress: its rows, its table creation and its cursor. The next run starts that resource from the old cursor and loads every record exactly once.
+When the process running datatap dies mid-resource, datatap keeps every earlier resource committed and rolls back the resource in progress: its rows, its table creation and its cursor. The next run starts that resource from the old cursor and loads every record exactly once.
 
 ## Sub-features
 
@@ -10,7 +10,7 @@ When the process running a pipeline dies mid-resource, datatap keeps every earli
 
 ## How to get to it (user POV)
 
-- The app's process crashes, is OOM-killed, or is redeployed while `pipeline.run()` is in flight, and the app runs the pipeline again on restart.
+- The app's process crashes, is OOM-killed, or is redeployed while `tap.run()` is in flight, and the app runs again on restart.
 
 ## Driving it with verify/pipeline.ts
 
@@ -19,13 +19,13 @@ Preconditions:
 - An empty SQLite path, or a Postgres URL from `postgres.sh up`.
 
 - **Whole journey.** Run `.agents/skills/verify/scripts/journeys.sh --journey crash --sqlite <file>` or `--postgres <url>`. It exits 1 if any check fails and prints the evidence folder last.
-- **`crash/kill` checks.** `run-exit` is 137. `killed-while-orders-page-4-hangs`: the server's last `hanging` line is `/orders page=4`. `batch-written-before-kill`: the last `progress` line is `batch-loaded:orders:50`, so one batch was written inside the uncommitted transaction. Then `customers-rows` and `customers-distinct-ids` are 5, `orders-table` is `missing`, and `state-resources` is `["customers"]`.
-- **`crash/rerun` checks.** `run-exit` 0, `outcomes` `customers:loaded:5` and `orders:loaded:250`, `orders-rows` and `orders-distinct-ids` 250, `orders-load-ids` only the rerun's load id, `orders-state-cursor` `lastValue` `2026-01-01T02:04:00.000Z` with boundary `["[249]","[250]"]`, `orders-cursor-matches-max-row`, and `state-resources` `["customers","orders"]`. `customers-rows` and `customers-distinct-ids` are 5 and `customers-load-ids` is the rerun's. On SQLite, `orders-timestamps-stored-as-utc-micros` also runs.
+- **`crash/kill` checks.** `run-exit` is 137. `killed-while-orders-page-4-hangs`: the server's last `hanging` line is `/orders page=4`. `batch-written-before-kill`: the last `progress` line is `batch-loaded:orders:50`, so one batch was written inside the uncommitted transaction. Then `customers-rows` and `customers-distinct-ids` are 5, `orders-table` is `missing`, and `state-tables` is `["customers"]`.
+- **`crash/rerun` checks.** `run-exit` 0, `outcomes` `customers:loaded:5` and `orders:loaded:250`, `orders-rows` and `orders-distinct-ids` 250, `orders-load-ids` only the rerun's load id, `orders-state-cursor` `value` `2026-01-01T02:04:00.000Z` with boundary `["[249]","[250]"]`, `orders-cursor-matches-max-row`, and `state-tables` `["customers","orders"]`. `customers-rows` and `customers-distinct-ids` are 5 and `customers-load-ids` is the rerun's. On SQLite, `orders-timestamps-stored-as-utc-micros` also runs.
 - **Other kill points.** Drive by hand with `serve --hang-on-page 1` (kill before any orders page arrives) or `--hang-on-page 10` (kill at the last page), then `dump`. The stored end state is the same: 5 `customers` rows, no `orders` table, and state only for `customers`. `check crash/kill` does not fit these runs: `killed-while-orders-page-4-hangs` fails for any page but 4, and at page 1 `batch-written-before-kill` fails too, because no batch is written before the kill.
 
 ## Gotchas
 
-- Killing the `vpx` wrapper instead of `node` leaves the child pipeline running, so the "crash" never happens. The script uses `node` for this reason.
+- Killing the `vpx` wrapper instead of `node` leaves the child process running, so the "crash" never happens. The script uses `node` for this reason.
 - With the default 250 orders and page size 25 there are 10 pages. A `--hang-on-page` above 10 never hangs, and the first run finishes normally. The journey then fails `run-exit` (0, not 137) instead of hanging: `journeys.sh` stops waiting when the run exits.
 - The harness sets `batchSize` 50. With the library default of 1000, all 250 orders form one batch, and a kill at page 4 lands before anything is written, so it tests only the extract phase. `batch-written-before-kill` guards this precondition.
 - A SIGKILL never calls `rollback`: the database discards the open transaction when the connection dies. So this journey does not catch a broken rollback call; [failure outcomes](./failure-outcomes.md) does.

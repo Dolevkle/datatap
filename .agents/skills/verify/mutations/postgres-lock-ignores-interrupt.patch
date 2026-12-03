@@ -1,12 +1,12 @@
 description: The Postgres destination keeps waiting on a lock after the wait is interrupted, so a cancelled run holds its connection until the other run commits.
 --- a/packages/postgres/src/postgres.ts
 +++ b/packages/postgres/src/postgres.ts
-@@ -57,7 +57,7 @@
+@@ -73,7 +73,7 @@
        }
  
        yield* query(LOCK, [JSON.stringify(key)]);
 -    }).pipe(Effect.onInterrupt(() => Effect.sync(() => release(client, true))));
 +    });
  
-   const readState = (pipeline: string) =>
+   const readState = (table: string) =>
      query<{ readonly state: string }>(

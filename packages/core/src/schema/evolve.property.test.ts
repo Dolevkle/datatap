@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
-import { TimestampSpelling, spellInstant } from "../property.test-utils.ts";
+import { spellInstant, TimestampSpelling } from "../property.test-utils.ts";
 import { memory } from "../memory.ts";
-import { createPipeline } from "../pipeline.ts";
-import { defineResource } from "../resource.ts";
+import { datatap } from "../datatap.ts";
+import { resource } from "../resource.ts";
 import type { ColumnSchema } from "./types.ts";
 
 const KEYS = ["a", "b", "c"] as const;
@@ -35,7 +35,7 @@ type Key = (typeof KEYS)[number];
 type StoredValue = string | number | boolean;
 
 const toRecord = (generated: (typeof Batch.Type)[number]) =>
-  new Map(
+  Object.fromEntries(
     KEYS.flatMap((key): Array<readonly [Key, StoredValue | null]> => {
       const value = generated[key];
 
@@ -62,18 +62,17 @@ describe("schema evolution across runs", () => {
     ([batches]) =>
       Effect.gen(function* () {
         const destination = memory();
-        const pipeline = createPipeline({ name: "evolve", destination });
-        const loaded: Array<ReadonlyMap<Key, StoredValue | null>> = [];
+        const tap = datatap({ destination });
+        const loaded: Array<ReturnType<typeof toRecord>> = [];
         let previous: ReadonlyArray<ColumnSchema> = [];
 
         for (const batch of batches) {
           const records = batch.map(toRecord);
 
           yield* Effect.promise(() =>
-            pipeline.run(
-              defineResource({
-                name: "things",
-                load: () => records.map((record) => Object.fromEntries(record)),
+            tap.run(
+              resource("things", {
+                load: () => records,
               }),
             ),
           );
@@ -88,7 +87,7 @@ describe("schema evolution across runs", () => {
               .map((row) =>
                 KEYS.map((key) => nonNull(familyOf(key, columns).map((name) => row[name]))),
               ),
-          ).toStrictEqual(loaded.map((record) => KEYS.map((key) => nonNull([record.get(key)]))));
+          ).toStrictEqual(loaded.map((record) => KEYS.map((key) => nonNull([record[key]]))));
 
           previous = columns;
         }

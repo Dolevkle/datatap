@@ -1,21 +1,19 @@
-import { RunError, createPipeline, memory } from "@datatap/core";
+import { datatap, memory, RunError } from "@datatap/core";
 import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vite-plus/test";
 
 import { listenDuringTests, server } from "./msw.test-utils.ts";
-import { restApi } from "./rest-api.ts";
+import { rest } from "./rest.ts";
 
 listenDuringTests();
 
 const API = "https://api.example.com";
 
 const runOnce = (options: { readonly maxRetries?: number } = {}) =>
-  createPipeline({ name: "client", destination: memory() }).run(
-    restApi({
-      name: "api",
-      client: { baseUrl: API, retry: { baseDelayMs: 0, maxRetries: options.maxRetries ?? 3 } },
-      resources: ["things"],
-    }),
+  datatap({ destination: memory() }).run(
+    rest({ baseUrl: API, retry: { baseDelayMs: 0, maxRetries: options.maxRetries ?? 3 } }).resource(
+      "things",
+    ),
   );
 
 const runErrorOf = async (run: Promise<unknown>) => {
@@ -96,12 +94,8 @@ describe("retries", () => {
     const maxDelayMs = 100;
     const startedAt = Date.now();
 
-    await createPipeline({ name: "client", destination: memory() }).run(
-      restApi({
-        name: "api",
-        client: { baseUrl: API, retry: { baseDelayMs: 0, maxDelayMs } },
-        resources: ["things"],
-      }),
+    await datatap({ destination: memory() }).run(
+      rest({ baseUrl: API, retry: { baseDelayMs: 0, maxDelayMs } }).resource("things"),
     );
 
     expect(calls()).toBe(2);
@@ -129,7 +123,7 @@ describe("retries", () => {
     expect([error.kind, error.retryable, error.hint]).toStrictEqual([
       "auth",
       false,
-      "Check the credentials in client.auth.",
+      "Check the credentials in the auth option of rest().",
     ]);
     expect(calls()).toBe(1);
   });
@@ -150,12 +144,8 @@ describe("retries", () => {
     const calls = respondInOrder([() => new HttpResponse(null, { status: 503 })]);
 
     await expect(
-      createPipeline({ name: "client", destination: memory() }).run(
-        restApi({
-          name: "api",
-          client: { baseUrl: API, retry: { baseDelayMs: 0, maxRetries: undefined } },
-          resources: ["things"],
-        }),
+      datatap({ destination: memory() }).run(
+        rest({ baseUrl: API, retry: { baseDelayMs: 0, maxRetries: undefined } }).resource("things"),
       ),
     ).rejects.toMatchObject({ _tag: "RunError", cause: { _tag: "ExtractError" } });
     expect(calls()).toBe(6);
@@ -177,12 +167,8 @@ const runWithFetch = (
   fetch: (url: string | URL | Request, init?: RequestInit) => Promise<Response>,
   signal?: AbortSignal,
 ) =>
-  createPipeline({ name: "client", destination: memory() }).run(
-    restApi({
-      name: "api",
-      client: { baseUrl: API, fetch, retry: { baseDelayMs: 0, maxRetries: 2 } },
-      resources: ["things"],
-    }),
+  datatap({ destination: memory() }).run(
+    rest({ baseUrl: API, fetch, retry: { baseDelayMs: 0, maxRetries: 2 } }).resource("things"),
     { signal },
   );
 
@@ -246,7 +232,7 @@ describe("cancellation", () => {
     controller.abort();
     await aborted.promise;
 
-    expect((await run).message).toBe('Pipeline "client" was cancelled.');
+    expect((await run).message).toBe("The run was cancelled.");
   });
 
   it("does not retry once the run is aborted", async () => {
@@ -281,20 +267,11 @@ describe("progress", () => {
       }),
     );
 
-    await createPipeline({ name: "client", destination: memory(), batchSize: 2 }).run(
-      restApi({
-        name: "api",
-        client: { baseUrl: API },
-        resources: [
-          {
-            name: "things",
-            endpoint: {
-              path: "things",
-              dataPath: "items",
-              paginator: { type: "offset", limit: 2, totalPath: "total" },
-            },
-          },
-        ],
+    await datatap({ destination: memory(), batchSize: 2 }).run(
+      rest({ baseUrl: API }).resource("things", {
+        path: "things",
+        dataPath: "items",
+        paginate: { type: "offset", limit: 2, totalPath: "total" },
       }),
       {
         onProgress: (event) => {
@@ -328,27 +305,19 @@ describe("response problems", () => {
 });
 
 const runWithAuth = (auth: { readonly name: string; readonly value: string }) =>
-  createPipeline({ name: "redirects", destination: memory() }).run(
-    restApi({
-      name: "api",
-      client: {
-        baseUrl: API,
-        auth: { type: "api-key", location: "query", ...auth },
-        retry: { baseDelayMs: 0 },
-      },
-      resources: ["things"],
-    }),
+  datatap({ destination: memory() }).run(
+    rest({
+      baseUrl: API,
+      auth: { type: "api-key", location: "query", ...auth },
+      retry: { baseDelayMs: 0 },
+    }).resource("things"),
   );
 
 const CDN = "https://cdn.example.net";
 
 const runWithHeaders = (headers: Readonly<Record<string, string>>) =>
-  createPipeline({ name: "credentials", destination: memory() }).run(
-    restApi({
-      name: "api",
-      client: { baseUrl: API, headers, retry: { baseDelayMs: 0, maxRetries: 0 } },
-      resources: ["things"],
-    }),
+  datatap({ destination: memory() }).run(
+    rest({ baseUrl: API, headers, retry: { baseDelayMs: 0, maxRetries: 0 } }).resource("things"),
   );
 
 const redirect = (location: string, status = 302) =>
@@ -504,24 +473,14 @@ describe("credentials on another origin", () => {
   });
 });
 
-const runWith = (endpoint: { readonly dataPath?: string; readonly cursorPath?: string }) =>
-  createPipeline({ name: "shape", destination: memory() }).run(
-    restApi({
-      name: "api",
-      client: { baseUrl: API },
-      resources: [
-        {
-          name: "things",
-          endpoint: {
-            path: "things",
-            dataPath: endpoint.dataPath,
-            paginator:
-              endpoint.cursorPath === undefined
-                ? { type: "single-page" }
-                : { type: "cursor", path: endpoint.cursorPath, param: "after" },
-          },
-        },
-      ],
+const runWith = (options: { readonly dataPath?: string; readonly cursorPath?: string }) =>
+  datatap({ destination: memory() }).run(
+    rest({ baseUrl: API }).resource("things", {
+      dataPath: options.dataPath,
+      paginate:
+        options.cursorPath === undefined
+          ? "single-page"
+          : { type: "cursor", path: options.cursorPath, param: "after" },
     }),
   );
 
@@ -546,16 +505,10 @@ describe("record and pagination problems", () => {
 });
 
 describe("configuration", () => {
-  it("rejects invalid client options up front", () => {
-    expect(() => restApi({ name: "a", client: { baseUrl: "/relative" }, resources: [] })).toThrow(
+  it("rejects a relative baseUrl up front", () => {
+    expect(() => rest({ baseUrl: "/relative" })).toThrow(
       'baseUrl must be an absolute URL, got "/relative".',
     );
-    expect(() =>
-      restApi({ name: "a", client: { baseUrl: API, requestsPerSecond: 0 }, resources: [] }),
-    ).toThrow("requestsPerSecond must be a positive number, got 0.");
-    expect(() =>
-      restApi({ name: "a", client: { baseUrl: API, retry: { maxRetries: -1 } }, resources: [] }),
-    ).toThrow("retry.maxRetries must be zero or more, got -1.");
   });
 
   it("spaces requests across every resource of one API when a rate is set", async () => {
@@ -567,13 +520,11 @@ describe("configuration", () => {
     const requestsPerSecond = 10;
     const startedAt = Date.now();
 
-    const result = await createPipeline({ name: "rate", destination: memory() }).run(
-      restApi({
-        name: "api",
-        client: { baseUrl: API, requestsPerSecond },
-        resources: ["things", "others"],
-      }),
-    );
+    const api = rest({ baseUrl: API, requestsPerSecond });
+    const result = await datatap({ destination: memory() }).run([
+      api.resource("things"),
+      api.resource("others"),
+    ]);
 
     expect(result.resources.map(({ rowCount }) => rowCount)).toStrictEqual([1, 1]);
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1000 / requestsPerSecond);
@@ -581,27 +532,16 @@ describe("configuration", () => {
 
   it.each([
     ["next-url", { type: "next-url", path: "next" }, { items: [{ id: 1 }], next: "http://[" }, {}],
-    ["auto", { type: "auto" }, { items: [{ id: 1 }], next: "http://[" }, {}],
-    [
-      "link-header",
-      { type: "link-header" },
-      { items: [{ id: 1 }] },
-      { link: '<http://[>; rel="next"' },
-    ],
+    ["auto", "auto", { items: [{ id: 1 }], next: "http://[" }, {}],
+    ["link-header", "link-header", { items: [{ id: 1 }] }, { link: '<http://[>; rel="next"' }],
   ] as const)(
     "reports an invalid %s link as broken pagination data",
-    async (_name, paginator, body, headers) => {
+    async (_name, paginate, body, headers) => {
       server.use(http.get(`${API}/things`, () => HttpResponse.json(body, { headers })));
 
       const error = await runErrorOf(
-        createPipeline({ name: "links", destination: memory() }).run(
-          restApi({
-            name: "api",
-            client: { baseUrl: API },
-            resources: [
-              { name: "things", endpoint: { path: "things", dataPath: "items", paginator } },
-            ],
-          }),
+        datatap({ destination: memory() }).run(
+          rest({ baseUrl: API }).resource("things", { dataPath: "items", paginate }),
         ),
       );
 

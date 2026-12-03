@@ -1,12 +1,12 @@
 description: The engine never notices that the run's signal was aborted.
---- a/packages/core/src/pipeline.ts
-+++ b/packages/core/src/pipeline.ts
-@@ -55,7 +55,7 @@ export const createPipeline = (options: PipelineOptions): Pipeline => {
+--- a/packages/core/src/datatap.ts
++++ b/packages/core/src/datatap.ts
+@@ -41,7 +41,7 @@
      run: (target, runOptions) => {
-       const resources = resourcesOf(target);
+       const resources = "load" in target ? [target] : target;
        const services = Layer.mergeAll(destination, Progress.layer(runOptions?.onProgress));
 -      const signal = runOptions?.signal ?? new AbortController().signal;
 +      const signal = new AbortController().signal;
        const program = Effect.gen(function* () {
          const context = {
-           pipeline: options.name,
+           loadId: yield* makeLoadId,

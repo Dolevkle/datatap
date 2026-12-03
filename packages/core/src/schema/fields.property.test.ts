@@ -2,8 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
 import { memory } from "../memory.ts";
-import { createPipeline } from "../pipeline.ts";
-import { defineResource } from "../resource.ts";
+import { datatap } from "../datatap.ts";
+import { resource } from "../resource.ts";
 import { RunError } from "../run-error.ts";
 import { LOAD_ID_COLUMN } from "./naming.ts";
 
@@ -98,13 +98,11 @@ const sortedValues = (values: ReadonlyArray<unknown>) =>
 const loadOne = (record: Fields) =>
   Effect.promise(async () => {
     const destination = memory();
-    const pipeline = createPipeline({ name: "flatten", destination });
-    const outcome = await pipeline
-      .run(defineResource({ name: "things", load: () => [record] }))
-      .then(
-        () => "loaded",
-        (error: unknown) => (error instanceof RunError ? error.cause._tag : String(error)),
-      );
+    const tap = datatap({ destination });
+    const outcome = await tap.run(resource("things", { load: () => [record] })).then(
+      () => "loaded",
+      (error: unknown) => (error instanceof RunError ? error.cause._tag : String(error)),
+    );
 
     return outcome === "loaded"
       ? {

@@ -1,10 +1,10 @@
-import { RunError, createPipeline, memory } from "@datatap/core";
+import { datatap, memory, RunError } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import { http, HttpResponse } from "msw/http";
 
 import { listenDuringTests, server } from "./msw.test-utils.ts";
-import { restApi } from "./rest-api.ts";
+import { rest } from "./rest.ts";
 
 listenDuringTests();
 
@@ -12,8 +12,7 @@ const API = "https://api.example.com";
 
 const MAX_RETRIES = 2;
 
-const RATE_LIMIT_HINT =
-  "Lower client.requestsPerSecond, raise retry.maxRetries, or run less often.";
+const RATE_LIMIT_HINT = "Lower requestsPerSecond, raise retry.maxRetries, or run less often.";
 
 const HeaderValue = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9 ,:]{0,24}$/));
 
@@ -65,16 +64,12 @@ const outcomeOf = async (status: number, headers: Record<string, string>) => {
     }),
   );
 
-  const error = await createPipeline({ name: "rate-limit", destination: memory() })
+  const error = await datatap({ destination: memory() })
     .run(
-      restApi({
-        name: "api",
-        client: {
-          baseUrl: API,
-          retry: { baseDelayMs: 0, maxDelayMs: 1, maxRetries: MAX_RETRIES },
-        },
-        resources: ["things"],
-      }),
+      rest({
+        baseUrl: API,
+        retry: { baseDelayMs: 0, maxDelayMs: 1, maxRetries: MAX_RETRIES },
+      }).resource("things"),
     )
     .then(
       () => undefined,

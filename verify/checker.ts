@@ -1,5 +1,5 @@
 import { parseRun } from "./report.ts";
-import type { Incremental, Snapshot } from "./report.ts";
+import type { CursorState, Snapshot } from "./report.ts";
 
 export interface Evidence {
   readonly destination: "sqlite" | "postgres";
@@ -23,7 +23,7 @@ interface ExpectedFailure {
   readonly outcomes: ReadonlyArray<string>;
 }
 
-const CANCELLED = 'Pipeline "verify" was cancelled.';
+const CANCELLED = "The run was cancelled.";
 const UTC_MICROS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 
 const show = (value: unknown) => JSON.stringify(value === undefined ? null : value);
@@ -131,26 +131,26 @@ export class Checker {
     this.equal(`${name}-loads`, stats === "missing" ? "missing" : stats.loadIds.length, count);
   }
 
-  stateResources(expected: ReadonlyArray<string>) {
+  stateTables(expected: ReadonlyArray<string>) {
     this.equal(
-      "state-resources",
-      this.state === "missing" ? "missing" : Object.keys(this.state.resources).toSorted(),
+      "state-tables",
+      this.state === "missing" ? "missing" : Object.keys(this.state).toSorted(),
       expected,
     );
   }
 
-  cursor(expected: Incremental, name = "orders") {
+  cursor(expected: CursorState, name = "orders") {
     const stats = this.table(name);
 
     this.equal(
       `${name}-state-cursor`,
-      this.state === "missing" ? "missing" : this.state.resources[name],
+      this.state === "missing" ? "missing" : this.state[name]?.cursor,
       expected,
     );
     this.equal(
       `${name}-cursor-matches-max-row`,
       stats === "missing" ? "missing" : toInstant(stats.maxCursor),
-      expected.lastValue,
+      expected.value,
     );
   }
 
@@ -166,13 +166,13 @@ export class Checker {
     );
   }
 
-  healthyOrders(cursor: Incremental) {
+  healthyOrders(cursor: CursorState) {
     if (this.evidence.destination === "sqlite") {
       this.sqliteTimestamps();
     }
 
     this.rows("orders", 250);
     this.cursor(cursor);
-    this.stateResources(["customers", "orders"]);
+    this.stateTables(["customers", "orders"]);
   }
 }

@@ -1,10 +1,17 @@
-import { readPath } from "./json.ts";
-import type { JsonObject, JsonValue, MappedRecord } from "./json.ts";
+import { Predicate } from "effect";
 
-export interface ParentOptions {
-  readonly resource: string;
-  readonly include?: ReadonlyArray<string> | undefined;
-}
+import type { RestRecord } from "./json.ts";
+
+const readField = (record: RestRecord, path: string) =>
+  path
+    .split(".")
+    .reduce<unknown>(
+      (current, segment) =>
+        Predicate.isObject(current) && !Array.isArray(current) && Object.hasOwn(current, segment)
+          ? current[segment]
+          : undefined,
+      record,
+    );
 
 const PLACEHOLDER = /\{([^{}]+)\}/g;
 
@@ -13,7 +20,7 @@ const DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?=\/|\?|#|$)/i;
 export const placeholdersOf = (path: string) =>
   [...path.matchAll(PLACEHOLDER)].map(([, field = ""]) => field);
 
-const describe = (value: JsonValue | undefined) => {
+const describe = (value: unknown) => {
   if (value === undefined) {
     return "missing";
   }
@@ -25,7 +32,7 @@ const describe = (value: JsonValue | undefined) => {
   return Array.isArray(value) ? "an array" : "an object";
 };
 
-const segmentOf = (field: string, value: JsonValue | undefined) => {
+const segmentOf = (field: string, value: unknown) => {
   if (typeof value === "number" || typeof value === "boolean") {
     return Number.isInteger(value) && !Number.isSafeInteger(value)
       ? ({
@@ -56,14 +63,14 @@ const segmentOf = (field: string, value: JsonValue | undefined) => {
 
 export const fillPath = (
   path: string,
-  record: JsonObject,
+  record: RestRecord,
 ):
   | { readonly kind: "path"; readonly path: string }
   | { readonly kind: "invalid"; readonly message: string } => {
   const segments = new Map<string, string>();
 
   for (const field of placeholdersOf(path)) {
-    const segment = segmentOf(field, readPath(record, field));
+    const segment = segmentOf(field, readField(record, field));
 
     if (segment.kind === "invalid") {
       return segment;
@@ -80,19 +87,19 @@ export const fillPath = (
 };
 
 export const includeParent = (
-  mapped: MappedRecord,
+  record: RestRecord,
   parentName: string,
   fields: ReadonlyArray<string>,
-  parent: JsonObject,
+  parent: RestRecord,
 ):
-  | { readonly kind: "record"; readonly record: MappedRecord }
+  | { readonly kind: "record"; readonly record: RestRecord }
   | { readonly kind: "conflict"; readonly key: string } => {
   const included = fields.map(
-    (field) => [`_${parentName}_${field}`, readPath(parent, field) ?? null] as const,
+    (field) => [`_${parentName}_${field}`, readField(parent, field) ?? null] as const,
   );
-  const conflict = included.find(([key]) => Object.hasOwn(mapped, key));
+  const conflict = included.find(([key]) => Object.hasOwn(record, key));
 
   return conflict === undefined
-    ? { kind: "record", record: { ...mapped, ...Object.fromEntries(included) } }
+    ? { kind: "record", record: { ...record, ...Object.fromEntries(included) } }
     : { kind: "conflict", key: conflict[0] };
 };

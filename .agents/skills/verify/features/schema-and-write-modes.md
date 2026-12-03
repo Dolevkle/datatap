@@ -1,6 +1,6 @@
 # Schema and write modes
 
-datatap creates tables from the records: nested objects become `parent__child` columns, arrays become JSON, ISO timestamps become timestamps, and every row records the load that wrote it. `write: "replace"` empties the table on each run. `fullRefresh` empties every table it loads, `merge` tables included, and reloads incremental resources from their start value.
+datatap creates tables from the records: nested objects become `parent__child` columns, arrays become JSON, ISO timestamps become timestamps, and every row records the load that wrote it. `write: "replace"` empties the table on each run. `fullRefresh` empties every table it loads, `merge` tables included, and reloads resources with a cursor from their start value.
 
 ## Sub-features
 

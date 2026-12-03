@@ -1,17 +1,17 @@
 import { Checker } from "./checker.ts";
 import type { Evidence } from "./checker.ts";
 import { dependentSteps } from "./dependent.checks.ts";
-import type { Incremental } from "./report.ts";
+import type { CursorState } from "./report.ts";
 
 const START = "2026-01-01T00:00:00.000Z";
-const FIRST_CURSOR: Incremental = {
-  cursor: "updated_at",
-  lastValue: "2026-01-01T02:04:00.000Z",
+const FIRST_CURSOR: CursorState = {
+  field: "updated_at",
+  value: "2026-01-01T02:04:00.000Z",
   boundary: ["[249]", "[250]"],
 };
-const TOUCHED_CURSOR: Incremental = {
-  cursor: "updated_at",
-  lastValue: "2026-06-01T00:03:00.000Z",
+const TOUCHED_CURSOR: CursorState = {
+  field: "updated_at",
+  value: "2026-06-01T00:03:00.000Z",
   boundary: ["[3]"],
 };
 const CUSTOMER_COLUMNS = [
@@ -54,7 +54,7 @@ const crashKill: Step = (check) => {
   check.equal("batch-written-before-kill", run.progress.at(-1), "batch-loaded:orders:50");
   check.rows("customers", 5);
   check.missing("orders");
-  check.stateResources(["customers"]);
+  check.stateTables(["customers"]);
 };
 
 const crashRerun: Step = (check) => {
@@ -86,7 +86,7 @@ const incrementalTouch: Step = (check) => {
 
   check.exit("run", run, 0);
   check.equal("orders-requests", servedOrders(check.server("server")), [
-    `page=1 since=${String(FIRST_CURSOR.lastValue)} rows=5`,
+    `page=1 since=${String(FIRST_CURSOR.value)} rows=5`,
   ]);
   check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:loaded:3"]);
   check.healthyOrders(TOUCHED_CURSOR);
@@ -101,7 +101,7 @@ const incrementalRepeat: Step = (check) => {
 
   check.exit("run", run, 0);
   check.equal("orders-requests", servedOrders(check.server("server")), [
-    `page=1 since=${String(TOUCHED_CURSOR.lastValue)} rows=1`,
+    `page=1 since=${String(TOUCHED_CURSOR.value)} rows=1`,
   ]);
   check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:loaded:0"]);
   check.healthyOrders(TOUCHED_CURSOR);
@@ -139,7 +139,7 @@ const failureFail: Step = (check) => {
   );
   check.rows("customers", 5);
   check.missing("orders");
-  check.stateResources(["customers"]);
+  check.stateTables(["customers"]);
 };
 
 const failureRecover: Step = (check) => {
@@ -153,7 +153,7 @@ const failureRecover: Step = (check) => {
 
 const schemaFirst: Step = (check) => {
   const run = check.run("run");
-  const tables = check.state === "missing" ? {} : check.state.tables;
+  const tables = check.state === "missing" ? {} : check.state;
 
   firstLoad(check);
   check.equal("customers-created-columns", run.createdColumns["customers"], CUSTOMER_COLUMNS);
@@ -262,7 +262,7 @@ const cancelAbort: Step = (check) => {
   check.rows("customers", 5);
   check.loadIds("customers", [run.loadId]);
   check.missing("orders");
-  check.stateResources(["customers"]);
+  check.stateTables(["customers"]);
 };
 
 const cancelLockRace: Step = (check) => {
@@ -388,7 +388,7 @@ const droppedConnection: Step = (check) => {
   check.rows("customers", 5);
   check.loadIds("customers", [run.loadId]);
   check.missing("orders");
-  check.stateResources(["customers"]);
+  check.stateTables(["customers"]);
 };
 
 const STEPS = new Map<string, Step>([

@@ -20,98 +20,118 @@ npm install -D @types/pg   # TypeScript, when you pass your own Pool
 ```
 
 ```ts
-import { createPipeline, defineResource } from "datatap";
+import { datatap, resource } from "datatap";
 import { sqlite } from "datatap/sqlite";
 
-const issues = defineResource({
-  name: "issues",
+interface Issue {
+  readonly id: number;
+  readonly title: string;
+  readonly updated_at: string;
+}
+
+const issues = resource("issues", {
   write: "merge",
   primaryKey: "id",
-  incremental: { field: "updated_at", start: "2026-01-01T00:00:00Z" },
+  cursor: { field: "updated_at", start: "2026-01-01T00:00:00Z" },
   async *load({ lastValue, signal }) {
     const response = await fetch(`https://api.example.com/issues?since=${lastValue}`, { signal });
+    const page: ReadonlyArray<Issue> = JSON.parse(await response.text());
 
-    yield await response.json();
+    yield page;
   },
 });
 
-const pipeline = createPipeline({ name: "example", destination: sqlite({ path: "data.db" }) });
-const result = await pipeline.run(issues);
+const tap = datatap({ destination: sqlite({ path: "data.db" }) });
+const result = await tap.run(issues);
 ```
+
+`datatap()` takes an options object: the `destination` and an optional `batchSize`. `run` takes one resource or an array of them, and loads them in order. TypeScript checks `primaryKey` and `cursor.field` against the records that `load` yields, so a misspelled field does not compile.
 
 `sqlite()` also takes `busyTimeoutMs`, how long a run waits for another run's write lock on the same file (5000 by default).
 
-Or describe a REST API and let `datatap/rest` handle pagination, auth, retries and the incremental parameter:
+Or describe a REST API and let `datatap/rest` handle pagination, auth, retries and the cursor parameter:
 
 ```ts
-import { createPipeline } from "datatap";
-import { restApi } from "datatap/rest";
+import { datatap } from "datatap";
 import { postgres } from "datatap/postgres";
+import { bearer, rest } from "datatap/rest";
+import { Pool } from "pg";
 
-const github = restApi({
-  name: "github",
-  client: {
-    baseUrl: "https://api.github.com/repos/dlt-hub/dlt",
-    auth: { type: "bearer", token: process.env.GITHUB_TOKEN ?? "" },
-    paginator: { type: "link-header" },
-  },
-  resources: [
-    {
-      name: "issues",
-      write: "merge",
-      primaryKey: "id",
-      endpoint: { path: "issues", params: { state: "all", per_page: 100 } },
-      incremental: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00Z" },
-    },
-    "pulls",
-  ],
+const github = rest({
+  baseUrl: "https://api.github.com/repos/dlt-hub/dlt",
+  auth: bearer(process.env.GITHUB_TOKEN),
+  paginate: "link-header",
 });
 
-const pipeline = createPipeline({
-  name: "github",
-  destination: postgres({ connectionString: process.env.DATABASE_URL ?? "" }),
+const issues = github.resource("issues", {
+  params: { state: "all", per_page: 100 },
+  write: "merge",
+  primaryKey: "id",
+  cursor: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00Z" },
 });
+const pulls = github.resource("pulls");
 
-await pipeline.run(github, {
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const tap = datatap({ destination: postgres({ pool }) });
+
+await tap.run([issues, pulls], {
   onProgress: (event) => console.log(event),
 });
 ```
 
-The first run creates an `issues` table with columns inferred from the data. Each later run fetches only records whose `updated_at` is newer than the last one loaded, upserts them by `id`, and adds columns for any new fields. Rows, schema and the incremental value are committed together, so a failed run changes nothing. Pass `{ fullRefresh: true }` to `run` to reload everything from `start`.
+The first run creates an `issues` table with columns inferred from the data. Each later run fetches only records whose `updated_at` is newer than the last one loaded, upserts them by `id`, and adds columns for any new fields. Rows, schema and the cursor value are committed together, so a failed run changes nothing. Pass `{ fullRefresh: true }` to `run` to reload everything from `start`.
 
-| Option on a resource            | Meaning                                                                        |
-| ------------------------------- | ------------------------------------------------------------------------------ |
-| `write: "append"` (default)     | Insert every record.                                                           |
-| `write: "replace"`              | Empty the table, then load.                                                    |
-| `write: "merge"`                | Insert new records and update existing ones by `primaryKey`.                   |
-| `incremental: { field, start }` | Load only records whose `field` grew since the last run, beginning at `start`. |
+`bearer(token)` sends no `Authorization` header when the token is `undefined` or empty, so the same program runs with and without credentials. `basic(username, password)` and `apiKey(name, value, location)` build the other kinds of auth.
+
+| Option on a resource        | Meaning                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------ |
+| `write: "append"` (default) | Insert every record.                                                           |
+| `write: "replace"`          | Empty the table, then load.                                                    |
+| `write: "merge"`            | Insert new records and update existing ones by `primaryKey`.                   |
+| `cursor: { field, start }`  | Load only records whose `field` grew since the last run, beginning at `start`. |
+| `table`                     | Store in this table instead of one named after the resource.                   |
+
+### Typed records
+
+A REST resource takes an optional `schema`: any [Standard Schema](https://standardschema.dev), such as Zod, Valibot or ArkType. datatap validates each record with it and stores what the schema returns, so a schema can rename, drop or compute fields. TypeScript checks `primaryKey`, `cursor.field`, `include` and path placeholders against the schema's output type. A record that fails validation fails the run with a `data` error that names the resource, the URL and the problem. Without a schema, records are typed as `JsonObject`.
+
+```ts
+import { z } from "zod";
+
+const Issue = z
+  .object({ id: z.number(), title: z.string(), user: z.object({ login: z.string() }) })
+  .transform(({ user, ...issue }) => ({ ...issue, author: user.login }));
+
+const issues = github.resource("issues", { schema: Issue, write: "merge", primaryKey: "id" });
+```
+
+`filter: (record) => boolean` keeps only the records it returns `true` for. It receives the schema's output.
 
 ### Dependent resources
 
-Some endpoints need a field of another record, such as the comments of each issue. Name that other resource as the `parent` and put the field in the path:
+Some endpoints need a field of another record, such as the comments of each issue. Pass that other resource as the `parent` and put the field in the path:
 
 ```ts
-const github = restApi({
-  name: "github",
-  client: { baseUrl: "https://api.github.com/repos/dlt-hub/dlt" },
-  resources: [
-    { name: "issues", endpoint: { path: "issues", params: { state: "all" } } },
-    {
-      name: "comments",
-      parent: { resource: "issues", include: ["id"] },
-      endpoint: "issues/{number}/comments",
-    },
-  ],
+const github = rest({ baseUrl: "https://api.github.com/repos/dlt-hub/dlt" });
+const issues = github.resource("issues", { params: { state: "all" } });
+const comments = github.resource("comments", {
+  path: "issues/{number}/comments",
+  parent: issues,
+  include: ["id"],
 });
+
+await tap.run([issues, comments]);
 ```
 
-`comments` fetches `issues/<number>/comments` once for each issue, in the order of the `issues` endpoint, and pages through each answer with its own paginator. It has its own table, cursor and `incremental` option like any other resource. Each comment row gets `_issues_id`, the `id` of its issue.
+`comments` fetches `issues/<number>/comments` once for each issue, in the order of the `issues` endpoint, and pages through each answer with its own paginator. It has its own table, transaction and `cursor` like any other resource. Each comment row gets `_issues_id`, the `id` of its issue.
 
-- If the parent's `map` drops a record (returns `undefined`), its children are neither fetched nor stored, so every child row has its parent in the parent's table. A `map` runs on each parent record once for the parent and once more for each child that fetches it, so keep it free of side effects.
-- `{number}` and `{user.login}` read the parent record as the API sent it, before the parent's `map`. A string, number or boolean fills the placeholder and is URL-encoded, so one value is always one path segment. A missing, `null`, object or array value, an empty string, or a value that is `.` or `..`, fails the run with a `data` error that names the resource, the placeholder and the URL of the parent's page. So does an integer beyond `Number.MAX_SAFE_INTEGER`, because parsing the JSON response already rounded it and the child would fetch another record's URL. Use a field the API sends as a string for such IDs.
-- `include` lists parent fields (`id`, `user.login`). Each one is added to every child record as `_<parent resource>_<field>`, after the child's `map`. A field the parent lacks becomes `null`. If `map` already produced that key, the run fails instead of overwriting it.
-- A parent can have a parent. `restApi()` throws a `TypeError` for an unknown parent, a cycle (a resource that is its own ancestor), a placeholder in a resource with no `parent`, and a `parent` with no placeholder in the path.
-- The child fetches the parent's endpoint again, with the parent's `params`, `dataPath` and paginator but without the parent's incremental parameter. This costs one more pass over the parent's endpoint, and it lets every resource keep its own transaction and cursor. Requests of parent and child share one `requestsPerSecond` budget.
+- If the parent's `filter` drops a record, its children are neither fetched nor stored, so every child row has its parent in the parent's table. The parent's `schema` and `filter` run once for the parent and once more for each child that fetches it, so keep `filter` free of side effects.
+- `{number}` and `{user.login}` read the parent record as the parent's `schema` returned it, which is the row the parent stores. A string, number or boolean fills the placeholder and is URL-encoded, so one value is always one path segment. A missing, `null`, object or array value, an empty string, or a value that is `.` or `..`, fails the run with a `data` error that names the resource, the placeholder and the URL of the parent's page. So does an integer beyond `Number.MAX_SAFE_INTEGER`, because parsing the JSON response already rounded it and the child would fetch another record's URL. Use a field the API sends as a string for such IDs.
+- `include` lists parent fields (`id`, `user.login`). Each one is added to every child record as `_<parent resource>_<field>`, after the child's `schema`. A field the parent lacks becomes `null`. If the child record already has that key, the run fails instead of overwriting it.
+- A parent can have a parent. Because `parent` is the resource itself, an unknown parent or a cycle cannot be written. TypeScript rejects a placeholder that is not a field of the parent's records, a placeholder in a resource with no `parent`, and a `parent` with no placeholder in the path. When the path is a plain `string`, `resource()` throws a `TypeError` for the same mistakes when it runs, and also for a `parent` that `rest().resource()` did not create.
+- The child fetches the parent's endpoint again, with the parent's `params`, `dataPath` and paginator but without the parent's cursor parameter. This costs one more pass over the parent's endpoint, and it lets every resource keep its own transaction and cursor. All requests of one `rest()` share one `requestsPerSecond` budget.
+- `rest({ concurrency: 8 })` fetches the children of up to 8 parents at once, which matters when each request waits on the network. Rows are still stored in parent order, so datatap holds the children of each parent in memory until the parents before it are done. The default is 1, which streams one parent's children at a time.
+- `tap.run(comments)` loads the child alone. The parent's endpoint is still fetched for the placeholders, and nothing is written to the parent's table.
 - A dependent resource reports no `estimatedTotal`, because the total of one parent's children is not the total of the resource.
 
 ## When a run fails
@@ -122,7 +142,7 @@ const github = restApi({
 import { RunError } from "datatap";
 
 try {
-  await pipeline.run(github, {
+  await tap.run([issues, pulls], {
     onProgress: (event) => {
       if (event.kind === "batch-loaded" && event.estimatedTotal !== undefined) {
         console.log(`${event.resource}: ${event.totalRows} of ~${event.estimatedTotal}`);
@@ -161,16 +181,19 @@ try {
 
 ## Guarantees and limits
 
-- **All or nothing per resource.** A resource's rows, schema changes and incremental value commit in one transaction. If a run fails, or is cancelled before the resource's commit, that resource's changes are rolled back and the next run starts from the last committed value. Resources that finished earlier in the run stay committed.
-- **No duplicates, no gaps** for records whose incremental `field` only grows. Records that sit exactly on the last loaded value are remembered, so an API that resends them on the next run (an inclusive `since=`) does not create duplicates.
+- **All or nothing per resource.** A resource's rows, schema changes and cursor value commit in one transaction. If a run fails, or is cancelled before the resource's commit, that resource's changes are rolled back and the next run starts from the last committed value. Resources that finished earlier in the run stay committed.
+- **No duplicates, no gaps** for records whose cursor `field` only grows. Records that sit exactly on the last loaded value are remembered, so an API that resends them on the next run (an inclusive `since=`) does not create duplicates.
 - **Bounded memory.** Records are pulled from `load` one batch at a time (`batchSize`, 1,000 by default), so a large source does not have to fit in memory.
 - **Long transactions.** A resource's transaction stays open while its data is extracted. On SQLite the transaction takes the file's write lock when the first batch is written, and holds it until the commit. A second run on the same file waits for the lock for up to `busyTimeoutMs` (5000 by default, set with `sqlite({ path, busyTimeoutMs })`), then fails with a `transient` error. `0` fails at once. The wait does not block your app's event loop. On Postgres it is one long transaction.
+- **State per table.** Each table keeps its own row in `_datatap_state`, and a run locks that row from its first write until its commit. Two runs that load different tables never touch each other's cursor. On Postgres they also never wait for each other. On SQLite the file's single write lock still makes the second writer wait.
 - **Deletes are not detected.** A record deleted at the source stays in your table with `append` and `merge`. Use `write: "replace"` or `fullRefresh` for sources where deletions matter.
 - **One resource at a time.** Resources in a run load one after another.
 - **Nested arrays stay JSON.** They are stored as `json` or `jsonb` columns, not as child tables.
-- **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite` stores timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order, and digits past microseconds are dropped. Postgres uses `timestamptz`.
+- **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite` stores timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order. Postgres uses `timestamptz`. Both keep microseconds and drop any digits past them.
+- **Timestamps run from year 1 to 9999.** A string or `Date` is a timestamp only if it names an instant before the year 10000 in UTC, with a year from 1 and a UTC offset up to ±15:59, the most Postgres accepts. Anything outside that range, such as `0000-01-01T00:00:00Z`, is stored unchanged as text, so no destination refuses it.
 - **Large integers on SQLite.** Integers above 2^53 are stored exactly. To read them exactly, turn on BigInt reads: `statement.setReadBigInts(true)` with `node:sqlite`, or `statement.safeIntegers()` with `better-sqlite3`. Otherwise the read throws or loses precision.
 - **Names before this release.** Earlier development builds dropped non-ASCII letters from table, column and primary key names (`café` became `caf`) and keyed cursors by resource name. Those names now keep their letters and cursors are keyed by table name, so data stored under an old name stays where it is, an old cursor is not read, and a `merge` table whose old key name changes fails until you drop it.
+- **State before this release.** Earlier development builds kept one `_datatap_state` row per pipeline, keyed by `pipeline_name`. This release keys it by `table_name` and cannot read the old table. Drop `_datatap_state` before the first run. Each resource then loads again from its `start`, so `append` tables get those records a second time.
 
 See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON and a local CSV file, and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
 

@@ -5,21 +5,19 @@ export interface TableStats {
   readonly maxCursor: string | number | null;
 }
 
-export interface Incremental {
-  readonly cursor: string | undefined;
-  readonly lastValue: string | number | undefined;
+export interface CursorState {
+  readonly field: string | undefined;
+  readonly value: string | number | undefined;
   readonly boundary: ReadonlyArray<string>;
 }
 
-interface StoredTable {
+interface TableState {
   readonly writeDisposition: string | undefined;
   readonly columns: ReadonlyArray<string>;
+  readonly cursor: CursorState | null;
 }
 
-export interface StoredState {
-  readonly tables: Readonly<Record<string, StoredTable>>;
-  readonly resources: Readonly<Record<string, Incremental | null>>;
-}
+export type StoredState = Readonly<Record<string, TableState>>;
 
 export interface Snapshot {
   readonly tables: Readonly<Record<string, TableStats | "missing">>;
@@ -65,9 +63,6 @@ const objects = (value: unknown, ...path: ReadonlyArray<string>): ReadonlyArray<
   return found.filter(isObject);
 };
 
-const entries = (value: unknown, ...path: ReadonlyArray<string>) =>
-  Object.entries(read(isObject, value, ...path) ?? {}).map(([key]) => key);
-
 const columnsOf = (table: unknown) =>
   objects(table, "columns").map((column) =>
     [
@@ -77,35 +72,25 @@ const columnsOf = (table: unknown) =>
     ].join(":"),
   );
 
-const incrementalOf = (state: unknown, name: string): Incremental | null => {
-  const incremental = read(isObject, state, "resources", name, "incremental");
+const cursorOf = (state: unknown): CursorState | null => {
+  const cursor = read(isObject, state, "cursor");
 
-  return incremental === undefined
+  return cursor === undefined
     ? null
     : {
-        cursor: read(isString, incremental, "cursor"),
-        lastValue:
-          read(isString, incremental, "lastValue") ?? read(isNumber, incremental, "lastValue"),
-        boundary: (read(Array.isArray, incremental, "boundary") ?? []).filter(isString),
+        field: read(isString, cursor, "field"),
+        value: read(isString, cursor, "value") ?? read(isNumber, cursor, "value"),
+        boundary: (read(Array.isArray, cursor, "boundary") ?? []).filter(isString),
       };
 };
 
-export const parseState = (json: string): StoredState => {
+export const parseState = (json: string): TableState => {
   const state: unknown = JSON.parse(json);
 
   return {
-    tables: Object.fromEntries(
-      entries(state, "tables").map((name) => [
-        name,
-        {
-          writeDisposition: read(isString, state, "tables", name, "writeDisposition"),
-          columns: columnsOf(read(isObject, state, "tables", name)),
-        },
-      ]),
-    ),
-    resources: Object.fromEntries(
-      entries(state, "resources").map((name) => [name, incrementalOf(state, name)]),
-    ),
+    writeDisposition: read(isString, state, "schema", "writeDisposition"),
+    columns: columnsOf(read(isObject, state, "schema")),
+    cursor: cursorOf(state),
   };
 };
 

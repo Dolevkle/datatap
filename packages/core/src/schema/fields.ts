@@ -21,15 +21,20 @@ const classifyString = (value: string): Field =>
     ? { kind: "value", type: "timestamp", value }
     : { kind: "value", type: "text", value };
 
+const bigintsAsText = (_key: string, nested: unknown) =>
+  Predicate.isBigInt(nested) ? nested.toString() : nested;
+
+const stringify = (value: unknown) => {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return JSON.stringify(value, bigintsAsText);
+  }
+};
+
 const toJson = (value: unknown): Field => {
   try {
-    return {
-      kind: "value",
-      type: "json",
-      value: JSON.stringify(value, (_key, nested: unknown) =>
-        Predicate.isBigInt(nested) ? nested.toString() : nested,
-      ),
-    };
+    return { kind: "value", type: "json", value: stringify(value) };
   } catch {
     return { kind: "unsupported", description: "a value that cannot be serialized to JSON" };
   }
@@ -46,7 +51,7 @@ const classifyNumber = (value: number): Field => {
 const classifyDate = (value: Date): Field =>
   Number.isNaN(value.getTime())
     ? { kind: "unsupported", description: "an invalid Date" }
-    : { kind: "value", type: "timestamp", value: value.toISOString() };
+    : classifyString(value.toISOString());
 
 const classify = (value: unknown): Field => {
   if (Predicate.isNullish(value)) {
@@ -86,22 +91,33 @@ export interface FlatField {
   readonly field: Field;
 }
 
-export function* flattenFields(
+export const flattenFields = (
   fields: Iterable<readonly [string, unknown]>,
-  prefix?: { readonly column: string; readonly source: string },
-  depth = 0,
-): Generator<FlatField> {
-  for (const [key, value] of fields) {
-    const column =
-      prefix === undefined ? normalizeIdentifier(key) : nestedIdentifier(prefix.column, key);
-    const source = prefix === undefined ? key : `${prefix.source}.${key}`;
-    const isNested =
-      Predicate.isObject(value) && !Predicate.isDate(value) && depth < MAX_NESTING_DEPTH;
+  normalize: (identifier: string) => string = normalizeIdentifier,
+): ReadonlyArray<FlatField> => {
+  const flat: Array<FlatField> = [];
 
-    if (isNested) {
-      yield* flattenFields(Object.entries(value), { column, source }, depth + 1);
-    } else {
-      yield { column, source, field: classify(value) };
+  const visit = (
+    entries: Iterable<readonly [string, unknown]>,
+    prefix: { readonly column: string; readonly source: string } | undefined,
+    depth: number,
+  ) => {
+    for (const [key, value] of entries) {
+      const column =
+        prefix === undefined ? normalize(key) : nestedIdentifier(prefix.column, key, normalize);
+      const source = prefix === undefined ? key : `${prefix.source}.${key}`;
+      const isNested =
+        Predicate.isObject(value) && !Predicate.isDate(value) && depth < MAX_NESTING_DEPTH;
+
+      if (isNested) {
+        visit(Object.entries(value), { column, source }, depth + 1);
+      } else {
+        flat.push({ column, source, field: classify(value) });
+      }
     }
-  }
-}
+  };
+
+  visit(fields, undefined, 0);
+
+  return flat;
+};

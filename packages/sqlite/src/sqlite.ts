@@ -18,14 +18,14 @@ type TransactionState = "idle" | "open" | "closed";
 
 const STATE_TABLE = quote("_datatap_state");
 
-const CREATE_STATE_TABLE = `CREATE TABLE IF NOT EXISTS ${STATE_TABLE} (pipeline_name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)`;
+const CREATE_STATE_TABLE = `CREATE TABLE IF NOT EXISTS ${STATE_TABLE} (table_name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)`;
 
 const STATE_TABLE_EXISTS =
   "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_datatap_state'";
 
-const READ_STATE = `SELECT state FROM ${STATE_TABLE} WHERE pipeline_name = ?`;
+const READ_STATE = `SELECT state FROM ${STATE_TABLE} WHERE table_name = ?`;
 
-const WRITE_STATE = `INSERT INTO ${STATE_TABLE} (pipeline_name, state, updated_at) VALUES (?, ?, ?) ON CONFLICT (pipeline_name) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`;
+const WRITE_STATE = `INSERT INTO ${STATE_TABLE} (table_name, state, updated_at) VALUES (?, ?, ?) ON CONFLICT (table_name) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`;
 
 const prepareWrite = (database: DatabaseSync, sql: string) => {
   const statement = database.prepare(sql);
@@ -38,13 +38,13 @@ export const session = (database: DatabaseSync, busyTimeoutMs: number) => {
   const exec = (sql: string) => attempt(() => database.exec(sql));
   const retryBusy = retryWhileBusy(busyTimeoutMs);
 
-  const readState = (pipeline: string) =>
+  const readState = (table: string) =>
     attempt(() => {
       if (database.prepare(STATE_TABLE_EXISTS).get() === undefined) {
         return undefined;
       }
 
-      const state = database.prepare(READ_STATE).get(pipeline)?.["state"];
+      const state = database.prepare(READ_STATE).get(table)?.["state"];
 
       return typeof state === "string" ? state : undefined;
     });
@@ -76,9 +76,7 @@ export const session = (database: DatabaseSync, busyTimeoutMs: number) => {
       Effect.andThen(opened, operation);
 
     return {
-      lockResource: () => opened,
-      lockState: () => opened,
-      readState: (pipeline) => inTransaction(readState(pipeline)),
+      claim: (table) => inTransaction(readState(table)),
       applySchemaChanges: (changes) =>
         inTransaction(
           Effect.forEach(
@@ -94,11 +92,11 @@ export const session = (database: DatabaseSync, busyTimeoutMs: number) => {
       truncate: (table) => inTransaction(exec(`DELETE FROM ${quote(table.name)}`)),
       insert: (table, rows) => inTransaction(writeRows(table, rows, "insert")),
       upsert: (table, rows) => inTransaction(writeRows(table, rows, "upsert")),
-      writeState: (pipeline, written) =>
+      writeState: (table, written) =>
         inTransaction(
           Effect.flatMap(DateTime.now, (now) =>
             attempt(() => {
-              prepareWrite(database, WRITE_STATE).run(pipeline, written, DateTime.formatIso(now));
+              prepareWrite(database, WRITE_STATE).run(table, written, DateTime.formatIso(now));
             }),
           ),
         ),
@@ -126,7 +124,7 @@ export const session = (database: DatabaseSync, busyTimeoutMs: number) => {
   };
 
   return {
-    readState: (pipeline: string) => retryBusy(readState(pipeline)),
+    readState: (table: string) => retryBusy(readState(table)),
     begin: Effect.sync(transaction),
   };
 };

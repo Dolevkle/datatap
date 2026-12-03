@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { Destination, ResourceScope, SchemaChange } from "../destination.ts";
+import type { Destination, SchemaChange } from "../destination.ts";
 import { memory } from "../memory.ts";
-import { createPipeline } from "../pipeline.ts";
-import { defineResource } from "../resource.ts";
+import { datatap } from "../datatap.ts";
+import { resource } from "../resource.ts";
 import { RunError } from "../run-error.ts";
 import type { ProgressEvent } from "./progress.ts";
 
 const recording = (inner: Destination) => {
-  const locks: Array<ResourceScope> = [];
+  const locks: Array<string> = [];
   const changes: Array<ReadonlyArray<SchemaChange>> = [];
   const destination: Destination = {
     name: inner.name,
@@ -22,9 +22,10 @@ const recording = (inner: Destination) => {
 
           return {
             ...transaction,
-            lockResource: async (scope, signal) => {
-              locks.push(scope);
-              await transaction.lockResource(scope, signal);
+            claim: async (table, signal) => {
+              locks.push(table);
+
+              return transaction.claim(table, signal);
             },
             applySchemaChanges: async (applied) => {
               changes.push(applied);
@@ -57,9 +58,8 @@ describe("loading a resource", () => {
     "fails the resource when it sets the estimated total to %s",
     async (count) => {
       const error = await failureOf(
-        createPipeline({ name: "estimate", destination: memory() }).run(
-          defineResource({
-            name: "rows",
+        datatap({ destination: memory() }).run(
+          resource("rows", {
             *load({ setEstimatedTotal }) {
               setEstimatedTotal(count);
               yield { id: 1 };
@@ -75,9 +75,8 @@ describe("loading a resource", () => {
   it("accepts an estimated total of zero", async () => {
     const events: Array<ProgressEvent> = [];
 
-    await createPipeline({ name: "estimate", destination: memory() }).run(
-      defineResource({
-        name: "rows",
+    await datatap({ destination: memory() }).run(
+      resource("rows", {
         *load({ setEstimatedTotal }) {
           setEstimatedTotal(0);
           yield { id: 1 };
@@ -95,22 +94,18 @@ describe("loading a resource", () => {
     );
   });
 
-  it("locks the resource's table in the pipeline and applies only non-empty schema changes", async () => {
+  it("claims the resource's table and applies only non-empty schema changes", async () => {
     const { destination, locks, changes } = recording(memory());
-    const pipeline = createPipeline({ name: "locks", destination });
-    const events = defineResource({
-      name: "events",
-      tableName: "event_log",
+    const tap = datatap({ destination });
+    const events = resource("events", {
+      table: "event_log",
       load: () => [{ id: 1 }],
     });
 
-    await pipeline.run(events);
-    await pipeline.run(events);
+    await tap.run(events);
+    await tap.run(events);
 
-    expect(locks).toStrictEqual([
-      { pipeline: "locks", resource: "event_log" },
-      { pipeline: "locks", resource: "event_log" },
-    ]);
+    expect(locks).toStrictEqual(["event_log", "event_log"]);
     expect(changes).toHaveLength(1);
   });
 
@@ -118,10 +113,9 @@ describe("loading a resource", () => {
     const { destination, changes } = recording(memory());
     const events: Array<ProgressEvent> = [];
 
-    const result = await createPipeline({ name: "skipped", destination }).run(
-      defineResource({
-        name: "rows",
-        incremental: { field: "at", start: 10 },
+    const result = await datatap({ destination }).run(
+      resource("rows", {
+        cursor: { field: "at", start: 10 },
         load: () => [{ at: 1 }, { at: 2 }],
       }),
       {

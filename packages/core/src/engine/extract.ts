@@ -59,15 +59,14 @@ export const admitBatch = Effect.fnUntraced(function* (
       });
     }
 
-    const record: DataRecord = new Map(Object.entries(item));
-    const admission = tracker?.admit(record) ?? { kind: "keep" };
+    const admission = tracker?.admit(item) ?? { kind: "keep" };
 
     if (admission.kind === "invalid") {
       return yield* new DataError({ resource: resource.name, message: admission.message });
     }
 
     if (admission.kind === "keep") {
-      admitted.push(record);
+      admitted.push(item);
     }
   }
 

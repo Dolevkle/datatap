@@ -5,7 +5,7 @@ import { authorize } from "./auth.ts";
 import { HttpError, RequestError, ResponseError } from "./errors.ts";
 import type { JsonValue } from "./json.ts";
 import { failureOfResponse, nextSlot, retryAfterMillis } from "./timing.ts";
-import type { ClientOptions } from "./types.ts";
+import type { RestOptions } from "./types.ts";
 
 export interface RestRequest {
   readonly url: URL;
@@ -39,6 +39,25 @@ const excerptOf = (response: Response) =>
     Effect.orElseSucceed(() => ""),
   );
 
+export const fetchProblem = (url: URL) => {
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return "is not an http or https URL";
+  }
+
+  return url.username === "" && url.password === ""
+    ? undefined
+    : "includes a user name or password, which fetch refuses";
+};
+
+export const redacted = (url: URL) => {
+  const shown = new URL(url);
+
+  shown.username = "";
+  shown.password = "";
+
+  return shown.href;
+};
+
 const isRetryable = (request: RestRequest) => (error: FetchError) =>
   !request.signal.aborted && isRetryableKind(error.kind);
 
@@ -46,7 +65,7 @@ export class RestClient extends Context.Service<
   RestClient,
   { readonly get: (request: RestRequest) => Effect.Effect<RestResponse, FetchError> }
 >()("@datatap/rest/RestClient") {
-  static readonly layer = (options: ClientOptions, nextAllowedAt: Ref.Ref<number>) =>
+  static readonly layer = (options: RestOptions, nextAllowedAt: Ref.Ref<number>) =>
     Layer.sync(RestClient, () => {
       const fetchImpl = options.fetch ?? globalThis.fetch;
       const origin = new URL(options.baseUrl).origin;
@@ -132,13 +151,24 @@ export class RestClient extends Context.Service<
             });
           }
 
+          const target = new URL(location, url);
+          const problem = fetchProblem(target);
+
+          if (problem !== undefined) {
+            return yield* new ResponseError({
+              url: href,
+              message: `GET ${url.href} returned ${response.status} with a Location that ${problem}: ${redacted(target)}`,
+              cause: undefined,
+            });
+          }
+
           yield* Effect.tryPromise(() => response.body?.cancel() ?? Promise.resolve()).pipe(
             Effect.ignore({
               log: "Warn",
               message: `Discarding the redirect body from ${url.href} failed`,
             }),
           );
-          url = new URL(location, url);
+          url = target;
           response = yield* send(url);
         }
 

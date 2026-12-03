@@ -2,14 +2,10 @@ import { Effect } from "effect";
 
 import { CancelledError } from "./run-error.ts";
 
-export const whenCancelled = (pipeline: string, signal: AbortSignal) =>
+export const whenCancelled = (signal: AbortSignal) =>
   Effect.callback<never, CancelledError>((resume) => {
     const abort = () => {
-      resume(
-        Effect.fail(
-          new CancelledError({ pipeline, message: `Pipeline "${pipeline}" was cancelled.` }),
-        ),
-      );
+      resume(Effect.fail(new CancelledError({ message: "The run was cancelled." })));
     };
 
     if (signal.aborted) {

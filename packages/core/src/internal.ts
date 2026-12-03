@@ -1,6 +1,6 @@
 import { Cause, Effect, Exit, Schema, Scope } from "effect";
 
-import type { Destination, ResourceScope, Row, SchemaChange } from "./destination.ts";
+import type { Destination, Row, SchemaChange } from "./destination.ts";
 import type { FailureClassification } from "./failure.ts";
 import type { TableSchema } from "./schema/types.ts";
 
@@ -18,20 +18,18 @@ export const attemptPromise = <A>(run: () => PromiseLike<A>) =>
 type Operation<A> = Effect.Effect<A, DriverError>;
 
 export interface EffectTransaction {
-  readonly lockResource: (scope: ResourceScope) => Operation<void>;
-  readonly lockState: (pipeline: string) => Operation<void>;
-  readonly readState: (pipeline: string) => Operation<string | undefined>;
+  readonly claim: (table: string) => Operation<string | undefined>;
   readonly applySchemaChanges: (changes: ReadonlyArray<SchemaChange>) => Operation<void>;
   readonly truncate: (table: TableSchema) => Operation<void>;
   readonly insert: (table: TableSchema, rows: ReadonlyArray<Row>) => Operation<void>;
   readonly upsert: (table: TableSchema, rows: ReadonlyArray<Row>) => Operation<void>;
-  readonly writeState: (pipeline: string, state: string) => Operation<void>;
+  readonly writeState: (table: string, state: string) => Operation<void>;
   readonly commit: Operation<void>;
   readonly rollback: Operation<void>;
 }
 
 export interface EffectConnection {
-  readonly readState: (pipeline: string) => Operation<string | undefined>;
+  readonly readState: (table: string) => Operation<string | undefined>;
   readonly begin: Operation<EffectTransaction>;
 }
 
@@ -71,22 +69,18 @@ export const fromEffect = (
     );
 
     return {
-      readState: (pipeline, signal) =>
-        untilAborted("to read state", connection.readState(pipeline), signal),
+      readState: (table, signal) =>
+        untilAborted("to read state", connection.readState(table), signal),
       begin: async () => {
         const transaction = await run(connection.begin);
 
         return {
-          lockResource: (resource, signal) =>
-            untilAborted("for a lock", transaction.lockResource(resource), signal),
-          lockState: (pipeline, signal) =>
-            untilAborted("for a lock", transaction.lockState(pipeline), signal),
-          readState: (pipeline) => run(transaction.readState(pipeline)),
+          claim: (table, signal) => untilAborted("for a lock", transaction.claim(table), signal),
           applySchemaChanges: (changes) => run(transaction.applySchemaChanges(changes)),
           truncate: (table) => run(transaction.truncate(table)),
           insert: (table, rows) => run(transaction.insert(table, rows)),
           upsert: (table, rows) => run(transaction.upsert(table, rows)),
-          writeState: (pipeline, state) => run(transaction.writeState(pipeline, state)),
+          writeState: (table, state) => run(transaction.writeState(table, state)),
           commit: (signal) =>
             untilAborted("to commit", transaction.commit, signal, { uninterruptible: true }),
           rollback: () => run(transaction.rollback),

@@ -4,8 +4,8 @@ import { Effect, Schema } from "effect";
 import type { Destination } from "./destination.ts";
 import { FailureKind, isRetryableKind } from "./failure.ts";
 import { memory } from "./memory.ts";
-import { createPipeline } from "./pipeline.ts";
-import { defineResource } from "./resource.ts";
+import { datatap } from "./datatap.ts";
+import { resource } from "./resource.ts";
 import { RunError } from "./run-error.ts";
 
 const Classification = Schema.Struct({
@@ -13,11 +13,11 @@ const Classification = Schema.Struct({
   hint: Schema.optionalKey(Schema.String),
 });
 
-const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+const rows = resource("rows", { load: () => [{ id: 1 }] });
 
 const failureOf = (destination: Destination) =>
   Effect.promise(() =>
-    createPipeline({ name: "classified", destination })
+    datatap({ destination })
       .run(rows)
       .then(
         () => undefined,

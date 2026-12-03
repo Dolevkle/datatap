@@ -21,10 +21,10 @@ describe("retryAfterMillis", () => {
 });
 
 describe("failureOfResponse", () => {
-  const credentials = "Check the credentials in client.auth.";
+  const credentials = "Check the credentials in the auth option of rest().";
   const scopes =
     "The credentials were accepted but lack access to this endpoint. Check their scopes.";
-  const rateLimit = "Lower client.requestsPerSecond, raise retry.maxRetries, or run less often.";
+  const rateLimit = "Lower requestsPerSecond, raise retry.maxRetries, or run less often.";
 
   it.each([
     [401, {}, "auth", credentials],

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { Row } from "../destination.ts";
 import { memory } from "../memory.ts";
-import { createPipeline } from "../pipeline.ts";
+import { datatap } from "../datatap.ts";
 import { RunError } from "../run-error.ts";
-import { defineResource } from "../resource.ts";
+import { resource } from "../resource.ts";
 
 const storedValues = (rows: ReadonlyArray<Row>) =>
   rows.flatMap(({ _datatap_load_id: _loadId, ...row }) =>
@@ -17,11 +17,11 @@ const outcomeTag = (error: unknown) => (error instanceof RunError ? "RunError" :
 
 const loadOne = async (record: Readonly<Record<string, string | number>>) => {
   const destination = memory();
-  const pipeline = createPipeline({ name: "collisions", destination });
-  const resource = defineResource({ name: "people", load: () => [record] });
+  const tap = datatap({ destination });
+  const people = resource("people", { load: () => [record] });
 
-  return pipeline
-    .run(resource)
+  return tap
+    .run(people)
     .then(
       () =>
         storedValues(destination.rows("people")).toSorted((left, right) =>
@@ -50,22 +50,20 @@ describe("column name collisions", () => {
 describe("merge after the primary key changes", () => {
   it("upserts by the declared composite key, or refuses, after primaryKey gains a column", async () => {
     const destination = memory();
-    const pipeline = createPipeline({ name: "collisions", destination });
-    const byId = defineResource({
-      name: "members",
+    const tap = datatap({ destination });
+    const byId = resource("members", {
       write: "merge",
       primaryKey: "id",
       load: () => [{ id: 1, org: "a", role: "admin" }],
     });
-    const byIdAndOrg = defineResource({
-      name: "members",
+    const byIdAndOrg = resource("members", {
       write: "merge",
       primaryKey: ["id", "org"],
       load: () => [{ id: 1, org: "b", role: "viewer" }],
     });
 
-    await pipeline.run(byId);
-    const outcome = await pipeline.run(byIdAndOrg).then(
+    await tap.run(byId);
+    const outcome = await tap.run(byIdAndOrg).then(
       () =>
         destination
           .rows("members")
