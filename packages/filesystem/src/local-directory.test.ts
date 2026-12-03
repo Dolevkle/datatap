@@ -50,6 +50,14 @@ describe("localDirectory", () => {
     ).rejects.toMatchObject({ _tag: "StateLocked", kind: "transient" });
   });
 
+  it("rejects a state lock it cannot create as that failure, not as a held lock", async () => {
+    const storage = localDirectory(freshDirectory());
+
+    await expect(
+      storage.write(`_datatap/${"p".repeat(250)}.json`, new Uint8Array([1]), { ifVersion: null }),
+    ).rejects.toMatchObject({ code: "ENAMETOOLONG" });
+  });
+
   it("rejects a read it cannot perform instead of reporting a missing object", async () => {
     const directory = freshDirectory();
     mkdirSync(join(directory, "folder"));

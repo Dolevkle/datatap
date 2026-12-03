@@ -92,7 +92,7 @@ const parquetValue = (table: TableSchema, column: ColumnSchema, value: Value) =>
 
   switch (column.type) {
     case "text":
-      return typeof value === "string" ? value : String(value);
+      return String(value);
     case "json":
       return typeof value === "string" ? decodeJson(table, column, value) : value;
     case "bigint":
