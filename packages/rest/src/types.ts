@@ -64,6 +64,10 @@ type ParentPath<Parent> = [Parent] extends [undefined] ? unknown : { readonly pa
 
 type Row<Item, Parent, Include extends ReadonlyArray<string>> = Item & Included<Parent, Include>;
 
+type RequestShape =
+  | { readonly method?: "GET" | undefined; readonly body?: undefined }
+  | { readonly method: "POST"; readonly body?: JsonObject | undefined };
+
 export type RestResourceOptions<
   Path extends string = string,
   Item extends object = JsonObject,
@@ -88,7 +92,8 @@ export type RestResourceOptions<
         readonly toParam?: ((value: CursorValue) => string) | undefined;
       }
     | undefined;
-} & Writes<Row<NoInfer<Item>, NoInfer<Parent>, NoInfer<Include>>> &
+} & RequestShape &
+  Writes<Row<NoInfer<Item>, NoInfer<Parent>, NoInfer<Include>>> &
   ParentPath<NoInfer<Parent>>;
 
 export interface RestSource {

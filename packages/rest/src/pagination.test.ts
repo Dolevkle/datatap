@@ -2,10 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { JsonValue } from "./json.ts";
 import { estimatedTotalOf, firstPage, nextLink, nextPage } from "./pagination.ts";
+import type { PageRequest } from "./request.ts";
 
 type Page = Parameters<typeof nextPage>[1];
 
 const base = new URL("https://api.example.com/items?sort=asc");
+
+const get = (url: URL): PageRequest => ({ method: "GET", url });
 
 const page = (options: {
   readonly url?: URL;
@@ -13,14 +16,14 @@ const page = (options: {
   readonly recordCount?: number;
   readonly link?: string;
 }): Page => ({
-  url: options.url ?? base,
+  request: get(options.url ?? base),
   headers: new Headers(options.link === undefined ? {} : { link: options.link }),
   body: options.body ?? [],
   recordCount: options.recordCount ?? 0,
 });
 
 const nextHref = (result: ReturnType<typeof nextPage>) =>
-  result.kind === "next" ? result.url.href : result.kind;
+  result.kind === "next" ? result.request.url.href : result.kind;
 
 describe("nextLink", () => {
   it("finds the rel=next target among several links", () => {
@@ -78,26 +81,28 @@ describe("nextLink", () => {
 
 describe("firstPage", () => {
   it("adds offset and limit parameters, keeping an offset already in the URL", () => {
-    expect(firstPage({ type: "offset", limit: 50 }, base).search).toBe(
+    expect(firstPage({ type: "offset", limit: 50 }, get(base)).url.search).toBe(
       "?sort=asc&offset=0&limit=50",
     );
     expect(
       firstPage(
         { type: "offset", limit: 10, offsetParam: "skip", limitParam: "take" },
-        new URL("https://api.example.com/items?skip=20"),
-      ).search,
+        get(new URL("https://api.example.com/items?skip=20")),
+      ).url.search,
     ).toBe("?skip=20&take=10");
   });
 
   it("starts page numbers at 1 or at the configured start", () => {
-    expect(firstPage({ type: "page-number" }, base).search).toBe("?sort=asc&page=1");
-    expect(firstPage({ type: "page-number", param: "p", start: 0 }, base).search).toBe(
+    expect(firstPage({ type: "page-number" }, get(base)).url.search).toBe("?sort=asc&page=1");
+    expect(firstPage({ type: "page-number", param: "p", start: 0 }, get(base)).url.search).toBe(
       "?sort=asc&p=0",
     );
   });
 
   it("leaves the URL alone for other paginators", () => {
-    expect(firstPage({ type: "cursor", path: "next", param: "c" }, base).href).toBe(base.href);
+    expect(firstPage({ type: "cursor", path: "next", param: "c" }, get(base)).url.href).toBe(
+      base.href,
+    );
   });
 });
 

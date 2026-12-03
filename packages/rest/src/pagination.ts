@@ -1,6 +1,8 @@
 import { fetchProblem, redacted } from "./client.ts";
 import { readPath } from "./json.ts";
 import type { JsonValue } from "./json.ts";
+import { integerParam, withParam, withUrl } from "./request.ts";
+import type { PageRequest } from "./request.ts";
 
 type NamedPaginator = "auto" | "single-page" | "link-header";
 
@@ -25,14 +27,14 @@ export type Paginate =
 export type Paginator = Exclude<Paginate, NamedPaginator> | { readonly type: NamedPaginator };
 
 interface Page {
-  readonly url: URL;
+  readonly request: PageRequest;
   readonly headers: Headers;
   readonly body: JsonValue;
   readonly recordCount: number;
 }
 
 type NextPage =
-  | { readonly kind: "next"; readonly url: URL }
+  | { readonly kind: "next"; readonly request: PageRequest }
   | { readonly kind: "done" }
   | { readonly kind: "invalid"; readonly message: string };
 
@@ -45,20 +47,6 @@ const LINK_VALUE = /<([^>]*)>((?:[^,"]|"(?:[^"\\]|\\.)*")*)/g;
 const LINK_PARAM = /;\s*([^\s=;"]+)\s*(?:=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;]*)))?/g;
 
 const QUOTED_PAIR = /\\(.)/g;
-
-const withParam = (url: URL, name: string, value: string | number) => {
-  const next = new URL(url);
-
-  next.searchParams.set(name, String(value));
-
-  return next;
-};
-
-const integerParam = (url: URL, name: string, fallback: number) => {
-  const value = Number(url.searchParams.get(name) ?? Number.NaN);
-
-  return Number.isSafeInteger(value) ? value : fallback;
-};
 
 const hasNextRelation = (params: string) => {
   for (const [, name = "", quoted, token] of params.matchAll(LINK_PARAM)) {
@@ -84,15 +72,15 @@ export const nextLink = (header: string | null) => {
 };
 
 const resolveLink = (link: string, page: Page): NextPage => {
-  if (!URL.canParse(link, page.url)) {
+  if (!URL.canParse(link, page.request.url)) {
     return { kind: "invalid", message: `The next-page link "${link}" is not a valid URL.` };
   }
 
-  const url = new URL(link, page.url);
+  const url = new URL(link, page.request.url);
   const problem = fetchProblem(url);
 
   return problem === undefined
-    ? { kind: "next", url }
+    ? { kind: "next", request: withUrl(page.request, url) }
     : { kind: "invalid", message: `The next-page link ${problem}: ${redacted(url)}` };
 };
 
@@ -114,7 +102,7 @@ const followCursor = (page: Page, path: string, param: string): NextPage => {
   }
 
   return typeof value === "string" || typeof value === "number"
-    ? { kind: "next", url: withParam(page.url, param, value) }
+    ? { kind: "next", request: withParam(page.request, param, value) }
     : { kind: "invalid", message: `The cursor at "${path}" is not a string or number.` };
 };
 
@@ -148,12 +136,12 @@ export const estimatedTotalOf = (paginator: Paginator, page: Page) => {
   return total !== undefined && Number.isSafeInteger(total) && total >= 0 ? total : undefined;
 };
 
-export const firstPage = (paginator: Paginator, url: URL) => {
+export const firstPage = (paginator: Paginator, request: PageRequest): PageRequest => {
   if (paginator.type === "offset") {
     const offsetParam = paginator.offsetParam ?? "offset";
 
     return withParam(
-      withParam(url, offsetParam, integerParam(url, offsetParam, 0)),
+      withParam(request, offsetParam, integerParam(request, offsetParam, 0)),
       paginator.limitParam ?? "limit",
       paginator.limit,
     );
@@ -162,12 +150,11 @@ export const firstPage = (paginator: Paginator, url: URL) => {
   if (paginator.type === "page-number") {
     const param = paginator.param ?? "page";
 
-    return withParam(url, param, integerParam(url, param, paginator.start ?? 1));
+    return withParam(request, param, integerParam(request, param, paginator.start ?? 1));
   }
 
-  return new URL(url);
+  return request;
 };
-
 export const nextPage = (paginator: Paginator, page: Page): NextPage => {
   switch (paginator.type) {
     case "auto": {
@@ -189,21 +176,25 @@ export const nextPage = (paginator: Paginator, page: Page): NextPage => {
     }
     case "offset": {
       const offsetParam = paginator.offsetParam ?? "offset";
-      const next = integerParam(page.url, offsetParam, 0) + paginator.limit;
+      const next = integerParam(page.request, offsetParam, 0) + paginator.limit;
       const total = totalAt(page, paginator.totalPath);
       const exhausted =
         page.recordCount < paginator.limit || (total !== undefined && next >= total);
 
-      return exhausted ? DONE : { kind: "next", url: withParam(page.url, offsetParam, next) };
+      return exhausted
+        ? DONE
+        : { kind: "next", request: withParam(page.request, offsetParam, next) };
     }
     case "page-number": {
       const param = paginator.param ?? "page";
-      const current = integerParam(page.url, param, paginator.start ?? 1);
+      const current = integerParam(page.request, param, paginator.start ?? 1);
       const totalPages = totalAt(page, paginator.totalPagesPath);
       const exhausted =
         page.recordCount === 0 || (totalPages !== undefined && current >= totalPages);
 
-      return exhausted ? DONE : { kind: "next", url: withParam(page.url, param, current + 1) };
+      return exhausted
+        ? DONE
+        : { kind: "next", request: withParam(page.request, param, current + 1) };
     }
   }
 };

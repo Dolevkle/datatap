@@ -8,11 +8,11 @@ export interface JsonObject {
 
 export type RestRecord = object;
 
-export type Selection =
+type Selection =
   | { readonly kind: "records"; readonly records: ReadonlyArray<JsonObject> }
   | { readonly kind: "invalid"; readonly message: string };
 
-const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>
+export const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>
   Predicate.isObject(value) && !Array.isArray(value);
 
 const isJsonArray = (value: JsonValue | undefined): value is ReadonlyArray<JsonValue> =>

@@ -134,6 +134,36 @@ await tap.run([issues, comments]);
 - `tap.run(comments)` loads the child alone. The parent's endpoint is still fetched for the placeholders, and nothing is written to the parent's table.
 - A dependent resource reports no `estimatedTotal`, because the total of one parent's children is not the total of the resource.
 
+### POST endpoints
+
+Some APIs read through a POST, such as Notion's `POST /databases/{id}/query`, HubSpot's `POST /crm/v3/objects/contacts/search` and Elasticsearch's `_search`. Set `method: "POST"` and put the query in `body`:
+
+```ts
+const notion = rest({
+  baseUrl: "https://api.notion.com/v1",
+  auth: bearer(process.env.NOTION_TOKEN),
+  headers: { "notion-version": "2022-06-28" },
+});
+
+const pages = notion.resource("pages", {
+  path: `databases/${databaseId}/query`,
+  method: "POST",
+  body: { filter: { property: "Status", status: { equals: "Done" } } },
+  paginate: { type: "cursor", path: "next_cursor", param: "start_cursor" },
+  dataPath: "results",
+});
+```
+
+- `body` is a JSON object, sent as `JSON.stringify(body)` with `content-type: application/json`. Without a `body`, a POST sends `{}`. `resource()` copies the body, so changing your object later changes nothing.
+- On a POST resource, the paginator's parameters go into the body as top-level keys: `param` of a `cursor` or `page-number` paginator, and `offsetParam` and `limitParam` of an `offset` paginator. So do the `cursor.param` of an incremental resource, and its value. `params` always stays in the query string. A cursor from the response keeps its type, so a numeric cursor is sent as a number, and `page` and `offset` are numbers.
+- A number, or a numeric string, that you put in `body` under an offset or page-number parameter is where paging starts, as it is for a query parameter on a GET.
+- `next-url`, `link-header` and `auto` send the next request as a POST of the same body to the new URL.
+- A redirect follows `fetch`: 301, 302 and 303 turn a POST into a GET with no body and no `content-type`, and 307 and 308 send the method and body again.
+- A POST is retried like a GET, because these are read queries. Do not use `method: "POST"` for an endpoint that changes data.
+- A paginator that asks for the same method, URL and body twice fails the run with a `data` error, so a cursor that only changes inside the body is not mistaken for a loop, and a body that repeats is.
+- `resource()` throws a `TypeError` for a `method` other than `"GET"` and `"POST"`, for a `body` without `method: "POST"`, and for a `body` that is not a plain object of JSON values (an array, a `Map`, a `Date`, `undefined` or `NaN` anywhere inside it, a circular reference). TypeScript rejects the same mistakes.
+- Error messages name the method of the request: `POST https://... returned 500 ...`.
+
 ## When a run fails
 
 `run` rejects with a `RunError`. It says what went wrong, whether a later run can succeed, and what already loaded:

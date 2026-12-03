@@ -23,6 +23,7 @@ export interface ResourcePlan {
   readonly params: Readonly<Record<string, string | number | boolean>>;
   readonly headers: Readonly<Record<string, string>>;
   readonly dataPath: string | undefined;
+  readonly postBody: JsonObject | undefined;
   readonly paginator: Paginator;
   readonly cursor: CursorParam | undefined;
   readonly validate:

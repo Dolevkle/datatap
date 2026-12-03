@@ -1,10 +1,11 @@
 import { resource as coreResource } from "@datatap/core";
 import type { CursorValue, FieldPath, Resource, Writes } from "@datatap/core";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import { Effect, Predicate, Ref, Stream } from "effect";
+import { Effect, Option, Predicate, Ref, Schema, Stream } from "effect";
 
 import { fetchProblem, redacted, RestClient } from "./client.ts";
 import { ResponseError } from "./errors.ts";
+import { isJsonObject } from "./json.ts";
 import type { JsonObject, RestRecord } from "./json.ts";
 import { loadPages } from "./load.ts";
 import type { Paginate, Paginator } from "./pagination.ts";
@@ -26,6 +27,8 @@ interface AnyResourceOptions {
   readonly params?: Readonly<Record<string, string | number | boolean>> | undefined;
   readonly headers?: Readonly<Record<string, string>> | undefined;
   readonly dataPath?: string | undefined;
+  readonly method?: string | undefined;
+  readonly body?: unknown;
   readonly paginate?: Paginate | undefined;
   readonly schema?: StandardSchemaV1<unknown, object> | undefined;
   readonly filter?: ((record: RestRecord) => boolean) | undefined;
@@ -162,6 +165,38 @@ const parentLinkOf = (
   return { plan, include };
 };
 
+const JsonText = Schema.fromJsonString(Schema.Json);
+
+const postBodyOf = (name: string, { method, body }: AnyResourceOptions): JsonObject | undefined => {
+  if (method !== undefined && method !== "GET" && method !== "POST") {
+    throw new TypeError(
+      `Resource "${name}" has method ${JSON.stringify(method)}, but only "GET" and "POST" are supported.`,
+    );
+  }
+
+  if (method !== "POST") {
+    if (body !== undefined) {
+      throw new TypeError(`Resource "${name}" has a body but its method is not "POST".`);
+    }
+
+    return undefined;
+  }
+
+  if (body === undefined) {
+    return {};
+  }
+
+  const snapshot = Schema.encodeUnknownOption(JsonText)(body).pipe(
+    Option.flatMap(Schema.decodeUnknownOption(JsonText)),
+  );
+
+  if (Option.isNone(snapshot) || !isJsonObject(snapshot.value)) {
+    throw new TypeError(`Resource "${name}" has a body that is not a plain object of JSON values.`);
+  }
+
+  return snapshot.value;
+};
+
 const writesOf = ({ write, primaryKey }: AnyResourceOptions): Writes =>
   write === "merge" ? { write, primaryKey: primaryKey ?? [] } : { write, primaryKey };
 
@@ -190,6 +225,7 @@ export const rest = (options: RestOptions): RestSource => {
       params: resourceOptions.params ?? {},
       headers: { ...options.headers, ...resourceOptions.headers },
       dataPath: resourceOptions.dataPath,
+      postBody: postBodyOf(name, resourceOptions),
       paginator: toPaginator(resourceOptions.paginate ?? options.paginate ?? "auto"),
       cursor: cursor === undefined ? undefined : { param: cursor.param, toParam: cursor.toParam },
       validate: schema === undefined ? undefined : validatorFor(name, schema),
