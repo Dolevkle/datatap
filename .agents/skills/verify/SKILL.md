@@ -21,7 +21,7 @@ Paths below are relative to the repo root. Run everything from the repo root.
 | `.agents/skills/verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
 | `.agents/skills/verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
 | `.agents/skills/verify/scripts/floci.sh`     | Starts, prints the URL of and removes a disposable `floci/floci:2.6.0` S3 emulator named `datatap-verify-floci` on a random localhost port.                                                                                                   |
-| `verify/filesystem.ts`, `verify/filesystem.checks.ts` | The files destination: `--filesystem DIR` (`localDirectory`) or `--s3 URL --bucket NAME` (`s3()` on Floci), both JSON Lines. The snapshot reads the state object's manifest and the files it lists, and lists every data file that the manifest does not (`strays`). |
+| `verify/filesystem.ts`, `verify/filesystem.checks.ts` | The files destination: `--filesystem DIR` (`localDirectory`) or `--s3 URL --bucket NAME` (`s3()` on Floci, or on real S3 with `--s3 aws`), both JSON Lines. The snapshot reads the state object's manifest and the files it lists, and lists every data file that the manifest does not (`strays`). |
 
 The pipeline is named `verify` and has two resources from source `shop`:
 
@@ -69,7 +69,10 @@ All journeys, one command per destination:
 .agents/skills/verify/scripts/journeys.sh --postgres "$(.agents/skills/verify/scripts/postgres.sh url)"
 .agents/skills/verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files"
 .agents/skills/verify/scripts/journeys.sh --s3 "$(.agents/skills/verify/scripts/floci.sh up)"
+AWS_PROFILE=<profile> .agents/skills/verify/scripts/journeys.sh --s3 aws   # real S3: default credential chain and region
 ```
+
+`--s3 aws` creates real buckets named `datatap-verify-<run>-<journey>` (listed in the evidence folder's `buckets.txt`) and does not delete them: empty and delete each one when the run is done. A run costs cents.
 
 The files destinations run `crash`, `incremental`, `failure`, `schema`, `overlap-concurrent`, `cancel` and `destination-failure`; the other journeys need a database lock or `merge`. Each journey gets its own folder (`--filesystem`) or its own bucket (`--s3`, made with `node verify/pipeline.ts create-bucket --s3 URL --bucket NAME`). In `overlap-concurrent`, the losing run exits 1 as `transient` (a state conflict or a held local lock) after it removed its files. `destination-failure` holds the local state lock file (`locked`), or points at a missing bucket (`no-bucket`) and a closed port (`unreachable`) on S3.
 

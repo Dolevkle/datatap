@@ -90,8 +90,9 @@ use_database() {
     fi
     target="--filesystem $directory"
   elif [ -n "$s3_endpoint" ]; then
-    bucket="verify-$(date +%s)-$$-$1"
+    bucket="datatap-verify-$(echo "${schema_prefix#verify_}" | tr _ -)-$1"
     node "$harness" create-bucket --s3 "$s3_endpoint" --bucket "$bucket" >/dev/null
+    echo "$bucket" >>"$evidence/buckets.txt"
     target="--s3 $s3_endpoint --bucket $bucket"
   else
     target="--postgres $postgres_url --schema ${schema_prefix}_$(echo "$1" | tr - _)"

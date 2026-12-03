@@ -1,4 +1,10 @@
-import { CreateBucketCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import {
+  BucketLocationConstraint,
+  CreateBucketCommand,
+  ListObjectsV2Command,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import type { CreateBucketCommandInput } from "@aws-sdk/client-s3";
 import { filesystem, localDirectory } from "datatap/filesystem";
 import type { Storage } from "datatap/filesystem";
 import { s3 } from "datatap/filesystem/s3";
@@ -38,14 +44,18 @@ export const filesystemTarget = (options: TargetOptions): FilesystemTarget | und
   return { kind: "s3", endpoint: options.s3, bucket: options.bucket };
 };
 
+const REAL_AWS = "aws";
+
 const s3Client = (endpoint: string) =>
-  new S3Client({
-    endpoint,
-    region: "us-east-1",
-    forcePathStyle: true,
-    credentials: { accessKeyId: "verify", secretAccessKey: "verify" },
-    maxAttempts: 1,
-  });
+  endpoint === REAL_AWS
+    ? new S3Client({ maxAttempts: 1 })
+    : new S3Client({
+        endpoint,
+        region: "us-east-1",
+        forcePathStyle: true,
+        credentials: { accessKeyId: "verify", secretAccessKey: "verify" },
+        maxAttempts: 1,
+      });
 
 const storageOf = (target: FilesystemTarget): Storage =>
   target.kind === "local"
@@ -64,7 +74,16 @@ export const createBucket = async (options: TargetOptions) => {
     return;
   }
 
-  await s3Client(target.endpoint).send(new CreateBucketCommand({ Bucket: target.bucket }));
+  const client = s3Client(target.endpoint);
+  const region = await client.config.region();
+  const input: CreateBucketCommandInput = { Bucket: target.bucket };
+  const constraint = Object.values(BucketLocationConstraint).find((known) => known === region);
+
+  if (constraint !== undefined) {
+    input.CreateBucketConfiguration = { LocationConstraint: constraint };
+  }
+
+  await client.send(new CreateBucketCommand(input));
   console.log(`created bucket ${target.bucket}`);
 };
 
