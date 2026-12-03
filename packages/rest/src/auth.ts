@@ -6,7 +6,18 @@ export type Auth =
       readonly value: string;
       readonly location?: "header" | "query" | undefined;
     }
-  | { readonly type: "basic"; readonly username: string; readonly password: string };
+  | { readonly type: "basic"; readonly username: string; readonly password: string }
+  | {
+      readonly type: "oauth2-client-credentials";
+      readonly tokenUrl: string;
+      readonly clientId: string;
+      readonly clientSecret: string;
+      readonly scope?: string | undefined;
+      readonly params?: Readonly<Record<string, string>> | undefined;
+      readonly credentials?: "basic" | "body" | undefined;
+    };
+
+type RequestAuth = Exclude<Auth, { readonly type: "oauth2-client-credentials" }>;
 
 export const bearer = (token: string | undefined): Auth | undefined =>
   token === undefined || token === "" ? undefined : { type: "bearer", token };
@@ -23,18 +34,22 @@ export const apiKey = (
   location: "header" | "query" = "header",
 ): Auth => ({ type: "api-key", name, value, location });
 
+export const oauth2ClientCredentials = (
+  options: Omit<Extract<Auth, { readonly type: "oauth2-client-credentials" }>, "type">,
+): Auth => ({ type: "oauth2-client-credentials", ...options });
+
 const encodeBase64 = (text: string) =>
   btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCodePoint(byte)).join(""));
 
 const CREDENTIAL_HEADERS = ["authorization", "cookie", "proxy-authorization"];
 
-const credentialHeadersOf = (auth: Auth | undefined) =>
+const credentialHeadersOf = (auth: RequestAuth | undefined) =>
   auth?.type === "api-key" && auth.location !== "query"
     ? [...CREDENTIAL_HEADERS, auth.name]
     : CREDENTIAL_HEADERS;
 
 export const authorize = (
-  auth: Auth | undefined,
+  auth: RequestAuth | undefined,
   origin: string,
   url: URL,
   configuredHeaders: Headers,

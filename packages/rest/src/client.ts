@@ -4,9 +4,13 @@ import { Clock, Context, Duration, Effect, Layer, Predicate, Ref, Schedule, Sche
 import { authorize } from "./auth.ts";
 import { HttpError, RequestError, ResponseError } from "./errors.ts";
 import type { JsonValue } from "./json.ts";
+import { TokenResponse, tokenFailureOf, tokenRequestOf } from "./oauth2.ts";
+import type { ClientCredentials } from "./oauth2.ts";
 import { followRedirect } from "./request.ts";
 import type { PageRequest } from "./request.ts";
 import { failureOfResponse, nextSlot, retryAfterMillis } from "./timing.ts";
+import { accessToken, discardToken } from "./token-cache.ts";
+import type { TokenCache } from "./token-cache.ts";
 import type { RestOptions } from "./types.ts";
 
 export interface RestRequest {
@@ -41,6 +45,14 @@ const excerptOf = (response: Response) =>
     Effect.orElseSucceed(() => ""),
   );
 
+const discardBody = (response: Response, url: URL | string) =>
+  Effect.tryPromise(() => response.body?.cancel() ?? Promise.resolve()).pipe(
+    Effect.ignore({
+      log: "Warn",
+      message: `Discarding the response body from ${String(url)} failed`,
+    }),
+  );
+
 export const fetchProblem = (url: URL) => {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return "is not an http or https URL";
@@ -67,7 +79,11 @@ export class RestClient extends Context.Service<
   RestClient,
   { readonly get: (request: RestRequest) => Effect.Effect<RestResponse, FetchError> }
 >()("@datatap/rest/RestClient") {
-  static readonly layer = (options: RestOptions, nextAllowedAt: Ref.Ref<number>) =>
+  static readonly layer = (
+    options: RestOptions,
+    nextAllowedAt: Ref.Ref<number>,
+    tokens: TokenCache,
+  ) =>
     Layer.sync(RestClient, () => {
       const fetchImpl = options.fetch ?? globalThis.fetch;
       const origin = new URL(options.baseUrl).origin;
@@ -107,20 +123,104 @@ export class RestClient extends Context.Service<
         }),
       );
 
+      const grantOf = Effect.fnUntraced(function* (auth: ClientCredentials, signal: AbortSignal) {
+        const url = auth.tokenUrl;
+        const { headers, body } = tokenRequestOf(auth);
+        const response = yield* Effect.tryPromise({
+          try: (interrupt) =>
+            fetchImpl(url, {
+              method: "POST",
+              headers,
+              body,
+              redirect: "manual",
+              signal: AbortSignal.any([interrupt, signal]),
+            }),
+          catch: (cause) =>
+            new RequestError({
+              url,
+              message: `POST ${url} failed: ${describe(cause)}`,
+              cause,
+            }),
+        });
+
+        if (response.status >= 300 && response.status < 400) {
+          yield* discardBody(response, url);
+
+          return yield* new ResponseError({
+            url,
+            message: `POST ${url} returned ${response.status}, but a token endpoint must not redirect.`,
+            cause: undefined,
+          });
+        }
+
+        if (!response.ok) {
+          const now = yield* Clock.currentTimeMillis;
+
+          yield* discardBody(response, url);
+
+          return yield* new HttpError({
+            url,
+            status: response.status,
+            message: `POST ${url} returned ${response.status} ${response.statusText}`,
+            retryAfterMs: retryAfterMillis(response.headers.get("retry-after"), now),
+            ...tokenFailureOf(response.status, response.headers),
+          });
+        }
+
+        const text = yield* Effect.tryPromise({
+          try: () => response.text(),
+          catch: (cause) =>
+            new RequestError({
+              url,
+              message: `POST ${url} failed while reading the body: ${describe(cause)}`,
+              cause,
+            }),
+        });
+        const token = yield* Schema.decodeEffect(TokenResponse)(text).pipe(
+          Effect.mapError(
+            () =>
+              new ResponseError({
+                url,
+                message: `POST ${url} did not return a JSON object with an access_token of visible ASCII characters and an optional non-negative expires_in.`,
+                cause: undefined,
+              }),
+          ),
+        );
+
+        return { token: token.access_token, expiresIn: token.expires_in };
+      });
+
+      const credentialsFor = Effect.fnUntraced(function* (url: URL, signal: AbortSignal) {
+        const { auth } = options;
+
+        if (auth?.type !== "oauth2-client-credentials") {
+          return { auth, token: undefined };
+        }
+
+        if (url.origin !== origin) {
+          return { auth: undefined, token: undefined };
+        }
+
+        const token = yield* accessToken(tokens, grantOf(auth, signal));
+
+        return { auth: { type: "bearer", token } as const, token };
+      });
+
       const attempt = Effect.fnUntraced(function* (request: RestRequest) {
         const first = request.request;
         const href = first.url.href;
 
-        const send = Effect.fnUntraced(function* (current: PageRequest) {
+        const sendOnce = Effect.fnUntraced(function* (current: PageRequest) {
           yield* throttle();
 
-          const target = authorize(options.auth, origin, current.url, request.headers);
+          const credentials = yield* credentialsFor(current.url, request.signal);
+          const target = authorize(credentials.auth, origin, current.url, request.headers);
 
           if (current.method === "POST") {
             target.headers.set("content-type", "application/json");
           }
 
-          return yield* Effect.tryPromise({
+          const response = yield* Effect.tryPromise({
             try: (interrupt) =>
               fetchImpl(target.url, {
                 method: current.method,
@@ -136,6 +236,21 @@ export class RestClient extends Context.Service<
                 cause,
               }),
           });
+
+          return { response, token: credentials.token };
+        });
+
+        const send = Effect.fnUntraced(function* (current: PageRequest) {
+          const sent = yield* sendOnce(current);
+
+          if (sent.response.status !== 401 || sent.token === undefined) {
+            return sent.response;
+          }
+
+          yield* discardBody(sent.response, current.url);
+          yield* discardToken(tokens, sent.token);
+
+          return (yield* sendOnce(current)).response;
         });
 
         let current = first;
@@ -171,12 +286,7 @@ export class RestClient extends Context.Service<
             });
           }
 
-          yield* Effect.tryPromise(() => response.body?.cancel() ?? Promise.resolve()).pipe(
-            Effect.ignore({
-              log: "Warn",
-              message: `Discarding the redirect body from ${current.url.href} failed`,
-            }),
-          );
+          yield* discardBody(response, current.url.href);
           current = followRedirect(current, response.status, target);
           response = yield* send(current);
         }

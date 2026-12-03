@@ -1,4 +1,4 @@
-export { apiKey, basic, bearer } from "./auth.ts";
+export { apiKey, basic, bearer, oauth2ClientCredentials } from "./auth.ts";
 export type { Auth } from "./auth.ts";
 export { HttpError, PaginationError, RequestError, ResponseError } from "./errors.ts";
 export type { RestError } from "./errors.ts";

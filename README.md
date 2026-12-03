@@ -81,7 +81,7 @@ await tap.run([issues, pulls], {
 
 The first run creates an `issues` table with columns inferred from the data. Each later run fetches only records whose `updated_at` is newer than the last one loaded, upserts them by `id`, and adds columns for any new fields. Rows, schema and the cursor value are committed together, so a failed run changes nothing. Pass `{ fullRefresh: true }` to `run` to reload everything from `start`.
 
-`bearer(token)` sends no `Authorization` header when the token is `undefined` or empty, so the same program runs with and without credentials. `basic(username, password)` and `apiKey(name, value, location)` build the other kinds of auth.
+`bearer(token)` sends no `Authorization` header when the token is `undefined` or empty, so the same program runs with and without credentials. `basic(username, password)`, `apiKey(name, value, location)` and `oauth2ClientCredentials(options)` build the other kinds of auth.
 
 | Option on a resource        | Meaning                                                                        |
 | --------------------------- | ------------------------------------------------------------------------------ |
@@ -90,6 +90,34 @@ The first run creates an `issues` table with columns inferred from the data. Eac
 | `write: "merge"`            | Insert new records and update existing ones by `primaryKey`.                   |
 | `cursor: { field, start }`  | Load only records whose `field` grew since the last run, beginning at `start`. |
 | `table`                     | Store in this table instead of one named after the resource.                   |
+
+### OAuth2 client credentials
+
+For an API that hands out short-lived access tokens, pass `oauth2ClientCredentials` as the `auth`. datatap fetches a token, sends it as `Authorization: Bearer ...`, keeps it, and fetches a new one when it is about to expire or the API rejects it:
+
+```ts
+import { oauth2ClientCredentials, rest } from "datatap/rest";
+
+const api = rest({
+  baseUrl: "https://api.example.com/v2",
+  auth: oauth2ClientCredentials({
+    tokenUrl: "https://auth.example.com/oauth/token",
+    clientId: process.env.CLIENT_ID,
+    clientSecret: process.env.CLIENT_SECRET,
+    scope: "read:orders",
+    params: { audience: "https://api.example.com/" },
+  }),
+});
+```
+
+- The token request is a `POST` to `tokenUrl` with `content-type: application/x-www-form-urlencoded` and a form of `grant_type=client_credentials`, plus `scope` when you set it and every entry of `params` (such as Auth0's `audience`). `params` cannot set `grant_type`, `scope`, `client_id` or `client_secret`.
+- `credentials: "basic"` (the default, RFC 6749 section 2.3.1) sends `Authorization: Basic ...` with the form-encoded client ID and secret. `credentials: "body"` puts `client_id` and `client_secret` in the form instead, which some providers require.
+- The response must be JSON with an `access_token` of visible ASCII characters and, optionally, an `expires_in` in seconds, as a number or a numeric string. Anything else fails the run with a `data` error. Error messages never contain the client secret or a token, and an error body from the token endpoint is not quoted.
+- One `rest()` client keeps one token for all its resources and all its runs. Concurrent requests share one fetch. A token counts as expired a minute before `expires_in` runs out, or halfway through a shorter lifetime. Without `expires_in` the token is kept until the API answers 401.
+- When the API answers 401 to a request that carried the token, datatap drops that token, fetches a new one and sends the request once more. A second 401 fails the run as an `auth` error. This resend does not count toward `retry.maxRetries`.
+- The token goes only to requests to the `baseUrl` origin. A redirect or next link to another origin never carries it, and a 401 from another origin does not touch the token.
+- A token endpoint that answers 400 or 401 fails the run as an `auth` error that names `clientId`, `clientSecret` and `scope`. A 429, 408 or 5xx answer or a network failure is retried like an API request, and a redirect is an error. Token requests are not counted against `requestsPerSecond`.
+- `rest()` throws a `TypeError` when `tokenUrl` is not an `http` or `https` URL without a user name or password, when `clientId` or `clientSecret` is empty, when `credentials` is not `"basic"` or `"body"`, or when `params` sets a reserved field.
 
 ### Typed records
 
