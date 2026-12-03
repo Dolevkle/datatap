@@ -104,7 +104,7 @@ const lake = filesystem({
 });
 ```
 
-`s3()` needs `@aws-sdk/client-s3`, which you install only if you write to S3. Credentials, region and endpoint come from the `S3Client` you pass, or from the AWS SDK's default chain (environment, profile, SSO, IAM role) when you pass none. Set `endpoint` and `forcePathStyle` on the client for Cloudflare R2, MinIO and other S3-compatible services.
+`s3()` needs `@aws-sdk/client-s3` 3.700.0 or later (the first version with conditional writes), which you install only if you write to S3. Credentials, region and endpoint come from the `S3Client` you pass, or from the AWS SDK's default chain (environment, profile, SSO, IAM role) when you pass none. Set `endpoint` and `forcePathStyle` on the client for Cloudflare R2, MinIO and other S3-compatible services.
 
 Each run writes `<table>/<loadId>-<random>.parquet` files and updates one state object, `_datatap/<pipeline>.json`, which lists the committed files of every table. Query the files with DuckDB, Polars or Spark. Pick `datatap/sqlite` or `datatap/postgres` instead when you need `merge` or want to query tables with SQL directly.
 

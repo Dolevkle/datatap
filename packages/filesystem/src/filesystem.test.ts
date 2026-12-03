@@ -35,6 +35,14 @@ const notes: TableSchema = {
 
 const storage = () => localDirectory(directory);
 
+const fileKey = (table: string, format: FileFormat) =>
+  new RegExp(`^${table}/[^/]+-[0-9a-z]{6}\\.${format}$`);
+
+const filesOnDisk = (table: string) =>
+  readdirSync(join(directory, table))
+    .map((name) => `${table}/${name}`)
+    .toSorted();
+
 const failingAfterStateWrite = (inner: Storage): Storage => ({
   read: (key) => inner.read(key),
   upload: (key) => inner.upload(key),
@@ -158,8 +166,22 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     await pipeline.run(rows);
     await pipeline.run(rows);
 
-    expect((await manifestOf(storage(), "log"))?.files["rows"]).toHaveLength(2);
-    expect(await readTable(storage(), "log", "rows", format)).toHaveLength(2);
+    const manifest = await manifestOf(storage(), "log");
+
+    expect({
+      files: manifest?.files,
+      onDisk: filesOnDisk("rows"),
+      rows: await readTable(storage(), "log", "rows", format),
+    }).toStrictEqual({
+      files: {
+        rows: [
+          expect.stringMatching(fileKey("rows", format)),
+          expect.stringMatching(fileKey("rows", format)),
+        ],
+      },
+      onDisk: manifest?.files["rows"]?.toSorted(),
+      rows: [{ id: 1 }, { id: 1 }],
+    });
   });
 
   it("replaces the rows of a replace resource and deletes the old files", async () => {
@@ -178,10 +200,17 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     await pipeline.run(plans);
     await pipeline.run(plans);
 
-    expect(await readTable(storage(), "plans", "plans", format)).toStrictEqual([
-      { id: 2, tier: "pro" },
-    ]);
-    expect(readdirSync(join(directory, "plans"))).toHaveLength(1);
+    const manifest = await manifestOf(storage(), "plans");
+
+    expect({
+      files: manifest?.files,
+      onDisk: filesOnDisk("plans"),
+      rows: await readTable(storage(), "plans", "plans", format),
+    }).toStrictEqual({
+      files: { plans: [expect.stringMatching(fileKey("plans", format))] },
+      onDisk: manifest?.files["plans"],
+      rows: [{ id: 2, tier: "pro" }],
+    });
   });
 
   it("keeps every batch when a later batch adds a column", async () => {
@@ -231,9 +260,11 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
       _tag: "RunError",
       cause: { _tag: "ExtractError" },
     });
-    expect(existsSync(join(directory, "broken"))).toBe(false);
-    expect(await manifestOf(storage(), "broken")).toBeUndefined();
-    expect(readdirSync(join(directory, "_datatap", "tmp"))).toStrictEqual([]);
+    expect({
+      tableFolder: existsSync(join(directory, "broken")),
+      manifest: await manifestOf(storage(), "broken"),
+      tmp: readdirSync(join(directory, "_datatap", "tmp")),
+    }).toStrictEqual({ tableFolder: false, manifest: undefined, tmp: [] });
   });
 
   it("refuses merge resources with a hint", async () => {
@@ -275,8 +306,17 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     });
     await connection.close();
 
-    expect(await readTable(storage(), "race", "notes", format)).toStrictEqual([{ id: 2 }]);
-    expect(readdirSync(join(directory, "notes"))).toHaveLength(1);
+    const manifest = await manifestOf(storage(), "race");
+
+    expect({
+      files: manifest?.files,
+      onDisk: filesOnDisk("notes"),
+      rows: await readTable(storage(), "race", "notes", format),
+    }).toStrictEqual({
+      files: { notes: [expect.stringMatching(fileKey("notes", format))] },
+      onDisk: manifest?.files["notes"],
+      rows: [{ id: 2 }],
+    });
   });
 
   it("still removes its other files when one delete fails after a state conflict", async () => {
@@ -371,9 +411,9 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
 
     const result = await createPipeline({ name: "named", destination: destination() }).run(rows);
 
-    expect((await manifestOf(storage(), "named"))?.files["rows"]?.[0]).toMatch(
-      new RegExp(`^rows/${result.loadId}-[0-9a-z]{6}\\.${format}$`),
-    );
+    expect((await manifestOf(storage(), "named"))?.files).toStrictEqual({
+      rows: [expect.stringMatching(new RegExp(`^rows/${result.loadId}-[0-9a-z]{6}\\.${format}$`))],
+    });
   });
 
   it("names the folder of a table with letters outside ASCII exactly as the table", async () => {
@@ -389,7 +429,13 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
 
     await createPipeline({ name: "batches", destination: destination(), batchSize: 1 }).run(rows);
 
-    expect((await manifestOf(storage(), "batches"))?.files["rows"]).toHaveLength(1);
+    expect({
+      files: (await manifestOf(storage(), "batches"))?.files,
+      rows: await readTable(storage(), "batches", "rows", format),
+    }).toStrictEqual({
+      files: { rows: [expect.stringMatching(fileKey("rows", format))] },
+      rows: [{ id: 1 }, { id: 2 }, { id: 3 }],
+    });
   });
 
   it("empties a replace resource when a run loads no rows", async () => {
@@ -448,7 +494,18 @@ describe("filesystem destination when a batch adds a column", () => {
       batchSize: 1,
     }).run(events);
 
-    expect((await manifestOf(storage(), "events"))?.files["events"]).toHaveLength(2);
+    expect({
+      files: (await manifestOf(storage(), "events"))?.files,
+      rows: await readTable(storage(), "events", "events", "parquet"),
+    }).toStrictEqual({
+      files: {
+        events: [
+          expect.stringMatching(fileKey("events", "parquet")),
+          expect.stringMatching(fileKey("events", "parquet")),
+        ],
+      },
+      rows: [{ id: 1 }, { id: 2, kind: "push" }],
+    });
   });
 
   it("starts a new Parquet file when a value of another type makes a variant column", async () => {
@@ -479,7 +536,13 @@ describe("filesystem destination when a batch adds a column", () => {
       batchSize: 1,
     }).run(events);
 
-    expect((await manifestOf(storage(), "events"))?.files["events"]).toHaveLength(1);
+    expect({
+      files: (await manifestOf(storage(), "events"))?.files,
+      rows: await readTable(storage(), "events", "events", "jsonl"),
+    }).toStrictEqual({
+      files: { events: [expect.stringMatching(fileKey("events", "jsonl"))] },
+      rows: [{ id: 1 }, { id: 2, kind: "push" }],
+    });
   });
 });
 

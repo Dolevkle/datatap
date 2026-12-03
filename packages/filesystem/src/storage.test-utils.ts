@@ -65,8 +65,10 @@ export const describeStorage = (name: string, makeStorage: () => Promise<Storage
         outcome.status === "fulfilled" ? [index] : [],
       );
 
-      expect(winners).toHaveLength(1);
-      expect(textOf(await storage.read("state.json"))).toBe(`writer ${winners[0]}`);
+      expect({
+        winners: winners.length,
+        stored: textOf(await storage.read("state.json")),
+      }).toStrictEqual({ winners: 1, stored: `writer ${winners[0]}` });
     });
 
     it("keeps an upload invisible until it completes", async () => {
@@ -108,7 +110,6 @@ export const describeStorage = (name: string, makeStorage: () => Promise<Storage
         expected.set(chunk, offset);
         return offset + chunk.length;
       }, 0);
-      expect(stored?.body.length).toBe(expected.length);
       expect(Buffer.compare(stored?.body ?? new Uint8Array(), expected)).toBe(0);
     });
 

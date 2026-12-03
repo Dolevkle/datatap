@@ -50,6 +50,16 @@ describe("parquet encoder", () => {
     ]);
   });
 
+  it("keeps JSON object keys that name an object's prototype", async () => {
+    const object = '{"__proto__":{"admin":true},"list":[{"__proto__":1}]}';
+    const array = '[[{"__proto__":2}]]';
+
+    expect(await encodeParquet([{ tags: object }, { tags: array }])).toStrictEqual([
+      { label: null, amount: null, count: null, flag: null, at: null, tags: JSON.parse(object) },
+      { label: null, amount: null, count: null, flag: null, at: null, tags: JSON.parse(array) },
+    ]);
+  });
+
   it.each([
     ["a fraction in a bigint column", { count: 1.5 }],
     ["a string in a bigint column", { count: "4" }],

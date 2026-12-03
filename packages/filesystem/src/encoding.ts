@@ -1,5 +1,5 @@
 import type { ColumnSchema, ColumnType, Row, TableSchema } from "@datatap/core";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { ByteWriter, ParquetWriter, schemaFromColumnData } from "hyparquet-writer";
 import type { BasicType, SchemaElement } from "hyparquet-writer";
 
@@ -77,9 +77,22 @@ const unwritable = (table: TableSchema, column: ColumnSchema, value: Value) =>
 
 const JsonText = Schema.fromJsonString(Schema.Json);
 
+const dropPrototypes = (value: unknown) => {
+  if (Predicate.isObject(value)) {
+    Object.setPrototypeOf(value, null);
+  }
+
+  if (Predicate.isObjectOrArray(value)) {
+    Object.values(value).forEach(dropPrototypes);
+  }
+};
+
 const decodeJson = (table: TableSchema, column: ColumnSchema, value: string) => {
   try {
-    return Schema.decodeSync(JsonText)(value);
+    const json = Schema.decodeSync(JsonText)(value);
+    dropPrototypes(json);
+
+    return json;
   } catch {
     throw unwritable(table, column, value);
   }
