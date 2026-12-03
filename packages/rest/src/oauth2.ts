@@ -29,6 +29,21 @@ export const TokenResponse = Schema.fromJsonString(
 
 const formEncode = (value: string) => new URLSearchParams([["", value]]).toString().slice(1);
 
+const REDACTED = "[redacted]";
+
+const spellingsOf = (secret: string) => [
+  secret,
+  JSON.stringify(secret).slice(1, -1),
+  encodeURIComponent(secret),
+  formEncode(secret),
+];
+
+export const redact = (text: string, secrets: ReadonlyArray<string>) =>
+  secrets
+    .flatMap(spellingsOf)
+    .toSorted((left, right) => right.length - left.length)
+    .reduce((shown, spelling) => shown.replaceAll(spelling, REDACTED), text);
+
 export const tokenRequestOf = (auth: ClientCredentials) => {
   const form = new URLSearchParams(auth.params);
   const headers = new Headers({

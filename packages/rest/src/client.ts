@@ -4,7 +4,7 @@ import { Clock, Context, Duration, Effect, Layer, Predicate, Ref, Schedule, Sche
 import { authorize } from "./auth.ts";
 import { HttpError, RequestError, ResponseError } from "./errors.ts";
 import type { JsonValue } from "./json.ts";
-import { TokenResponse, tokenFailureOf, tokenRequestOf } from "./oauth2.ts";
+import { redact, TokenResponse, tokenFailureOf, tokenRequestOf } from "./oauth2.ts";
 import type { ClientCredentials } from "./oauth2.ts";
 import { followRedirect } from "./request.ts";
 import type { PageRequest } from "./request.ts";
@@ -39,9 +39,11 @@ const JsonText = Schema.fromJsonString(Schema.Json);
 
 const describe = (cause: unknown) => (Predicate.isError(cause) ? cause.message : String(cause));
 
-const excerptOf = (response: Response) =>
+const excerptOf = (response: Response, secrets: ReadonlyArray<string>) =>
   Effect.tryPromise(() => response.text()).pipe(
-    Effect.map((text) => (text === "" ? "" : `: ${text.slice(0, EXCERPT_LENGTH)}`)),
+    Effect.map((text) =>
+      text === "" ? "" : `: ${redact(text, secrets).slice(0, EXCERPT_LENGTH)}`,
+    ),
     Effect.orElseSucceed(() => ""),
   );
 
@@ -87,6 +89,8 @@ export class RestClient extends Context.Service<
     Layer.sync(RestClient, () => {
       const fetchImpl = options.fetch ?? globalThis.fetch;
       const origin = new URL(options.baseUrl).origin;
+      const clientSecrets =
+        options.auth?.type === "oauth2-client-credentials" ? [options.auth.clientSecret] : [];
       const retry = {
         maxRetries: options.retry?.maxRetries ?? DEFAULT_RETRY.maxRetries,
         baseDelayMs: options.retry?.baseDelayMs ?? DEFAULT_RETRY.baseDelayMs,
@@ -161,7 +165,7 @@ export class RestClient extends Context.Service<
           return yield* new HttpError({
             url,
             status: response.status,
-            message: `POST ${url} returned ${response.status} ${response.statusText}`,
+            message: `POST ${url} returned ${response.status} ${redact(response.statusText, clientSecrets)}`,
             retryAfterMs: retryAfterMillis(response.headers.get("retry-after"), now),
             ...tokenFailureOf(response.status, response.headers),
           });
@@ -215,6 +219,7 @@ export class RestClient extends Context.Service<
       const attempt = Effect.fnUntraced(function* (request: RestRequest) {
         const first = request.request;
         const href = first.url.href;
+        const secrets = [...clientSecrets];
 
         const sendOnce = Effect.fnUntraced(function* (current: PageRequest) {
           const credentials = yield* credentialsFor(current.url, request.signal);
@@ -222,6 +227,10 @@ export class RestClient extends Context.Service<
           yield* throttle();
 
           const target = authorize(credentials.auth, origin, current.url, request.headers);
+
+          if (credentials.token !== undefined) {
+            secrets.push(credentials.token);
+          }
 
           if (current.method === "POST") {
             target.headers.set("content-type", "application/json");
@@ -310,12 +319,12 @@ export class RestClient extends Context.Service<
 
         if (!response.ok) {
           const now = yield* Clock.currentTimeMillis;
-          const excerpt = yield* excerptOf(response);
+          const excerpt = yield* excerptOf(response, secrets);
 
           return yield* new HttpError({
             url: href,
             status: response.status,
-            message: `${first.method} ${href} returned ${response.status} ${response.statusText}${excerpt}`,
+            message: `${first.method} ${href} returned ${response.status} ${redact(response.statusText, secrets)}${excerpt}`,
             retryAfterMs: retryAfterMillis(response.headers.get("retry-after"), now),
             ...failureOfResponse(response.status, response.headers),
           });
