@@ -1,5 +1,5 @@
 import { ListMultipartUploadsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
-import { createPipeline, defineResource } from "@datatap/core";
+import { datatap, resource } from "@datatap/core";
 import { describe, expect, inject, it } from "vite-plus/test";
 
 import { filesystem } from "./filesystem.ts";
@@ -15,27 +15,25 @@ describeStorage("s3", async () =>
 );
 
 describe("filesystem destination on s3", () => {
-  it("loads a pipeline into Parquet files under the prefix", async () => {
+  it("loads resources into Parquet files under the prefix", async () => {
     const storage = s3({ bucket: await freshBucket(client), prefix: "/lake/", client });
-    const issues = defineResource({ name: "issues", load: () => [{ id: 1, title: "Crash" }] });
+    const issues = resource("issues", { load: () => [{ id: 1, title: "Crash" }] });
 
-    await createPipeline({
-      name: "github",
+    await datatap({
       destination: filesystem({ storage, format: "parquet" }),
     }).run(issues);
 
-    expect(await readTable(storage, "github", "issues", "parquet")).toStrictEqual([
+    expect(await readTable(storage, "issues", "parquet")).toStrictEqual([
       { id: 1, title: "Crash" },
     ]);
   });
 
   it("fails with a data error when the bucket does not exist", async () => {
     const storage = s3({ bucket: `missing-${crypto.randomUUID()}`, client });
-    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+    const rows = resource("rows", { load: () => [{ id: 1 }] });
 
     await expect(
-      createPipeline({
-        name: "missing",
+      datatap({
         destination: filesystem({ storage, format: "jsonl" }),
       }).run(rows),
     ).rejects.toMatchObject({ cause: { _tag: "DestinationError", kind: "data" } });

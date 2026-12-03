@@ -8,6 +8,21 @@ export type Auth =
     }
   | { readonly type: "basic"; readonly username: string; readonly password: string };
 
+export const bearer = (token: string | undefined): Auth | undefined =>
+  token === undefined || token === "" ? undefined : { type: "bearer", token };
+
+export const basic = (username: string, password: string): Auth => ({
+  type: "basic",
+  username,
+  password,
+});
+
+export const apiKey = (
+  name: string,
+  value: string,
+  location: "header" | "query" = "header",
+): Auth => ({ type: "api-key", name, value, location });
+
 const encodeBase64 = (text: string) =>
   btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCodePoint(byte)).join(""));
 

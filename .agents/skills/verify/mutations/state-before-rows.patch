@@ -1,16 +1,14 @@
 description: Each batch writes and commits the state in its own transaction before its rows are written.
 --- a/packages/core/src/engine/client.ts
 +++ b/packages/core/src/engine/client.ts
-@@ -82,9 +82,11 @@
+@@ -115,7 +115,11 @@
            upsert: (table, rows) =>
              callDestination(destination, "upsert rows", () => transaction.upsert(table, rows)),
-           writeState: (pipeline, state) =>
--            callDestination(destination, "write state", () =>
--              transaction.writeState(pipeline, state),
--            ),
+           writeState: (table, state) =>
+-            callDestination(destination, "write state", () => transaction.writeState(table, state)),
 +            callDestination(destination, "write state", async () => {
-+              await transaction.writeState(pipeline, state);
-+              await transaction.commit();
++              await transaction.writeState(table, state);
++              await transaction.commit(new AbortController().signal);
 +              await connection.begin();
 +            }),
          });
@@ -18,16 +16,13 @@ description: Each batch writes and commits the state in its own transaction befo
          const transaction = <A, E, R>(
 --- a/packages/core/src/engine/load.ts
 +++ b/packages/core/src/engine/load.ts
-@@ -131,6 +131,13 @@
+@@ -106,6 +106,10 @@
    ) {
-     const totals = claimed ?? (yield* claimResource(transaction));
+     const totals = claimed ?? (yield* claimTable(transaction));
      const records = yield* admitBatch(resource, totals.tracker, batch);
 +    yield* transaction.writeState(
-+      context.pipeline,
-+      yield* serializeState(
-+        context.pipeline,
-+        withResource(yield* readCurrentState(transaction), resource, totals.table, totals.tracker?.state()),
-+      ),
++      resource.table,
++      yield* serializeState(resource.table, { version: 2, schema: totals.table, cursor: totals.tracker?.state() }),
 +    );
  
      if (records.length === 0) {

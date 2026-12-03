@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw/http";
 
 import type { JsonObject } from "./json.ts";
 import { listenDuringTests, server } from "./msw.test-utils.ts";
-import { restApi } from "./rest-api.ts";
+import { rest } from "./rest.ts";
 
 listenDuringTests();
 
@@ -23,7 +23,7 @@ const chunks = <A>(items: ReadonlyArray<A>, size: number) =>
     items.slice(index * size, (index + 1) * size),
   );
 
-const kept = (record: JsonObject) => (Number(record["id"]) % 3 === 0 ? undefined : record);
+const kept = (record: JsonObject) => Number(record["id"]) % 3 !== 0;
 
 const collect = async (items: AsyncIterable<object> | Iterable<object>) => {
   const yielded: Array<object> = [];
@@ -35,9 +35,9 @@ const collect = async (items: AsyncIterable<object> | Iterable<object>) => {
   return yielded;
 };
 
-describe("restApi load output", () => {
+describe("rest load output", () => {
   it.effect.prop(
-    "yields one array per fetched page with records left after map, for parents and children",
+    "yields one array per fetched page with the records the filter keeps, for parents and children",
     [Scenario],
     ([{ childCounts, parentPageSize, childPageSize }]) =>
       Effect.promise(async () => {
@@ -67,22 +67,17 @@ describe("restApi load output", () => {
           }),
         );
 
-        const source = restApi({
-          name: "api",
-          client: { baseUrl: API },
-          resources: [
-            {
-              name: "parents",
-              map: kept,
-              endpoint: { path: "parents", paginator: { type: "offset", limit: parentPageSize } },
-            },
-            {
-              name: "items",
-              map: kept,
-              parent: { resource: "parents", include: ["id"] },
-              endpoint: { path: "parents/{id}/items", paginator: { type: "page-number" } },
-            },
-          ],
+        const api = rest({ baseUrl: API });
+        const parentResource = api.resource("parents", {
+          filter: kept,
+          paginate: { type: "offset", limit: parentPageSize },
+        });
+        const itemResource = api.resource("items", {
+          path: "parents/{id}/items",
+          parent: parentResource,
+          include: ["id"],
+          filter: kept,
+          paginate: { type: "page-number" },
         });
         const context = {
           lastValue: undefined,
@@ -90,24 +85,20 @@ describe("restApi load output", () => {
           setEstimatedTotal: () => undefined,
         };
         const yielded = await Promise.all(
-          source.resources.map(async (resource) => collect(resource.load(context))),
+          [parentResource, itemResource].map(async (resource) => collect(resource.load(context))),
         );
 
         expect(yielded).toStrictEqual([
           chunks(parents, parentPageSize)
-            .map((page) => page.filter((parent) => kept(parent) !== undefined))
+            .map((page) => page.filter(kept))
             .filter((page) => page.length > 0),
-          parents
-            .filter((parent) => kept(parent) !== undefined)
-            .flatMap((parent) =>
-              chunks(childrenOf(parent.id), childPageSize)
-                .map((page) =>
-                  page
-                    .filter((child) => kept(child) !== undefined)
-                    .map((child) => ({ ...child, _parents_id: parent.id })),
-                )
-                .filter((page) => page.length > 0),
-            ),
+          parents.filter(kept).flatMap((parent) =>
+            chunks(childrenOf(parent.id), childPageSize)
+              .map((page) =>
+                page.filter(kept).map((child) => ({ ...child, _parents_id: parent.id })),
+              )
+              .filter((page) => page.length > 0),
+          ),
         ]);
       }),
     { arbitrary: { runs: 60 } },

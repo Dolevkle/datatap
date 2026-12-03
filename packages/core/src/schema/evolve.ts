@@ -5,13 +5,22 @@ import { DataError } from "../errors.ts";
 import type { Resource } from "../resource.ts";
 import { flattenFields } from "./fields.ts";
 import type { FieldValue } from "./fields.ts";
-import { LOAD_ID_COLUMN, normalizeIdentifier, variantIdentifier } from "./naming.ts";
+import {
+  LOAD_ID_COLUMN,
+  memoizedNormalizer,
+  normalizeIdentifier,
+  variantIdentifier,
+} from "./naming.ts";
 import type { ColumnSchema, ColumnType, DataRecord, TableSchema } from "./types.ts";
 
 export interface Evolution {
   readonly table: TableSchema;
   readonly changes: ReadonlyArray<SchemaChange>;
   readonly rows: ReadonlyArray<Row>;
+}
+
+interface RowDraft {
+  [column: string]: FieldValue;
 }
 
 const LOAD_ID: ColumnSchema = { name: LOAD_ID_COLUMN, type: "text", primaryKey: false };
@@ -47,7 +56,7 @@ export const evolveTable = Effect.fnUntraced(function* (
 
   if (switchesMerge) {
     return yield* fail(
-      `Table "${resource.tableName}" was created for "${current.writeDisposition}" and cannot switch to "${resource.write}". Drop the table to change to or from "merge".`,
+      `Table "${resource.table}" was created for "${current.writeDisposition}" and cannot switch to "${resource.write}". Drop the table to change to or from "merge".`,
     );
   }
 
@@ -60,13 +69,15 @@ export const evolveTable = Effect.fnUntraced(function* (
 
   if (changesKey) {
     return yield* fail(
-      `Table "${resource.tableName}" merges by primary key (${storedKey.join(", ")}) and cannot change to (${[...keyColumns].join(", ")}). Drop the table to change the primary key of a "merge" table.`,
+      `Table "${resource.table}" merges by primary key (${storedKey.join(", ")}) and cannot change to (${[...keyColumns].join(", ")}). Drop the table to change the primary key of a "merge" table.`,
     );
   }
 
+  const normalize = memoizedNormalizer();
   const columns = new Map((current?.columns ?? [LOAD_ID]).map((column) => [column.name, column]));
   const added: Array<ColumnSchema> = [];
   const rows: Array<Row> = [];
+  const sources = new Map<string, string>();
 
   const ensureColumn = (name: string, type: ColumnType) => {
     if (!columns.has(name)) {
@@ -78,10 +89,14 @@ export const evolveTable = Effect.fnUntraced(function* (
   };
 
   for (const record of records) {
-    const row = new Map<string, FieldValue>([[LOAD_ID_COLUMN, loadId]]);
-    const sources = new Map<string, string>();
+    const row: RowDraft = { [LOAD_ID_COLUMN]: loadId };
 
-    for (const { column: name, source, field } of flattenFields(record)) {
+    sources.clear();
+
+    for (const { column: name, source, field } of flattenFields(
+      Object.entries(record),
+      normalize,
+    )) {
       const claimant = sources.get(name);
 
       if (name === LOAD_ID_COLUMN) {
@@ -107,7 +122,7 @@ export const evolveTable = Effect.fnUntraced(function* (
 
         if (existing === undefined || fits(field.type, existing.type)) {
           ensureColumn(name, field.type);
-          row.set(name, field.value);
+          row[name] = field.value;
         } else if (existing.primaryKey) {
           return yield* fail(
             `Primary key column "${name}" holds ${existing.type} values, but a record has a ${field.type} value.`,
@@ -116,22 +131,22 @@ export const evolveTable = Effect.fnUntraced(function* (
           const variant = variantIdentifier(name, field.type);
 
           ensureColumn(variant, field.type);
-          row.set(variant, field.value);
+          row[variant] = field.value;
         }
       }
     }
 
     for (const key of keyColumns) {
-      if (!row.has(key)) {
+      if (!Object.hasOwn(row, key)) {
         return yield* fail(`A record is missing its primary key field "${key}".`);
       }
     }
 
-    rows.push(Object.fromEntries(row));
+    rows.push(row);
   }
 
   const table: TableSchema = {
-    name: resource.tableName,
+    name: resource.table,
     writeDisposition: resource.write,
     columns: [...columns.values()],
   };

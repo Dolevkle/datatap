@@ -1,29 +1,28 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { defineResource } from "../resource.ts";
+import { resource } from "../resource.ts";
 import { makeCursorTracker } from "./incremental.ts";
-import type { IncrementalState } from "./incremental.ts";
+import type { StoredCursor } from "../schema/types.ts";
 
-const record = <Fields extends object>(fields: Fields) => new Map(Object.entries(fields));
+const record = <Fields extends object>(fields: Fields) => fields;
 
 const resourceWith = (options: { primaryKey?: string; start?: string | number }) =>
-  defineResource({
-    name: "events",
+  resource("events", {
     primaryKey: options.primaryKey ?? [],
-    incremental: { field: "updated_at", start: options.start },
+    cursor: { field: "updated_at", start: options.start },
     load: () => [],
   });
 
 const admitAll = <Fields extends object>(
   tracker: ReturnType<typeof makeCursorTracker>,
   records: ReadonlyArray<Fields>,
-) => records.map((fields) => tracker?.admit(record(fields)).kind);
+) => records.map((fields) => tracker?.admit(fields).kind);
 
 describe("makeCursorTracker", () => {
   it("does nothing for resources without an incremental cursor", () => {
-    const resource = defineResource({ name: "plain", load: () => [] });
+    const plain = resource("plain", { load: () => [] });
 
-    expect(makeCursorTracker(resource, undefined)).toBeUndefined();
+    expect(makeCursorTracker(plain, undefined)).toBeUndefined();
   });
 
   it("keeps every record on the first run and remembers the highest cursor", () => {
@@ -37,16 +36,16 @@ describe("makeCursorTracker", () => {
       ]),
     ).toStrictEqual(["keep", "keep", "keep"]);
     expect(tracker?.state()).toStrictEqual({
-      cursor: "updated_at",
-      lastValue: "2026-01-03",
+      field: "updated_at",
+      value: "2026-01-03",
       boundary: ["[2]"],
     });
   });
 
   it("skips older records and boundary records it already loaded", () => {
-    const stored: IncrementalState = {
-      cursor: "updated_at",
-      lastValue: "2026-01-03",
+    const stored: StoredCursor = {
+      field: "updated_at",
+      value: "2026-01-03",
       boundary: ["[2]"],
     };
     const tracker = makeCursorTracker(resourceWith({ primaryKey: "id" }), stored);
@@ -61,8 +60,8 @@ describe("makeCursorTracker", () => {
       ]),
     ).toStrictEqual(["skip", "skip", "keep", "keep"]);
     expect(tracker?.state()).toStrictEqual({
-      cursor: "updated_at",
-      lastValue: "2026-01-04",
+      field: "updated_at",
+      value: "2026-01-04",
       boundary: ["[5]"],
     });
   });
@@ -79,7 +78,7 @@ describe("makeCursorTracker", () => {
   });
 
   it("keeps the stored boundary when no newer record arrives", () => {
-    const stored: IncrementalState = { cursor: "updated_at", lastValue: 10, boundary: ["[1]"] };
+    const stored: StoredCursor = { field: "updated_at", value: 10, boundary: ["[1]"] };
     const tracker = makeCursorTracker(resourceWith({ primaryKey: "id" }), stored);
 
     expect(admitAll(tracker, [{ id: 1, updated_at: 10 }])).toStrictEqual(["skip"]);
@@ -105,23 +104,22 @@ describe("makeCursorTracker", () => {
   });
 
   it("ignores stored state for a different cursor field", () => {
-    const stored: IncrementalState = { cursor: "created_at", lastValue: 99, boundary: [] };
+    const stored: StoredCursor = { field: "created_at", value: 99, boundary: [] };
     const tracker = makeCursorTracker(resourceWith({}), stored);
 
     expect(tracker?.lastValue).toBeUndefined();
   });
 
   it("reads nested cursor paths and converts dates", () => {
-    const resource = defineResource({
-      name: "nested",
-      incremental: { field: "meta.updated" },
+    const nested = resource("nested", {
+      cursor: { field: "meta.updated" },
       load: () => [],
     });
-    const tracker = makeCursorTracker(resource, undefined);
+    const tracker = makeCursorTracker(nested, undefined);
 
     tracker?.admit(record({ meta: { updated: new Date("2026-02-01T00:00:00.000Z") } }));
 
-    expect(tracker?.state()?.lastValue).toBe("2026-02-01T00:00:00.000Z");
+    expect(tracker?.state()?.value).toBe("2026-02-01T00:00:00.000Z");
   });
 
   it("rejects records without a usable cursor", () => {
@@ -130,7 +128,7 @@ describe("makeCursorTracker", () => {
     expect(tracker?.admit(record({ updated_at: null }))).toStrictEqual({
       kind: "invalid",
       message:
-        'A record has no usable value in incremental field "updated_at". It must be a string, a finite number or a valid Date.',
+        'A record has no usable value in cursor field "updated_at". It must be a string, a finite number or a valid Date.',
     });
   });
 
@@ -141,12 +139,12 @@ describe("makeCursorTracker", () => {
 
     expect(tracker?.admit(record({ updated_at: "2" }))).toStrictEqual({
       kind: "invalid",
-      message: 'Incremental field "updated_at" mixes string and number values.',
+      message: 'Cursor field "updated_at" mixes string and number values.',
     });
   });
 
   it("rejects cursors that do not match the stored cursor type", () => {
-    const stored: IncrementalState = { cursor: "updated_at", lastValue: 1, boundary: [] };
+    const stored: StoredCursor = { field: "updated_at", value: 1, boundary: [] };
     const tracker = makeCursorTracker(resourceWith({}), stored);
 
     expect(tracker?.admit(record({ updated_at: "x" })).kind).toBe("invalid");
@@ -167,9 +165,9 @@ describe("makeCursorTracker", () => {
   });
 
   it("treats two spellings of one instant as the same boundary", () => {
-    const stored: IncrementalState = {
-      cursor: "updated_at",
-      lastValue: "2026-01-01T10:00:00Z",
+    const stored: StoredCursor = {
+      field: "updated_at",
+      value: "2026-01-01T10:00:00Z",
       boundary: ["[1]"],
     };
     const tracker = makeCursorTracker(resourceWith({ primaryKey: "id" }), stored);
@@ -225,7 +223,7 @@ describe("makeCursorTracker", () => {
       values.map((updated_at, id) => ({ id, updated_at })),
     );
 
-    expect(tracker?.state()?.lastValue).toBe(highest);
+    expect(tracker?.state()?.value).toBe(highest);
   });
 
   it.each([

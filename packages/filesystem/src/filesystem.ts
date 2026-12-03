@@ -5,7 +5,7 @@ import { Effect, Predicate, Random, Schema } from "effect";
 
 import { createEncoder } from "./encoding.ts";
 import type { FileEncoder, FileFormat } from "./encoding.ts";
-import { InvalidStateObject, MergeNotSupported, StateConflict } from "./errors.ts";
+import { InvalidStateObject, MergeNotSupported } from "./errors.ts";
 import type { Storage, Upload } from "./storage.ts";
 
 export interface FilesystemOptions {
@@ -16,17 +16,15 @@ export interface FilesystemOptions {
 const StateObject = Schema.Struct({
   version: Schema.Literal(1),
   state: Schema.String,
-  files: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  files: Schema.Array(Schema.String),
 });
 
 const StateObjectJson = Schema.fromJsonString(StateObject);
 
-type Manifest = Readonly<Record<string, ReadonlyArray<string>>>;
-
 interface LoadedState {
   readonly version: string | null;
   readonly state: string | undefined;
-  readonly files: Manifest;
+  readonly files: ReadonlyArray<string>;
 }
 
 interface PendingFile {
@@ -47,16 +45,16 @@ interface TableWrite {
 
 const LOAD_ID_COLUMN = "_datatap_load_id";
 
-export const stateKey = (pipeline: string) => `_datatap/${encodeURIComponent(pipeline)}.json`;
+export const stateKey = (table: string) => `_datatap/${encodeURIComponent(table)}.json`;
 
 const text = new TextEncoder();
 
-const loadState = Effect.fnUntraced(function* (storage: Storage, pipeline: string) {
-  const key = stateKey(pipeline);
+const loadState = Effect.fnUntraced(function* (storage: Storage, table: string) {
+  const key = stateKey(table);
   const stored = yield* attemptPromise(() => storage.read(key));
 
   if (stored === undefined) {
-    const empty: LoadedState = { version: null, state: undefined, files: {} };
+    const empty: LoadedState = { version: null, state: undefined, files: [] };
 
     return empty;
   }
@@ -92,9 +90,6 @@ const removeFiles = (storage: Storage, keys: ReadonlyArray<string>, message: str
     { discard: true },
   );
 
-const sameFiles = (left: ReadonlyArray<string> = [], right: ReadonlyArray<string> = []) =>
-  left.length === right.length && left.every((key, index) => key === right[index]);
-
 const fileName = (table: TableSchema, rows: ReadonlyArray<Row>, format: FileFormat) =>
   Effect.map(Random.nextIntBetween(0, 36 ** 6), (suffix) => {
     const loadId = rows[0]?.[LOAD_ID_COLUMN];
@@ -105,9 +100,8 @@ const fileName = (table: TableSchema, rows: ReadonlyArray<Row>, format: FileForm
 
 const transaction = (storage: Storage, format: FileFormat): EffectTransaction => {
   const tables = new Map<string, TableWrite>();
-  let loaded: LoadedState | undefined;
-  let claimedTable = "";
-  let written: { readonly pipeline: string; readonly state: string } | undefined;
+  const claimed = new Map<string, LoadedState>();
+  let written: { readonly table: string; readonly state: string } | undefined;
 
   const tableWrite = (name: string) => {
     const existing = tables.get(name);
@@ -174,35 +168,17 @@ const transaction = (storage: Storage, format: FileFormat): EffectTransaction =>
     }
   });
 
-  const nextManifest = (base: Manifest) => {
-    const changed = [...tables].map(([name, entry]) => {
-      const previous = base[name] ?? [];
-      const added = entry.files.map((file) => file.key);
-
-      return {
-        name,
-        files: entry.truncated ? added : [...previous, ...added],
-        replaced: entry.truncated ? previous : [],
-      };
-    });
-
-    return {
-      files: Object.fromEntries([
-        ...Object.entries(base),
-        ...changed.map((table): [string, ReadonlyArray<string>] => [table.name, table.files]),
-      ]),
-      replaced: changed.flatMap((table) => table.replaced),
-    };
-  };
-
-  const commitState = Effect.fnUntraced(function* (pipeline: string, state: string) {
-    const base = loaded ?? (yield* loadState(storage, pipeline));
-    const { files, replaced } = nextManifest(base.files);
-    const key = stateKey(pipeline);
+  const commitState = Effect.fnUntraced(function* (table: string, state: string) {
+    const base = claimed.get(table) ?? (yield* loadState(storage, table));
+    const entry = tableWrite(table);
+    const added = entry.files.map((file) => file.key);
+    const files = entry.truncated ? added : [...base.files, ...added];
     const body = text.encode(JSON.stringify({ version: 1, state, files }));
     const newKeys = pendingFiles().map((file) => file.key);
 
-    yield* attemptPromise(() => storage.write(key, body, { ifVersion: base.version })).pipe(
+    yield* attemptPromise(() =>
+      storage.write(stateKey(table), body, { ifVersion: base.version }),
+    ).pipe(
       Effect.tapError(({ cause }) =>
         Predicate.isTagged(cause, "StateConflict") || Predicate.isTagged(cause, "StateLocked")
           ? removeFiles(
@@ -213,32 +189,17 @@ const transaction = (storage: Storage, format: FileFormat): EffectTransaction =>
           : Effect.void,
       ),
     );
-    loaded = undefined;
-    yield* removeFiles(storage, replaced, "Could not remove files that a replace made obsolete");
+    yield* removeFiles(
+      storage,
+      entry.truncated ? base.files : [],
+      "Could not remove files that a replace made obsolete",
+    );
   });
 
   return {
-    lockResource: ({ resource }) =>
-      Effect.sync(() => {
-        claimedTable = resource;
-      }),
-    lockState: () => Effect.void,
-    readState: Effect.fnUntraced(function* (pipeline: string) {
-      const state = yield* loadState(storage, pipeline);
-
-      if (
-        loaded !== undefined &&
-        !sameFiles(loaded.files[claimedTable], state.files[claimedTable])
-      ) {
-        return yield* new DriverError({
-          cause: new StateConflict({
-            key: stateKey(pipeline),
-            message: `Another run committed files of ${claimedTable} after this run read the state of ${pipeline}.`,
-          }),
-        });
-      }
-
-      loaded = state;
+    claim: Effect.fnUntraced(function* (table: string) {
+      const state = yield* loadState(storage, table);
+      claimed.set(table, state);
 
       return state.state;
     }),
@@ -257,9 +218,9 @@ const transaction = (storage: Storage, format: FileFormat): EffectTransaction =>
           }),
         }),
       ),
-    writeState: (pipeline, state) =>
+    writeState: (table, state) =>
       Effect.sync(() => {
-        written = { pipeline, state };
+        written = { table, state };
       }),
     commit: Effect.gen(function* () {
       yield* completeFiles().pipe(
@@ -275,7 +236,7 @@ const transaction = (storage: Storage, format: FileFormat): EffectTransaction =>
       );
 
       if (written !== undefined) {
-        yield* commitState(written.pipeline, written.state);
+        yield* commitState(written.table, written.state);
       }
     }),
     rollback: Effect.suspend(() =>
@@ -298,8 +259,7 @@ export const filesystem = (options: FilesystemOptions): Destination => {
   return fromEffect(
     "filesystem",
     Effect.succeed({
-      readState: (pipeline: string) =>
-        Effect.map(loadState(storage, pipeline), (state) => state.state),
+      readState: (table: string) => Effect.map(loadState(storage, table), (state) => state.state),
       begin: Effect.sync(() => transaction(storage, format)),
     }),
     storage.classify,

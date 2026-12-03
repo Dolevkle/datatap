@@ -8,7 +8,7 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop"
+ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent"
 FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
@@ -347,9 +347,9 @@ failing_destination_run() {
 journey_destination_failure() {
   if [ -n "$filesystem_base" ]; then
     mkdir -p "$directory/_datatap"
-    : >"$directory/_datatap/verify.json.lock"
+    : >"$directory/_datatap/customers.json.lock"
     plain_step destination-failure locked
-    rm "$directory/_datatap/verify.json.lock"
+    rm "$directory/_datatap/customers.json.lock"
     plain_step destination-failure recover
   elif [ -n "$s3_endpoint" ]; then
     failing_destination_run no-bucket "--s3 $s3_endpoint --bucket $bucket-missing"
@@ -371,7 +371,7 @@ journey_destination_failure() {
     check destination-failure/race
     plain_step destination-failure settle
   else
-    bad_password_url="$(echo "$postgres_url" | sed 's#^\(postgres://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
+    bad_password_url="$(echo "$postgres_url" | sed 's#^\(postgres\(ql\)\{0,1\}://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
     refused_url="$(echo "$postgres_url" | sed 's#@\([^:/]*\):[0-9]*/#@\1:1/#')"
     pg_schema="--schema ${schema_prefix}_destination_failure"
     failing_destination_run auth "--postgres $bad_password_url $pg_schema"
@@ -397,6 +397,10 @@ journey_dependent() {
 
 journey_dependent_drop() {
   plain_step dependent-drop run -- --notes --drop-customer 2
+}
+
+journey_dependent_concurrent() {
+  plain_step dependent-concurrent run --gate-notes 3 -- --notes --concurrency 3
 }
 
 for journey in $journeys; do

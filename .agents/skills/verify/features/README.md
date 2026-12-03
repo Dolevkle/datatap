@@ -1,6 +1,6 @@
 # datatap verification map
 
-This directory is the maintained source for proving datatap's user-facing behavior with real runs. The user is an app developer whose program calls `createPipeline(...).run(...)`. Read this index, then use the matching feature file as the recipe. The harness and scripts are described in [`../SKILL.md`](../SKILL.md).
+This directory is the maintained source for proving datatap's user-facing behavior with real runs. The user is an app developer whose program calls `datatap({ destination }).run(resources)`. Read this index, then use the matching feature file as the recipe. The harness and scripts are described in [`../SKILL.md`](../SKILL.md).
 
 ## Baseline preconditions
 
@@ -13,7 +13,7 @@ This directory is the maintained source for proving datatap's user-facing behavi
 
 - Start each recipe from an empty database unless its preconditions say otherwise.
 - Wait for server log lines (`listening`, `hanging`, `failing`) instead of sleeping. `GET /release` on the fixture server answers every hanging request.
-- Run the harness with `node`, not `vpx`, so the PID you `kill -9` is the pipeline process.
+- Run the harness with `node`, not `vpx`, so the PID you `kill -9` is the process that runs datatap.
 - Run each recipe on both SQLite and Postgres when the change touches a destination or the engine. A result on one destination does not prove the other.
 
 ## Proof and skip reporting
@@ -34,7 +34,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Incremental merge](./incremental-merge.md): the cursor and boundary skip loaded records, and updated records are upserted by key.
 - [Failure outcomes](./failure-outcomes.md): an API failure rejects with a `RunError` that lists per-resource outcomes and leaves the failed resource rolled back.
 - [Schema and write modes](./schema-and-write-modes.md): inferred column types, flattening, `replace` and `fullRefresh`.
-- [Overlapping runs](./overlapping-runs.md): two runs of one pipeline at once keep each other's cursors and never duplicate rows.
+- [Overlapping runs](./overlapping-runs.md): two runs at once keep each other's cursors and never duplicate rows.
 - [Cancellation](./cancellation.md): aborting the run's `signal` rejects with a retryable `RunError`, rolls back the resource in progress, stops a lock wait at once, and reports a resource whose commit completed as `loaded`.
 - [Destination failures](./destination-failures.md): a bad Postgres password, a refused connection and a SQLite lock timeout reject with a `kind`, `retryable` and `hint`, not `unknown`.
 - [Dependent resources](./dependent-resources.md): a REST resource with a `parent` loads each parent record's children in parent order, tags them with the parent's field, and keeps its own cursor.

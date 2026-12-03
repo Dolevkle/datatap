@@ -140,15 +140,15 @@ describe("includeParent", () => {
       const first = fields[0] ?? "";
       const included = includeParent({ own: 1 }, name, fields, present ? nest(first, value) : {});
 
-      expect(
-        included.kind === "conflict"
-          ? "conflict"
-          : {
-              keys: new Set(Object.keys(included.record)),
-              own: included.record["own"],
-              first: included.record[`_${name}_${first}`],
-            },
-      ).toStrictEqual({
+      const entries = new Map(included.kind === "conflict" ? [] : Object.entries(included.record));
+
+      expect({
+        kind: included.kind,
+        keys: new Set(entries.keys()),
+        own: entries.get("own"),
+        first: entries.get(`_${name}_${first}`),
+      }).toStrictEqual({
+        kind: "record",
         keys: new Set(["own", ...fields.map((field) => `_${name}_${field}`)]),
         own: 1,
         first: present ? value : null,
@@ -158,7 +158,7 @@ describe("includeParent", () => {
   );
 
   it.prop(
-    "refuses to overwrite a key the mapped record already has",
+    "refuses to overwrite a key the child record already has",
     [Included],
     ([{ name, fields }]) => {
       const taken = `_${name}_${fields.at(-1) ?? ""}`;

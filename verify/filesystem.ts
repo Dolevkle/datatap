@@ -11,9 +11,9 @@ import { s3 } from "datatap/filesystem/s3";
 import { existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { isNumber, isObject, isString, read } from "./read.ts";
+import { isNumber, isString, read } from "./read.ts";
 import { parseState } from "./report.ts";
-import type { Snapshot, TableStats } from "./report.ts";
+import type { Snapshot, StoredState, TableStats } from "./report.ts";
 
 export type FilesystemTarget =
   | { readonly kind: "local"; readonly directory: string }
@@ -25,7 +25,7 @@ interface TargetOptions {
   readonly bucket?: string | undefined;
 }
 
-const STATE_KEY = "_datatap/verify.json";
+const stateKey = (table: string) => `_datatap/${table}.json`;
 const TABLES = ["customers", "orders", "notes"];
 
 export const filesystemTarget = (options: TargetOptions): FilesystemTarget | undefined => {
@@ -116,26 +116,15 @@ interface StoredRow {
 
 interface Manifest {
   readonly state: string | undefined;
-  readonly files: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly files: ReadonlyArray<string>;
 }
 
-const keysOf = (value: unknown, name: string): ReadonlyArray<string> =>
-  (read(Array.isArray, value, name) ?? []).filter(isString);
-
-const parseManifest = (json: string | undefined): Manifest => {
-  const parsed: unknown = json === undefined ? undefined : JSON.parse(json);
-  const files = read(isObject, parsed, "files");
+const parseManifest = (json: string): Manifest => {
+  const parsed: unknown = JSON.parse(json);
 
   return {
     state: read(isString, parsed, "state"),
-    files: new Map(
-      files === undefined
-        ? []
-        : Object.keys(files).map((table): [string, ReadonlyArray<string>] => [
-            table,
-            keysOf(files, table),
-          ]),
-    ),
+    files: (read(Array.isArray, parsed, "files") ?? []).filter(isString),
   };
 };
 
@@ -180,15 +169,11 @@ const idsOf = (rows: ReadonlyArray<StoredRow>) =>
 
 export const snapshotFilesystem = async (target: FilesystemTarget): Promise<Snapshot> => {
   const storage = storageOf(target);
-  const stored = await storage.read(STATE_KEY);
-  const manifest = parseManifest(
-    stored === undefined ? undefined : new TextDecoder().decode(stored.body),
-  );
   const readRows = async (key: string) => {
     const object = await storage.read(key);
 
     if (object === undefined) {
-      throw new Error(`${key} is listed in ${STATE_KEY} but does not exist`);
+      throw new Error(`${key} is listed in a state object but does not exist`);
     }
 
     return new TextDecoder()
@@ -197,18 +182,34 @@ export const snapshotFilesystem = async (target: FilesystemTarget): Promise<Snap
       .filter((line) => line !== "")
       .map(parseRow);
   };
+  const manifests = new Map(
+    (
+      await Promise.all(
+        TABLES.map(async (table) => {
+          const stored = await storage.read(stateKey(table));
+
+          return stored === undefined
+            ? []
+            : [[table, parseManifest(new TextDecoder().decode(stored.body))] as const];
+        }),
+      )
+    ).flat(),
+  );
   const rows = new Map(
     await Promise.all(
-      [...manifest.files].map(
-        async ([table, keys]): Promise<[string, ReadonlyArray<StoredRow>]> => [
-          table,
-          (await Promise.all(keys.map(readRows))).flat(),
-        ],
-      ),
+      [...manifests].map(async ([table, manifest]): Promise<[string, ReadonlyArray<StoredRow>]> => [
+        table,
+        (await Promise.all(manifest.files.map(readRows))).flat(),
+      ]),
     ),
   );
   const orders = rows.get("orders") ?? [];
-  const listed = new Set([...manifest.files.values()].flat());
+  const listed = new Set([...manifests.values()].flatMap((manifest) => manifest.files));
+  const states: StoredState = Object.fromEntries(
+    [...manifests].flatMap(([table, manifest]) =>
+      manifest.state === undefined ? [] : [[table, parseState(manifest.state)]],
+    ),
+  );
 
   return {
     tables: Object.fromEntries(
@@ -229,7 +230,7 @@ export const snapshotFilesystem = async (target: FilesystemTarget): Promise<Snap
     misparented: (rows.get("notes") ?? []).filter(
       (row) => row.id === undefined || row.customersId !== row.id / 100,
     ).length,
-    state: manifest.state === undefined ? "missing" : parseState(manifest.state),
+    state: manifests.size === 0 ? "missing" : states,
     strays: (await dataKeys(target))
       .filter((key) => !key.startsWith("_datatap/") && !listed.has(key))
       .toSorted(),

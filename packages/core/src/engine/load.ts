@@ -7,16 +7,16 @@ import type { Resource } from "../resource.ts";
 import { evolveTable } from "../schema/evolve.ts";
 import type { StoredState, TableSchema } from "../schema/types.ts";
 import { StateJson } from "../state.ts";
+import { whenCancelled } from "../abort.ts";
 import { DestinationClient } from "./client.ts";
 import type { TransactionClient } from "./client.ts";
 import { admitBatch, extractItems } from "./extract.ts";
 import { primaryKeyOf } from "./fingerprint.ts";
 import { makeCursorTracker } from "./incremental.ts";
-import type { CursorTracker, IncrementalState } from "./incremental.ts";
+import type { CursorTracker } from "./incremental.ts";
 import { Progress } from "./progress.ts";
 
 export interface LoadContext {
-  readonly pipeline: string;
   readonly loadId: string;
   readonly batchSize: number;
   readonly fullRefresh: boolean;
@@ -34,43 +34,29 @@ const lastRowPerKey = (rows: ReadonlyArray<Row>, table: TableSchema) => [
   ...new Map(rows.map((row) => [primaryKeyOf(table, row), row])).values(),
 ];
 
-const EMPTY_STATE: StoredState = { version: 1, tables: {}, resources: {} };
+const EMPTY_STATE: StoredState = { version: 2 };
 
-export const decodeState = (pipeline: string, stored: string | undefined) =>
+const decodeState = (table: string, stored: string | undefined) =>
   stored === undefined
     ? Effect.succeed(EMPTY_STATE)
     : Schema.decodeEffect(StateJson)(stored).pipe(
         Effect.mapError(
           (cause) =>
             new StateError({
-              pipeline,
-              message: `The stored state of pipeline "${pipeline}" is not valid datatap state.`,
+              table,
+              message: `The stored state of table "${table}" is not valid datatap state.`,
               cause,
             }),
         ),
       );
 
-const withResource = (
-  state: StoredState,
-  resource: Resource,
-  table: TableSchema | undefined,
-  incremental: IncrementalState | undefined,
-): StoredState => ({
-  version: 1,
-  tables: table === undefined ? state.tables : { ...state.tables, [table.name]: table },
-  resources: {
-    ...state.resources,
-    [resource.tableName]: incremental === undefined ? {} : { incremental },
-  },
-});
-
-const serializeState = (pipeline: string, state: StoredState) =>
+const serializeState = (table: string, state: StoredState) =>
   Schema.encodeEffect(StateJson)(state).pipe(
     Effect.mapError(
       (cause) =>
         new StateError({
-          pipeline,
-          message: `The state of pipeline "${pipeline}" could not be serialized.`,
+          table,
+          message: `The state of table "${table}" could not be serialized.`,
           cause,
         }),
     ),
@@ -78,15 +64,13 @@ const serializeState = (pipeline: string, state: StoredState) =>
 
 export const loadResource = Effect.fn("loadResource")(function* (
   context: LoadContext,
-  state: StoredState,
   resource: Resource,
 ) {
-  yield* Effect.annotateCurrentSpan({ resource: resource.name, table: resource.tableName });
+  yield* Effect.annotateCurrentSpan({ resource: resource.name, table: resource.table });
 
   const client = yield* DestinationClient;
   const progress = yield* Progress;
-  const storedIncremental = (current: StoredState) =>
-    context.fullRefresh ? undefined : current.resources[resource.tableName]?.incremental;
+  const storedCursor = (current: StoredState) => (context.fullRefresh ? undefined : current.cursor);
   const emptiesTable = resource.write === "replace" || context.fullRefresh;
   let estimatedTotal: number | undefined;
 
@@ -98,23 +82,16 @@ export const loadResource = Effect.fn("loadResource")(function* (
     estimatedTotal = count;
   };
 
-  const readCurrentState = Effect.fnUntraced(function* (transaction: TransactionClient) {
-    return yield* decodeState(context.pipeline, yield* transaction.readState(context.pipeline));
-  });
+  const claimTable = Effect.fnUntraced(function* (transaction: TransactionClient) {
+    const current = yield* decodeState(resource.table, yield* transaction.claim(resource.table));
 
-  const claimResource = Effect.fnUntraced(function* (transaction: TransactionClient) {
-    yield* transaction.lockResource({ pipeline: context.pipeline, resource: resource.tableName });
-
-    const current = yield* readCurrentState(transaction);
-    const previousTable = current.tables[resource.tableName];
-
-    if (emptiesTable && previousTable !== undefined) {
-      yield* transaction.truncate(previousTable);
+    if (emptiesTable && current.schema !== undefined) {
+      yield* transaction.truncate(current.schema);
     }
 
     const totals: LoadTotals = {
-      tracker: makeCursorTracker(resource, storedIncremental(current)),
-      table: previousTable,
+      tracker: makeCursorTracker(resource, storedCursor(current)),
+      table: current.schema,
       rowCount: 0,
       schemaChanges: [],
     };
@@ -127,7 +104,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
     claimed: LoadTotals | undefined,
     batch: ReadonlyArray<unknown>,
   ) {
-    const totals = claimed ?? (yield* claimResource(transaction));
+    const totals = claimed ?? (yield* claimTable(transaction));
     const records = yield* admitBatch(resource, totals.tracker, batch);
 
     if (records.length === 0) {
@@ -162,9 +139,12 @@ export const loadResource = Effect.fn("loadResource")(function* (
     return next;
   });
 
-  const loadInTransaction = Effect.fnUntraced(function* (transaction: TransactionClient) {
+  const loadInTransaction = Effect.fnUntraced(function* (
+    transaction: TransactionClient,
+    hint: StoredState,
+  ) {
     const claimed = yield* extractItems(resource, {
-      lastValue: makeCursorTracker(resource, storedIncremental(state))?.lastValue,
+      lastValue: makeCursorTracker(resource, storedCursor(hint))?.lastValue,
       setEstimatedTotal,
     }).pipe(
       Stream.grouped(context.batchSize),
@@ -173,42 +153,43 @@ export const loadResource = Effect.fn("loadResource")(function* (
         (current, batch) => writeBatch(transaction, current, batch),
       ),
     );
-    const totals = claimed ?? (yield* claimResource(transaction));
-
-    yield* transaction.lockState(context.pipeline);
-
-    const updated = withResource(
-      yield* readCurrentState(transaction),
-      resource,
-      totals.table,
-      totals.tracker?.state(),
-    );
+    const totals = claimed ?? (yield* claimTable(transaction));
 
     yield* transaction.writeState(
-      context.pipeline,
-      yield* serializeState(context.pipeline, updated),
+      resource.table,
+      yield* serializeState(resource.table, {
+        version: 2,
+        schema: totals.table,
+        cursor: totals.tracker?.state(),
+      }),
     );
 
     const load: LoadedResource = {
       status: "loaded",
       resource: resource.name,
-      table: resource.tableName,
+      table: resource.table,
       rowCount: totals.rowCount,
       schemaChanges: totals.schemaChanges,
     };
 
-    return { state: updated, load };
+    return load;
   });
 
   yield* progress.report({ kind: "resource-started", resource: resource.name });
 
-  const outcome = yield* client.transaction(context, loadInTransaction);
+  const hint = yield* client.readState(resource.table).pipe(
+    Effect.raceFirst(whenCancelled(context.signal)),
+    Effect.flatMap((stored) => decodeState(resource.table, stored)),
+  );
+  const load = yield* client.transaction(context.signal, (transaction) =>
+    loadInTransaction(transaction, hint),
+  );
 
   yield* progress.report({
     kind: "resource-finished",
     resource: resource.name,
-    totalRows: outcome.load.rowCount,
+    totalRows: load.rowCount,
   });
 
-  return outcome;
+  return load;
 });

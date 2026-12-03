@@ -1,4 +1,4 @@
-import { createPipeline, defineResource, RunError } from "@datatap/core";
+import { datatap, resource, RunError } from "@datatap/core";
 import { createServer } from "node:net";
 import { DatabaseError, Pool } from "pg";
 import type { PoolClient } from "pg";
@@ -20,9 +20,9 @@ afterAll(async () => {
 
 const freshSchema = () => `failures_${crypto.randomUUID().replaceAll("-", "")}`;
 
-const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+const rows = resource("rows", { load: () => [{ id: 1 }] });
 
-const readings = (id: number) => defineResource({ name: "readings", load: () => [{ id }] });
+const readings = (id: number) => resource("readings", { load: () => [{ id }] });
 
 const runErrorOf = async (run: Promise<unknown>) => {
   const error = await run.then(
@@ -63,8 +63,7 @@ const closedPort = () =>
 describe("postgres failure kinds", () => {
   it("rejects a bad password as auth, not retryable, with a hint about the credentials", async () => {
     const error = await runErrorOf(
-      createPipeline({
-        name: "bad-password",
+      datatap({
         destination: postgres({
           connectionString: withUrl((url) => {
             url.password = "not-the-password";
@@ -85,8 +84,7 @@ describe("postgres failure kinds", () => {
 
   it("rejects an unknown role as auth", async () => {
     const error = await runErrorOf(
-      createPipeline({
-        name: "unknown-role",
+      datatap({
         destination: postgres({
           connectionString: withUrl((url) => {
             url.username = "nobody";
@@ -102,8 +100,7 @@ describe("postgres failure kinds", () => {
   it("rejects a refused connection as transient and retryable", async () => {
     const port = await closedPort();
     const error = await runErrorOf(
-      createPipeline({
-        name: "refused",
+      datatap({
         destination: postgres({
           connectionString: withUrl((url) => {
             url.hostname = "127.0.0.1";
@@ -122,12 +119,12 @@ describe("postgres failure kinds", () => {
   it("rejects a value a constraint refuses as data and keeps the driver error as the cause", async () => {
     const schema = freshSchema();
     const destination = postgres({ connectionString: databaseUrl, schema });
-    const pipeline = createPipeline({ name: "constrained", destination });
+    const tap = datatap({ destination });
 
-    await pipeline.run(readings(1));
+    await tap.run(readings(1));
     await pool.query(`ALTER TABLE "${schema}".readings ADD CONSTRAINT small CHECK (id < 100)`);
 
-    const error = await runErrorOf(pipeline.run(readings(500)));
+    const error = await runErrorOf(tap.run(readings(500)));
 
     expect([error.kind, error.retryable]).toStrictEqual(["data", false]);
     expect(error.cause).toMatchObject({
@@ -145,8 +142,7 @@ describe("postgres failure kinds", () => {
 
     try {
       const error = await runErrorOf(
-        createPipeline({
-          name: "limited",
+        datatap({
           destination: postgres({
             connectionString: withUrl((url) => {
               url.username = role;
@@ -177,8 +173,7 @@ describe("postgres failure kinds", () => {
       });
     });
 
-    const waiting = defineResource({
-      name: "waiting",
+    const waiting = resource("waiting", {
       async *load() {
         const terminated = await pool.query(
           "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1 AND state = 'idle in transaction'",
@@ -193,13 +188,13 @@ describe("postgres failure kinds", () => {
     const destination = postgres({ pool: own, schema });
 
     try {
-      const error = await runErrorOf(createPipeline({ name, destination }).run(waiting));
+      const error = await runErrorOf(datatap({ destination }).run(waiting));
 
       expect([error.kind, error.retryable]).toStrictEqual(["transient", true]);
       expect(error.cause.cause).toBeInstanceOf(DatabaseError);
       expect(error.cause.cause).toMatchObject({ code: "57P01" });
       expect(own.totalCount).toBe(0);
-      await expect(createPipeline({ name, destination }).run(rows)).resolves.toBeDefined();
+      await expect(datatap({ destination }).run(rows)).resolves.toBeDefined();
     } finally {
       await own.end();
     }
@@ -214,13 +209,10 @@ describe("postgres failure kinds", () => {
     });
 
     try {
-      const pipeline = createPipeline({
-        name: "listeners",
-        destination: postgres({ pool: own, schema: freshSchema() }),
-      });
+      const tap = datatap({ destination: postgres({ pool: own, schema: freshSchema() }) });
 
-      await pipeline.run(rows);
-      await pipeline.run(rows);
+      await tap.run(rows);
+      await tap.run(rows);
 
       expect([...clients].map((client) => client.listenerCount("error"))).toStrictEqual([1]);
     } finally {

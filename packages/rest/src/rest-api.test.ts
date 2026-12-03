@@ -1,9 +1,10 @@
-import { createPipeline, memory } from "@datatap/core";
+import { datatap, memory } from "@datatap/core";
 import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vite-plus/test";
 
 import { listenDuringTests, server } from "./msw.test-utils.ts";
-import { restApi } from "./rest-api.ts";
+import { bearer } from "./auth.ts";
+import { rest } from "./rest.ts";
 
 listenDuringTests();
 
@@ -12,7 +13,7 @@ const API = "https://api.example.com";
 const columnValues = (destination: ReturnType<typeof memory>, table: string, column: string) =>
   destination.rows(table).map((row) => row[column]);
 
-describe("restApi", () => {
+describe("rest", () => {
   it("pages through Link headers with bearer auth and loads incrementally into a merge table", async () => {
     const seen: Array<{ readonly since: string | null; readonly auth: string | null }> = [];
     let issues = [
@@ -45,31 +46,24 @@ describe("restApi", () => {
       }),
     );
 
-    const github = restApi({
-      name: "github",
-      client: {
-        baseUrl: `${API}/repos/acme/app`,
-        auth: { type: "bearer", token: "secret" },
-        paginator: { type: "link-header" },
-      },
-      resources: [
-        {
-          name: "issues",
-          write: "merge",
-          primaryKey: "id",
-          incremental: { field: "updated_at", param: "since", start: "2026-01-01" },
-        },
-      ],
+    const github = rest({
+      baseUrl: `${API}/repos/acme/app`,
+      auth: bearer("secret"),
+      paginate: "link-header",
+    }).resource("issues", {
+      write: "merge",
+      primaryKey: "id",
+      cursor: { field: "updated_at", param: "since", start: "2026-01-01" },
     });
     const destination = memory();
-    const pipeline = createPipeline({ name: "github", destination });
+    const tap = datatap({ destination });
 
-    const first = await pipeline.run(github);
+    const first = await tap.run(github);
 
     issues = [...issues, { id: 2, title: "Typo fixed", updated_at: "2026-01-04" }].filter(
       (issue, index, all) => all.findLastIndex(({ id }) => id === issue.id) === index,
     );
-    const second = await pipeline.run(github);
+    const second = await tap.run(github);
 
     expect(first.resources[0]?.rowCount).toBe(3);
     expect(second.resources[0]?.rowCount).toBe(1);
@@ -100,27 +94,18 @@ describe("restApi", () => {
 
     const destination = memory();
 
-    await createPipeline({ name: "users", destination }).run(
-      restApi({
-        name: "crm",
-        client: { baseUrl: API },
-        resources: [
-          {
-            name: "users",
-            endpoint: {
-              path: "/users",
-              dataPath: "data",
-              paginator: { type: "offset", limit: 2, totalPath: "total" },
-            },
-          },
-        ],
+    await datatap({ destination }).run(
+      rest({ baseUrl: API }).resource("users", {
+        path: "/users",
+        dataPath: "data",
+        paginate: { type: "offset", limit: 2, totalPath: "total" },
       }),
     );
 
     expect(columnValues(destination, "users", "id")).toStrictEqual([1, 2, 3, 4, 5]);
   });
 
-  it("follows cursors and page numbers, and filters records with map", async () => {
+  it("follows cursors and page numbers, and keeps only the records the filter accepts", async () => {
     server.use(
       http.get(`${API}/events`, ({ request }) => {
         const after = new URL(request.url).searchParams.get("after");
@@ -146,23 +131,15 @@ describe("restApi", () => {
 
     const destination = memory();
 
-    await createPipeline({ name: "mixed", destination }).run(
-      restApi({
-        name: "app",
-        client: { baseUrl: API },
-        resources: [
-          {
-            name: "events",
-            endpoint: {
-              path: "events",
-              paginator: { type: "cursor", path: "next", param: "after" },
-            },
-            map: (record) => (record["kind"] === "a" ? record : undefined),
-          },
-          { name: "tags", endpoint: { path: "tags", paginator: { type: "page-number" } } },
-        ],
+    const api = rest({ baseUrl: API });
+
+    await datatap({ destination }).run([
+      api.resource("events", {
+        paginate: { type: "cursor", path: "next", param: "after" },
+        filter: (record) => record["kind"] === "a",
       }),
-    );
+      api.resource("tags", { paginate: { type: "page-number" } }),
+    ]);
 
     expect(columnValues(destination, "events", "id")).toStrictEqual([1, 3]);
     expect(columnValues(destination, "tags", "tag")).toStrictEqual(["t1", "t2"]);
@@ -187,15 +164,11 @@ describe("restApi", () => {
       }),
     );
 
-    await createPipeline({ name: "files", destination: memory() }).run(
-      restApi({
-        name: "storage",
-        client: {
-          baseUrl: API,
-          auth: { type: "api-key", name: "key", value: "k1", location: "query" },
-        },
-        resources: ["files"],
-      }),
+    await datatap({ destination: memory() }).run(
+      rest({
+        baseUrl: API,
+        auth: { type: "api-key", name: "key", value: "k1", location: "query" },
+      }).resource("files"),
     );
 
     expect(keys).toStrictEqual(["k1", null]);
@@ -212,24 +185,20 @@ describe("restApi", () => {
       }),
     );
 
-    const pipeline = createPipeline({ name: "urls", destination: memory() });
-    const api = restApi({
-      name: "api",
-      client: { baseUrl: `${API}/v1/` },
-      resources: [
-        { name: "plain", endpoint: "/renamed" },
-        { name: "filtered", endpoint: { path: "filtered", params: { limit: 5, full: true } } },
-        { name: "fresh", incremental: { field: "at", param: "since" } },
-        {
-          name: "mapped",
-          incremental: { field: "at", param: "after", toParam: (value) => `id-${value}` },
-        },
-      ],
-    });
+    const tap = datatap({ destination: memory() });
+    const v1 = rest({ baseUrl: `${API}/v1/` });
+    const api = [
+      v1.resource("plain", { path: "/renamed" }),
+      v1.resource("filtered", { params: { limit: 5, full: true } }),
+      v1.resource("fresh", { cursor: { field: "at", param: "since" } }),
+      v1.resource("mapped", {
+        cursor: { field: "at", param: "after", toParam: (value) => `id-${value}` },
+      }),
+    ];
 
-    await pipeline.run(api);
+    await tap.run(api);
     hrefs.length = 0;
-    await pipeline.run(api);
+    await tap.run(api);
 
     expect(hrefs).toStrictEqual([
       `${API}/v1/renamed`,
@@ -250,12 +219,8 @@ describe("restApi", () => {
       }),
     );
 
-    await createPipeline({ name: "first", destination: memory() }).run(
-      restApi({
-        name: "api",
-        client: { baseUrl: API },
-        resources: [{ name: "fresh", incremental: { field: "at", param: "since" } }],
-      }),
+    await datatap({ destination: memory() }).run(
+      rest({ baseUrl: API }).resource("fresh", { cursor: { field: "at", param: "since" } }),
     );
 
     expect(hrefs).toStrictEqual([`${API}/fresh`]);
@@ -265,15 +230,11 @@ describe("restApi", () => {
     server.use(http.get(`${API}/things`, () => HttpResponse.json([{ id: 1 }])));
 
     const destination = memory();
-    const pipeline = createPipeline({ name: "writes", destination });
-    const api = restApi({
-      name: "api",
-      client: { baseUrl: API },
-      resources: [{ name: "things", write: "replace" }],
-    });
+    const tap = datatap({ destination });
+    const api = rest({ baseUrl: API }).resource("things", { write: "replace" });
 
-    await pipeline.run(api);
-    await pipeline.run(api);
+    await tap.run(api);
+    await tap.run(api);
 
     expect(columnValues(destination, "things", "id")).toStrictEqual([1]);
   });

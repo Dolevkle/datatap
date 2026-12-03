@@ -4,13 +4,13 @@ import { Effect, Schema } from "effect";
 import type { Destination, DestinationTransaction } from "./destination.ts";
 import { memory } from "./memory.ts";
 import type { MemoryDestination } from "./memory.ts";
-import { createPipeline } from "./pipeline.ts";
-import { defineResource } from "./resource.ts";
+import { datatap } from "./datatap.ts";
+import { resource } from "./resource.ts";
 import { RunError } from "./run-error.ts";
 
 const CancelPoint = Schema.Literals([
   "before the claim",
-  "while locking the resource",
+  "while claiming the table",
   "while inserting rows",
   "while committing, and the commit completes",
   "while committing, and the commit fails",
@@ -26,23 +26,25 @@ const ResourceIndex = Schema.Literals([0, 1]);
 const committedRowCounts = (inner: MemoryDestination) =>
   Object.fromEntries(inner.tables().map(({ name }) => [name, inner.rows(name).length]));
 
-const StoredCursors = Schema.fromJsonString(
-  Schema.Struct({
-    resources: Schema.Record(
-      Schema.String,
-      Schema.Struct({ incremental: Schema.optional(Schema.Unknown) }),
-    ),
-  }),
+const StoredCursor = Schema.fromJsonString(
+  Schema.Struct({ cursor: Schema.optional(Schema.Unknown) }),
 );
 
-const committedCursors = async (inner: MemoryDestination, pipeline: string) => {
+const committedCursors = async (inner: MemoryDestination) => {
   const connection = await inner.connect();
-  const stored = await connection.readState(pipeline, new AbortController().signal);
-  const { resources } = Schema.decodeSync(StoredCursors)(stored ?? '{"resources":{}}');
+  const tables: Array<string> = [];
 
-  return Object.entries(resources)
-    .flatMap(([table, entry]) => (entry.incremental === undefined ? [] : [table]))
-    .toSorted();
+  for (const table of RESOURCES) {
+    const stored = await connection.readState(table, new AbortController().signal);
+
+    if (stored !== undefined && Schema.decodeSync(StoredCursor)(stored).cursor !== undefined) {
+      tables.push(table);
+    }
+  }
+
+  await connection.close();
+
+  return tables;
 };
 
 const cancelledRun = async (point: CancelPoint, index: number) => {
@@ -68,8 +70,8 @@ const cancelledRun = async (point: CancelPoint, index: number) => {
 
   const wrap = (transaction: DestinationTransaction): DestinationTransaction => ({
     ...transaction,
-    lockResource: (scope, signal) =>
-      cancelling(["while locking the resource"], () => transaction.lockResource(scope, signal)),
+    claim: (table, signal) =>
+      cancelling(["while claiming the table"], () => transaction.claim(table, signal)),
     insert: (table, rows) =>
       cancelling(["while inserting rows"], () => transaction.insert(table, rows)),
     commit: async (signal) => {
@@ -101,9 +103,8 @@ const cancelledRun = async (point: CancelPoint, index: number) => {
   };
 
   const resources = RESOURCES.map((name, position) =>
-    defineResource({
-      name,
-      incremental: { field: "id" },
+    resource(name, {
+      cursor: { field: "id" },
       async *load() {
         if (position === index && point === "before the claim") {
           cancel.abort();
@@ -114,7 +115,7 @@ const cancelledRun = async (point: CancelPoint, index: number) => {
     }),
   );
 
-  const settled = await createPipeline({ name: "cancelled", destination })
+  const settled = await datatap({ destination })
     .run(resources, { signal: cancel.signal })
     .then(
       ({ resources: outcomes }) => ({ kind: "resolved", outcomes }),
@@ -127,7 +128,7 @@ const cancelledRun = async (point: CancelPoint, index: number) => {
   return {
     ...settled,
     rowCounts: committedRowCounts(inner),
-    cursors: await committedCursors(inner, "cancelled"),
+    cursors: await committedCursors(inner),
   };
 };
 

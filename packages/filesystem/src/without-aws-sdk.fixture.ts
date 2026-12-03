@@ -12,13 +12,12 @@ registerHooks({
 
 const [directory = ""] = process.argv.slice(2);
 
-const { createPipeline, defineResource } = await import("@datatap/core");
+const { datatap, resource } = await import("@datatap/core");
 const { filesystem, localDirectory } = await import("./index.ts");
 
-const result = await createPipeline({
-  name: "without-sdk",
+const result = await datatap({
   destination: filesystem({ storage: localDirectory(directory), format: "parquet" }),
-}).run(defineResource({ name: "rows", load: () => [{ id: 1 }] }));
+}).run(resource("rows", { load: () => [{ id: 1 }] }));
 
 const s3Import = await import("./s3.ts").then(() => "loaded", String);
 

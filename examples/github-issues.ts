@@ -1,67 +1,76 @@
-import { RunError, createPipeline } from "datatap";
-import { readPath, restApi } from "datatap/rest";
+import { RunError, datatap } from "datatap";
+import { bearer, rest } from "datatap/rest";
 import { sqlite } from "datatap/sqlite";
 import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 
-const token = process.env["GITHUB_TOKEN"];
 const repository = process.argv[2] ?? "voidzero-dev/setup-vp";
 const database = new DatabaseSync(process.argv[3] ?? "github.db");
 
-const github = restApi({
-  name: "github",
-  client: {
-    baseUrl: `https://api.github.com/repos/${repository}`,
-    headers: { "x-github-api-version": "2022-11-28" },
-    auth: token === undefined ? undefined : { type: "bearer", token },
-    paginator: { type: "link-header" },
-  },
-  resources: [
-    {
-      name: "issues",
-      write: "merge",
-      primaryKey: "id",
-      endpoint: { path: "issues", params: { state: "all", per_page: 100 } },
-      incremental: { field: "updated_at", param: "since", start: "2020-01-01T00:00:00Z" },
-      map: (issue) => ({
-        id: issue["id"],
-        number: issue["number"],
-        title: issue["title"],
-        state: issue["state"],
-        author: readPath(issue, "user.login"),
-        is_pull_request: issue["pull_request"] !== undefined,
-        comments: issue["comments"],
-        labels: issue["labels"],
-        created_at: issue["created_at"],
-        updated_at: issue["updated_at"],
-        closed_at: issue["closed_at"],
-      }),
-    },
-    {
-      name: "comments",
-      write: "merge",
-      primaryKey: "id",
-      parent: { resource: "issues", include: ["number"] },
-      endpoint: { path: "issues/{number}/comments", params: { per_page: 100 } },
-      incremental: { field: "updated_at", param: "since", start: "2020-01-01T00:00:00Z" },
-      map: (comment) => ({
-        id: comment["id"],
-        author: readPath(comment, "user.login"),
-        body: comment["body"],
-        created_at: comment["created_at"],
-        updated_at: comment["updated_at"],
-      }),
-    },
-  ],
+const User = z.object({ login: z.string() }).nullable();
+
+const Issue = z
+  .object({
+    id: z.number(),
+    number: z.number(),
+    title: z.string(),
+    state: z.string(),
+    user: User,
+    pull_request: z.object({}).optional(),
+    labels: z.array(z.object({ name: z.string() })),
+    comments: z.number(),
+    created_at: z.string(),
+    updated_at: z.string(),
+    closed_at: z.string().nullable(),
+  })
+  .transform(({ user, pull_request, labels, ...issue }) => ({
+    ...issue,
+    author: user?.login ?? null,
+    is_pull_request: pull_request !== undefined,
+    labels: labels.map((label) => label.name),
+  }));
+
+const Comment = z
+  .object({
+    id: z.number(),
+    user: User,
+    body: z.string(),
+    created_at: z.string(),
+    updated_at: z.string(),
+  })
+  .transform(({ user, ...comment }) => ({ ...comment, author: user?.login ?? null }));
+
+const github = rest({
+  baseUrl: `https://api.github.com/repos/${repository}`,
+  headers: { "x-github-api-version": "2022-11-28" },
+  auth: bearer(process.env["GITHUB_TOKEN"]),
+  paginate: "link-header",
 });
 
-const pipeline = createPipeline({
-  name: `github-${repository}`,
-  destination: sqlite({ database }),
+const issues = github.resource("issues", {
+  params: { state: "all", per_page: 100 },
+  schema: Issue,
+  write: "merge",
+  primaryKey: "id",
+  cursor: { field: "updated_at", param: "since", start: "2020-01-01T00:00:00Z" },
 });
+
+const comments = github.resource("comments", {
+  path: "issues/{number}/comments",
+  parent: issues,
+  include: ["number"],
+  params: { per_page: 100 },
+  schema: Comment,
+  write: "merge",
+  primaryKey: "id",
+  cursor: { field: "updated_at", param: "since", start: "2020-01-01T00:00:00Z" },
+});
+
+const tap = datatap({ destination: sqlite({ database }) });
 
 try {
   for (const attempt of ["first run", "second run"]) {
-    const result = await pipeline.run(github);
+    const result = await tap.run([issues, comments]);
 
     for (const load of result.resources) {
       console.log(`${attempt}: ${load.rowCount} rows into "${load.table}"`);

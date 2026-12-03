@@ -1,12 +1,12 @@
-description: The REST source never sends the incremental param (since=).
+description: The REST source never sends the cursor param (since=).
 --- a/packages/rest/src/records.ts
 +++ b/packages/rest/src/records.ts
-@@ -32,7 +32,7 @@ export const resolveEndpoint = (
+@@ -31,7 +31,7 @@
      url.searchParams.set(name, String(value));
    }
  
--  if (incremental !== undefined && lastValue !== undefined) {
-+  if (incremental !== undefined && lastValue === undefined) {
+-  if (cursor !== undefined && lastValue !== undefined) {
++  if (cursor !== undefined && lastValue === undefined) {
      url.searchParams.set(
-       incremental.param,
-       incremental.toParam === undefined ? String(lastValue) : incremental.toParam(lastValue),
+       cursor.param,
+       cursor.toParam === undefined ? String(lastValue) : cursor.toParam(lastValue),

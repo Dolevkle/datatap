@@ -2,27 +2,26 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { filesystem, localDirectory } from "./filesystem.ts";
 import { s3 } from "./filesystem/s3.ts";
-import { createPipeline, defineResource, memory } from "./index.ts";
+import { datatap, memory, resource } from "./index.ts";
 import { postgres } from "./postgres.ts";
-import { restApi } from "./rest.ts";
+import { bearer, rest } from "./rest.ts";
 import { sqlite } from "./sqlite.ts";
 
 describe("datatap", () => {
-  it("runs a pipeline using only the umbrella package", async () => {
+  it("runs resources using only the umbrella package", async () => {
     const destination = memory();
 
-    const result = await createPipeline({ name: "umbrella", destination }).run(
-      defineResource({ name: "rows", load: () => [{ id: 1 }] }),
+    const result = await datatap({ destination }).run(
+      resource("rows", { load: () => [{ id: 1 }] }),
     );
 
     expect(result.resources[0]?.rowCount).toBe(1);
   });
 
   it("exposes every source and destination from its subpath", () => {
-    expect(
-      restApi({ name: "api", client: { baseUrl: "https://api.example.com" }, resources: ["items"] })
-        .kind,
-    ).toBe("source");
+    const api = rest({ baseUrl: "https://api.example.com", auth: bearer("token") });
+
+    expect(api.resource("items", { table: "Items" }).table).toBe("items");
     expect(sqlite({ path: ":memory:" }).name).toBe("sqlite");
     expect(postgres({ connectionString: "postgres://localhost/db" }).name).toBe("postgres");
     expect(filesystem({ storage: localDirectory("lake"), format: "jsonl" }).name).toBe(

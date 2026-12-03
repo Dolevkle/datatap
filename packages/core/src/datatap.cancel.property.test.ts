@@ -3,18 +3,11 @@ import { Effect, Schema } from "effect";
 
 import type { Destination, DestinationTransaction } from "./destination.ts";
 import { memory } from "./memory.ts";
-import { createPipeline } from "./pipeline.ts";
-import { defineResource } from "./resource.ts";
+import { datatap } from "./datatap.ts";
+import { resource } from "./resource.ts";
 import { RunError } from "./run-error.ts";
 
-const Operation = Schema.Literals([
-  "lockResource",
-  "lockState",
-  "readState",
-  "applySchemaChanges",
-  "insert",
-  "writeState",
-]);
+const Operation = Schema.Literals(["claim", "applySchemaChanges", "insert", "writeState"]);
 
 type Operation = typeof Operation.Type;
 
@@ -22,7 +15,7 @@ const Settles = Schema.Literals(["resolves", "rejects"]);
 
 type Settles = typeof Settles.Type;
 
-const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+const rows = resource("rows", { load: () => [{ id: 1 }] });
 
 const runErrorOf = (run: Promise<unknown>) =>
   Effect.promise(() =>
@@ -77,18 +70,13 @@ const slowDestination = (operation: Operation, settles: Settles) => {
   };
 
   const wrap = (transaction: DestinationTransaction): DestinationTransaction => ({
-    lockResource: (scope, signal) =>
-      call("lockResource", () => transaction.lockResource(scope, signal)),
-    lockState: (pipeline, signal) =>
-      call("lockState", () => transaction.lockState(pipeline, signal)),
-    readState: (pipeline) => call("readState", () => transaction.readState(pipeline)),
+    claim: (table, signal) => call("claim", () => transaction.claim(table, signal)),
     applySchemaChanges: (changes) =>
       call("applySchemaChanges", () => transaction.applySchemaChanges(changes)),
     truncate: (table) => transaction.truncate(table),
     insert: (table, batch) => call("insert", () => transaction.insert(table, batch)),
     upsert: (table, batch) => transaction.upsert(table, batch),
-    writeState: (pipeline, state) =>
-      call("writeState", () => transaction.writeState(pipeline, state)),
+    writeState: (table, state) => call("writeState", () => transaction.writeState(table, state)),
     commit: (signal) => transaction.commit(signal),
     rollback: () => {
       calls.push(inFlight ? "rollback while an operation is in flight" : "rollback");
@@ -149,7 +137,7 @@ describe("cancelling a run while a destination call is in flight", () => {
     ([operation, settles]) =>
       Effect.gen(function* () {
         const slow = slowDestination(operation, settles);
-        const run = createPipeline({ name: "cancelled", destination: slow.destination }).run(rows, {
+        const run = datatap({ destination: slow.destination }).run(rows, {
           signal: slow.cancel.signal,
         });
 
@@ -168,7 +156,7 @@ describe("cancelling a run while a destination call is in flight", () => {
     Effect.gen(function* () {
       const { destination, cancel, inner, seen } = committingDestination();
       const error = yield* runErrorOf(
-        createPipeline({ name: "cancelled", destination }).run(rows, { signal: cancel.signal }),
+        datatap({ destination }).run(rows, { signal: cancel.signal }),
       );
 
       expect(error.kind).toBe("cancelled");

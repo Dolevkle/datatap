@@ -37,6 +37,11 @@ const requireTable = (tables: ReadonlyMap<string, StoredTable>, name: string) =>
   return table;
 };
 
+interface WorkingTable {
+  readonly rows: Array<Row>;
+  positions: Map<string, number> | undefined;
+}
+
 export const memory = (): MemoryDestination => {
   let committed: Snapshot = { tables: new Map(), states: new Map() };
   let open = false;
@@ -50,43 +55,66 @@ export const memory = (): MemoryDestination => {
 
     const tables = new Map(committed.tables);
     const states = new Map(committed.states);
+    const working = new Map<string, WorkingTable>();
     const finish = () => {
       open = false;
     };
 
-    const write = (schema: TableSchema, rows: ReadonlyArray<Row>, upsert: boolean) => {
-      const existing = requireTable(tables, schema.name).rows;
-      const merged = upsert
-        ? [
-            ...new Map(
-              [...existing, ...rows].map((row) => [primaryKeyOf(schema, row), row]),
-            ).values(),
-          ]
-        : [...existing, ...rows];
+    const workingTable = (schema: TableSchema) => {
+      const table = working.get(schema.name) ?? {
+        rows: [...requireTable(tables, schema.name).rows],
+        positions: undefined,
+      };
 
-      tables.set(schema.name, { schema, rows: merged });
+      working.set(schema.name, table);
+      tables.set(schema.name, { schema, rows: table.rows });
+
+      return table;
     };
 
     return {
-      lockResource: async () => {},
-      lockState: async () => {},
-      readState: async (pipeline) => states.get(pipeline),
+      claim: async (table) => states.get(table),
       applySchemaChanges: async (changes) => {
         for (const change of changes) {
           applyChange(tables, change);
         }
       },
       truncate: async (schema) => {
-        tables.set(schema.name, { schema: requireTable(tables, schema.name).schema, rows: [] });
+        const rows: Array<Row> = [];
+
+        working.set(schema.name, { rows, positions: undefined });
+        tables.set(schema.name, { schema: requireTable(tables, schema.name).schema, rows });
       },
       insert: async (schema, rows) => {
-        write(schema, rows, false);
+        const table = workingTable(schema);
+
+        for (const row of rows) {
+          table.positions?.set(primaryKeyOf(schema, row), table.rows.length);
+          table.rows.push(row);
+        }
       },
       upsert: async (schema, rows) => {
-        write(schema, rows, true);
+        const table = workingTable(schema);
+        const positions =
+          table.positions ??
+          new Map(table.rows.map((row, position) => [primaryKeyOf(schema, row), position]));
+
+        table.positions = positions;
+
+        for (const row of rows) {
+          const key = primaryKeyOf(schema, row);
+          const position = positions.get(key);
+
+          if (position === undefined) {
+            positions.set(key, table.rows.length);
+            table.rows.push(row);
+          } else {
+            table.rows[position] = row;
+          }
+        }
       },
-      writeState: async (pipeline, state) => {
-        states.set(pipeline, state);
+      writeState: async (table, state) => {
+        states.set(table, state);
       },
       commit: async () => {
         committed = { tables, states };
@@ -101,7 +129,7 @@ export const memory = (): MemoryDestination => {
   return {
     name: "memory",
     connect: async () => ({
-      readState: async (pipeline) => committed.states.get(pipeline),
+      readState: async (table) => committed.states.get(table),
       begin: async () => begin(),
       close: async () => {},
     }),

@@ -1,4 +1,4 @@
-import { createPipeline, defineResource } from "@datatap/core";
+import { datatap, resource } from "@datatap/core";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,12 +23,11 @@ const select = (sql: string) => plain(database.prepare(sql).all());
 
 describe("sqlite destination", () => {
   it("creates tables and writes typed rows", async () => {
-    const issues = defineResource({
-      name: "issues",
+    const issues = resource("issues", {
       load: () => [{ id: 1, title: "Crash", open: true, score: 1.5, author: { login: "ada" } }],
     });
 
-    await createPipeline({ name: "github", destination: sqlite({ database }) }).run(issues);
+    await datatap({ destination: sqlite({ database }) }).run(issues);
 
     expect(select("SELECT id, title, open, score, author__login FROM issues")).toStrictEqual([
       { id: 1, title: "Crash", open: 1, score: 1.5, author__login: "ada" },
@@ -36,10 +35,9 @@ describe("sqlite destination", () => {
   });
 
   it("upserts merge tables by primary key", async () => {
-    const pipeline = createPipeline({ name: "tickets", destination: sqlite({ database }) });
+    const tap = datatap({ destination: sqlite({ database }) });
     let run = 0;
-    const tickets = defineResource({
-      name: "tickets",
+    const tickets = resource("tickets", {
       write: "merge",
       primaryKey: "id",
       load: () => {
@@ -54,8 +52,8 @@ describe("sqlite destination", () => {
       },
     });
 
-    await pipeline.run(tickets);
-    await pipeline.run(tickets);
+    await tap.run(tickets);
+    await tap.run(tickets);
 
     expect(select("SELECT id, status FROM tickets ORDER BY id")).toStrictEqual([
       { id: 1, status: "closed" },
@@ -64,14 +62,13 @@ describe("sqlite destination", () => {
   });
 
   it("rejects a NULL primary key in merge tables", async () => {
-    const tags = defineResource({
-      name: "tags",
+    const tags = resource("tags", {
       write: "merge",
       primaryKey: "slug",
       load: () => [{ slug: "a" }],
     });
 
-    await createPipeline({ name: "tags", destination: sqlite({ database }) }).run(tags);
+    await datatap({ destination: sqlite({ database }) }).run(tags);
 
     expect(() => database.exec("INSERT INTO tags (slug) VALUES (NULL)")).toThrow(
       /NOT NULL constraint failed: tags\.slug/,
@@ -79,8 +76,7 @@ describe("sqlite destination", () => {
   });
 
   it("orders timestamps with different UTC offsets chronologically", async () => {
-    const events = defineResource({
-      name: "events",
+    const events = resource("events", {
       load: () => [
         { id: 1, at: "2026-01-02T03:04:05+02:00" },
         { id: 2, at: "2026-01-02T02:00:00Z" },
@@ -88,7 +84,7 @@ describe("sqlite destination", () => {
       ],
     });
 
-    await createPipeline({ name: "events", destination: sqlite({ database }) }).run(events);
+    await datatap({ destination: sqlite({ database }) }).run(events);
 
     expect(select("SELECT id FROM events ORDER BY at")).toStrictEqual([
       { id: 1 },
@@ -97,18 +93,17 @@ describe("sqlite destination", () => {
     ]);
   });
 
-  it("writes integer keys above 2^53 when the pipeline already has state", async () => {
-    const pipeline = createPipeline({ name: "ledger", destination: sqlite({ database }) });
-    const first = defineResource({ name: "first", load: () => [{ id: 1 }] });
-    const accounts = defineResource({
-      name: "accounts",
+  it("writes integer keys above 2^53 when the table already has state", async () => {
+    const tap = datatap({ destination: sqlite({ database }) });
+    const first = resource("first", { load: () => [{ id: 1 }] });
+    const accounts = resource("accounts", {
       write: "merge",
       primaryKey: "id",
       load: () => [{ id: 9_007_199_254_740_993n }],
     });
 
-    await pipeline.run(first);
-    await pipeline.run(accounts);
+    await tap.run(first);
+    await tap.run(accounts);
 
     const statement = database.prepare("SELECT id FROM accounts");
     statement.setReadBigInts(true);
@@ -117,10 +112,9 @@ describe("sqlite destination", () => {
   });
 
   it("adds columns and replaces rows across runs", async () => {
-    const pipeline = createPipeline({ name: "plans", destination: sqlite({ database }) });
+    const tap = datatap({ destination: sqlite({ database }) });
     let run = 0;
-    const plans = defineResource({
-      name: "plans",
+    const plans = resource("plans", {
       write: "replace",
       load: () => {
         run += 1;
@@ -129,17 +123,16 @@ describe("sqlite destination", () => {
       },
     });
 
-    await pipeline.run(plans);
-    await pipeline.run(plans);
+    await tap.run(plans);
+    await tap.run(plans);
 
     expect(select("SELECT id, tier FROM plans")).toStrictEqual([{ id: 2, tier: "pro" }]);
   });
 
   it("keeps incremental state in the database between runs", async () => {
     const seen: Array<unknown> = [];
-    const events = defineResource({
-      name: "events",
-      incremental: { field: "at" },
+    const events = resource("events", {
+      cursor: { field: "at" },
       load: ({ lastValue }) => {
         seen.push(lastValue);
 
@@ -147,28 +140,28 @@ describe("sqlite destination", () => {
       },
     });
 
-    await createPipeline({ name: "sync", destination: sqlite({ database }) }).run(events);
-    await createPipeline({ name: "sync", destination: sqlite({ database }) }).run(events);
+    await datatap({ destination: sqlite({ database }) }).run(events);
+    await datatap({ destination: sqlite({ database }) }).run(events);
 
     expect(seen).toStrictEqual([undefined, 2]);
     expect(select("SELECT at FROM events")).toStrictEqual([{ at: 1 }, { at: 2 }]);
-    expect(select("SELECT pipeline_name FROM _datatap_state")).toStrictEqual([
-      { pipeline_name: "sync" },
+    expect(select("SELECT table_name FROM _datatap_state")).toStrictEqual([
+      { table_name: "events" },
     ]);
   });
 
   it("rolls back the table and state when a resource fails", async () => {
-    const broken = defineResource({
-      name: "broken",
+    const broken = resource("broken", {
       async *load() {
         yield { id: 1 };
         throw new Error("boom");
       },
     });
 
-    await expect(
-      createPipeline({ name: "broken", destination: sqlite({ database }) }).run(broken),
-    ).rejects.toMatchObject({ _tag: "RunError", cause: { _tag: "ExtractError" } });
+    await expect(datatap({ destination: sqlite({ database }) }).run(broken)).rejects.toMatchObject({
+      _tag: "RunError",
+      cause: { _tag: "ExtractError" },
+    });
     expect(select("SELECT name FROM sqlite_master WHERE type = 'table'")).toStrictEqual([]);
   });
 });
@@ -186,11 +179,11 @@ describe("sqlite destination with a file path", () => {
 
   it("opens and closes its own connection on every run", async () => {
     const path = join(directory, "data.db");
-    const pipeline = createPipeline({ name: "file", destination: sqlite({ path }) });
-    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+    const tap = datatap({ destination: sqlite({ path }) });
+    const rows = resource("rows", { load: () => [{ id: 1 }] });
 
-    await pipeline.run(rows);
-    await pipeline.run(rows);
+    await tap.run(rows);
+    await tap.run(rows);
 
     const file = new DatabaseSync(path);
 
@@ -204,8 +197,8 @@ describe("sqlite destination with a file path", () => {
     wal.exec("PRAGMA journal_mode = WAL");
     wal.close();
 
-    await createPipeline({ name: "wal", destination: sqlite({ path }) }).run(
-      defineResource({ name: "rows", load: () => [{ id: 1 }] }),
+    await datatap({ destination: sqlite({ path }) }).run(
+      resource("rows", { load: () => [{ id: 1 }] }),
     );
 
     expect(existsSync(`${path}-wal`)).toBe(false);

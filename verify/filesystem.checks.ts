@@ -1,16 +1,16 @@
 import type { Checker } from "./checker.ts";
-import type { Incremental } from "./report.ts";
+import type { CursorState } from "./report.ts";
 
 type Step = (check: Checker) => void;
 
-const FIRST_CURSOR: Incremental = {
-  cursor: "updated_at",
-  lastValue: "2026-01-01T02:04:00.000Z",
+const FIRST_CURSOR: CursorState = {
+  field: "updated_at",
+  value: "2026-01-01T02:04:00.000Z",
   boundary: ["[249]", "[250]"],
 };
-const TOUCHED_CURSOR: Incremental = {
-  cursor: "updated_at",
-  lastValue: "2026-06-01T00:03:00.000Z",
+const TOUCHED_CURSOR: CursorState = {
+  field: "updated_at",
+  value: "2026-06-01T00:03:00.000Z",
   boundary: ["[3]"],
 };
 const ORDERS = 250;
@@ -22,7 +22,7 @@ const servedOrders = (lines: ReadonlyArray<string>) =>
     line.startsWith("served /orders ") ? [line.slice("served /orders ".length)] : [],
   );
 
-const appendedOrders = (check: Checker, rows: number, cursor: Incremental) => {
+const appendedOrders = (check: Checker, rows: number, cursor: CursorState) => {
   const stats = check.table("orders");
 
   check.equal(
@@ -31,7 +31,7 @@ const appendedOrders = (check: Checker, rows: number, cursor: Incremental) => {
     [rows, ORDERS],
   );
   check.cursor(cursor);
-  check.stateResources(["customers", "orders"]);
+  check.stateTables(["customers", "orders"]);
 };
 
 const incrementalTouch: Step = (check) => {
@@ -39,7 +39,7 @@ const incrementalTouch: Step = (check) => {
 
   check.exit("run", run, 0);
   check.equal("orders-requests", servedOrders(check.server("server")), [
-    `page=1 since=${String(FIRST_CURSOR.lastValue)} rows=5`,
+    `page=1 since=${String(FIRST_CURSOR.value)} rows=5`,
   ]);
   check.equal("outcomes", run.outcomes, ["customers:loaded:5", `orders:loaded:${TOUCHED}`]);
   appendedOrders(check, ORDERS + TOUCHED, TOUCHED_CURSOR);
@@ -54,7 +54,7 @@ const incrementalRepeat: Step = (check) => {
 
   check.exit("run", run, 0);
   check.equal("orders-requests", servedOrders(check.server("server")), [
-    `page=1 since=${String(TOUCHED_CURSOR.lastValue)} rows=1`,
+    `page=1 since=${String(TOUCHED_CURSOR.value)} rows=1`,
   ]);
   check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:loaded:0"]);
   appendedOrders(check, ORDERS + TOUCHED, TOUCHED_CURSOR);
@@ -116,7 +116,7 @@ const missingBucket: Step = (check) => {
     kind: "data",
     retryable: false,
     hintIncludes: "bucket does not exist",
-    outcomes: ["customers:skipped", "orders:skipped"],
+    outcomes: ["customers:failed", "orders:skipped"],
   });
   nothingStored(check);
 };
@@ -126,7 +126,7 @@ const unreachableEndpoint: Step = (check) => {
     kind: "transient",
     retryable: true,
     hintIncludes: "S3 could not be reached",
-    outcomes: ["customers:skipped", "orders:skipped"],
+    outcomes: ["customers:failed", "orders:skipped"],
   });
   nothingStored(check);
 };

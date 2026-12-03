@@ -1,4 +1,4 @@
-import { createPipeline, defineResource } from "@datatap/core";
+import { datatap, resource } from "@datatap/core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vite-plus/test";
 
@@ -36,8 +36,7 @@ const select = async (sql: string, values: ReadonlyArray<string> = []) =>
 describe("postgres destination", () => {
   it("creates a table with native column types in its own schema", async () => {
     const schema = freshSchema();
-    const events = defineResource({
-      name: "events",
+    const events = resource("events", {
       load: () => [
         {
           id: 9_007_199_254_740_993n,
@@ -51,10 +50,7 @@ describe("postgres destination", () => {
       ],
     });
 
-    await createPipeline({
-      name: "types",
-      destination: postgres({ connectionString: databaseUrl, schema }),
-    }).run(events);
+    await datatap({ destination: postgres({ connectionString: databaseUrl, schema }) }).run(events);
 
     expect(
       await select(
@@ -91,11 +87,10 @@ describe("postgres destination", () => {
     const schema = freshSchema();
     const seen: Array<unknown> = [];
     let run = 0;
-    const tickets = defineResource({
-      name: "tickets",
+    const tickets = resource("tickets", {
       write: "merge",
       primaryKey: "id",
-      incremental: { field: "updated_at" },
+      cursor: { field: "updated_at" },
       load: ({ lastValue }) => {
         seen.push(lastValue);
         run += 1;
@@ -110,8 +105,8 @@ describe("postgres destination", () => {
     });
     const destination = postgres({ connectionString: databaseUrl, schema });
 
-    await createPipeline({ name: "tickets", destination }).run(tickets);
-    await createPipeline({ name: "tickets", destination }).run(tickets);
+    await datatap({ destination }).run(tickets);
+    await datatap({ destination }).run(tickets);
 
     expect(seen).toStrictEqual([undefined, "2026-01-02T00:00:00Z"]);
     expect(await select(`SELECT id, status FROM "${schema}".tickets ORDER BY id`)).toStrictEqual([
@@ -120,16 +115,15 @@ describe("postgres destination", () => {
     ]);
     expect(
       await select(
-        `SELECT pipeline_name, state->'resources'->'tickets'->'incremental'->>'lastValue' AS cursor FROM "${schema}"._datatap_state`,
+        `SELECT table_name, state #>> '{cursor,value}' AS cursor FROM "${schema}"._datatap_state`,
       ),
-    ).toStrictEqual([{ pipeline_name: "tickets", cursor: "2026-01-03T00:00:00Z" }]);
+    ).toStrictEqual([{ table_name: "tickets", cursor: "2026-01-03T00:00:00Z" }]);
   });
 
   it("adds columns and replaces rows across runs", async () => {
     const schema = freshSchema();
     let run = 0;
-    const plans = defineResource({
-      name: "plans",
+    const plans = resource("plans", {
       write: "replace",
       load: () => {
         run += 1;
@@ -137,13 +131,10 @@ describe("postgres destination", () => {
         return run === 1 ? [{ id: 1 }, { id: 2 }] : [{ id: 3, tier: "pro" }];
       },
     });
-    const pipeline = createPipeline({
-      name: "plans",
-      destination: postgres({ connectionString: databaseUrl, schema }),
-    });
+    const tap = datatap({ destination: postgres({ connectionString: databaseUrl, schema }) });
 
-    await pipeline.run(plans);
-    await pipeline.run(plans);
+    await tap.run(plans);
+    await tap.run(plans);
 
     expect(await select(`SELECT id, tier FROM "${schema}".plans`)).toStrictEqual([
       { id: "3", tier: "pro" },
@@ -152,8 +143,7 @@ describe("postgres destination", () => {
 
   it("rolls back the table, its schema change and the state when a resource fails", async () => {
     const schema = freshSchema();
-    const broken = defineResource({
-      name: "broken",
+    const broken = resource("broken", {
       async *load() {
         yield { id: 1 };
         throw new Error("upstream timeout");
@@ -161,10 +151,7 @@ describe("postgres destination", () => {
     });
 
     await expect(
-      createPipeline({
-        name: "broken",
-        destination: postgres({ connectionString: databaseUrl, schema }),
-      }).run(broken),
+      datatap({ destination: postgres({ connectionString: databaseUrl, schema }) }).run(broken),
     ).rejects.toMatchObject({
       _tag: "RunError",
       message: 'Resource "broken" failed: upstream timeout',
@@ -182,19 +169,15 @@ describe("postgres destination", () => {
   it("shortens names longer than 63 characters the same way on every run", async () => {
     const schema = freshSchema();
     const field = "a_very_long_field_name_that_goes_well_beyond_the_postgres_identifier_limit";
-    const records = defineResource({
-      name: "records",
+    const records = resource("records", {
       write: "merge",
       primaryKey: "id",
       load: () => [{ id: 1, [field]: "first" }],
     });
-    const pipeline = createPipeline({
-      name: "long",
-      destination: postgres({ connectionString: databaseUrl, schema }),
-    });
+    const tap = datatap({ destination: postgres({ connectionString: databaseUrl, schema }) });
 
-    await pipeline.run(records);
-    await pipeline.run(records);
+    await tap.run(records);
+    await tap.run(records);
 
     expect(
       await select(
@@ -210,8 +193,8 @@ describe("postgres destination", () => {
   it("leaves a pool you pass in open", async () => {
     const schema = freshSchema();
 
-    await createPipeline({ name: "pool", destination: postgres({ pool, schema }) }).run(
-      defineResource({ name: "rows", load: () => [{ id: 1 }] }),
+    await datatap({ destination: postgres({ pool, schema }) }).run(
+      resource("rows", { load: () => [{ id: 1 }] }),
     );
 
     expect(await select(`SELECT id FROM "${schema}".rows`)).toStrictEqual([{ id: "1" }]);
@@ -222,9 +205,8 @@ describe("postgres destination", () => {
     const single = new Pool({ connectionString: databaseUrl, max: 1 });
 
     await expect(
-      createPipeline({ name: "single", destination: postgres({ pool: single, schema }) }).run(
-        defineResource({
-          name: "broken",
+      datatap({ destination: postgres({ pool: single, schema }) }).run(
+        resource("broken", {
           async *load() {
             yield { id: 1 };
             throw new Error("upstream timeout");

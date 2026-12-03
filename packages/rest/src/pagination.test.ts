@@ -2,7 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { JsonValue } from "./json.ts";
 import { estimatedTotalOf, firstPage, nextLink, nextPage } from "./pagination.ts";
-import type { Page } from "./pagination.ts";
+
+type Page = Parameters<typeof nextPage>[1];
 
 const base = new URL("https://api.example.com/items?sort=asc");
 

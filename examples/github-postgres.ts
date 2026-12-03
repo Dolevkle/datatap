@@ -1,11 +1,10 @@
-import { createPipeline } from "datatap";
+import { datatap } from "datatap";
 import { postgres } from "datatap/postgres";
-import { readPath, restApi } from "datatap/rest";
+import { bearer, rest } from "datatap/rest";
 import { Pool } from "pg";
 
 const connectionString = process.env["DATABASE_URL"];
 const repository = process.argv[2] ?? "voidzero-dev/setup-vp";
-const token = process.env["GITHUB_TOKEN"];
 
 if (connectionString === undefined) {
   console.error(
@@ -16,43 +15,23 @@ if (connectionString === undefined) {
 
 const pool = new Pool({ connectionString });
 
-const github = restApi({
-  name: "github",
-  client: {
-    baseUrl: `https://api.github.com/repos/${repository}`,
-    headers: { "x-github-api-version": "2022-11-28" },
-    auth: token === undefined ? undefined : { type: "bearer", token },
-    paginator: { type: "link-header" },
-  },
-  resources: [
-    {
-      name: "issues",
-      write: "merge",
-      primaryKey: "id",
-      endpoint: { path: "issues", params: { state: "all", per_page: 100 } },
-      incremental: { field: "updated_at", param: "since", start: "2020-01-01T00:00:00Z" },
-      map: (issue) => ({
-        id: issue["id"],
-        number: issue["number"],
-        title: issue["title"],
-        state: issue["state"],
-        author: readPath(issue, "user.login"),
-        is_pull_request: issue["pull_request"] !== undefined,
-        labels: issue["labels"],
-        created_at: issue["created_at"],
-        updated_at: issue["updated_at"],
-        closed_at: issue["closed_at"],
-      }),
-    },
-  ],
+const github = rest({
+  baseUrl: `https://api.github.com/repos/${repository}`,
+  headers: { "x-github-api-version": "2022-11-28" },
+  auth: bearer(process.env["GITHUB_TOKEN"]),
+  paginate: "link-header",
 });
 
-const pipeline = createPipeline({
-  name: `github-${repository}`,
-  destination: postgres({ pool, schema: "github" }),
+const issues = github.resource("issues", {
+  params: { state: "all", per_page: 100 },
+  filter: (issue) => issue["pull_request"] === undefined,
+  write: "merge",
+  primaryKey: "id",
+  cursor: { field: "updated_at", param: "since", start: "2020-01-01T00:00:00Z" },
 });
 
-const result = await pipeline.run(github);
+const tap = datatap({ destination: postgres({ pool, schema: "github" }) });
+const result = await tap.run(issues);
 
 console.log(`${result.resources[0]?.rowCount ?? 0} rows into "github.issues"`);
 
@@ -60,7 +39,7 @@ const columns = await pool.query(
   "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'github' AND table_name = 'issues' ORDER BY ordinal_position",
 );
 const recent = await pool.query(
-  "SELECT number, title, state, author, updated_at FROM github.issues ORDER BY updated_at DESC LIMIT 5",
+  "SELECT number, title, state, user__login AS author, updated_at FROM github.issues ORDER BY updated_at DESC LIMIT 5",
 );
 
 console.table(columns.rows);

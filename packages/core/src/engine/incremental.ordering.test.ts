@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { memory } from "../memory.ts";
-import { createPipeline } from "../pipeline.ts";
-import { defineResource } from "../resource.ts";
+import { datatap } from "../datatap.ts";
+import { resource } from "../resource.ts";
 
 const twoRuns = async (
   first: ReadonlyArray<object>,
@@ -10,19 +10,18 @@ const twoRuns = async (
   start?: string,
 ) => {
   const destination = memory();
-  const pipeline = createPipeline({ name: "ordering", destination });
+  const tap = datatap({ destination });
   let page = first;
-  const items = defineResource({
-    name: "items",
+  const items = resource("items", {
     write: "merge",
     primaryKey: "id",
-    incremental: start === undefined ? { field: "cursor" } : { field: "cursor", start },
+    cursor: { field: "cursor", start },
     load: () => page,
   });
 
-  await pipeline.run(items);
+  await tap.run(items);
   page = second;
-  await pipeline.run(items);
+  await tap.run(items);
 
   return destination.tables().some(({ name }) => name === "items")
     ? destination.rows("items").map(({ id }) => id)
@@ -131,12 +130,11 @@ const permutations = <T>(values: ReadonlyArray<T>): ReadonlyArray<ReadonlyArray<
       );
 
 const storedCursorAndRerunRows = async (cursors: ReadonlyArray<string>) => {
-  const pipeline = createPipeline({ name: "ordering", destination: memory() });
+  const tap = datatap({ destination: memory() });
   const records = cursors.map((cursor, index) => ({ id: index, cursor }));
   let seenLastValue: unknown;
-  const items = defineResource({
-    name: "items",
-    incremental: { field: "cursor" },
+  const items = resource("items", {
+    cursor: { field: "cursor" },
     load: ({ lastValue }) => {
       seenLastValue = lastValue;
 
@@ -144,8 +142,8 @@ const storedCursorAndRerunRows = async (cursors: ReadonlyArray<string>) => {
     },
   });
 
-  await pipeline.run(items);
-  const rerun = await pipeline.run(items);
+  await tap.run(items);
+  const rerun = await tap.run(items);
 
   return { cursor: seenLastValue, rerunRows: rerun.resources[0]?.rowCount };
 };

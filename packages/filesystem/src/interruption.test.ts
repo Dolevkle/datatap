@@ -1,5 +1,5 @@
 import { ListMultipartUploadsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
-import { createPipeline, defineResource } from "@datatap/core";
+import { datatap, resource } from "@datatap/core";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -17,8 +17,6 @@ import { freshBucket, testClient } from "./s3.test-utils.ts";
 import type { Storage } from "./storage.ts";
 
 const FIXTURE = fileURLToPath(new URL("interrupted-run.fixture.ts", import.meta.url));
-
-const PIPELINE = "interrupted";
 
 const client = testClient(inject("s3Endpoint"));
 
@@ -85,8 +83,8 @@ const TARGETS: ReadonlyArray<readonly [string, () => Promise<Target>]> = [
 ];
 
 const runOnce = (storage: Storage, ids: ReadonlyArray<number>) =>
-  createPipeline({ name: PIPELINE, destination: filesystem({ storage, format: "jsonl" }) }).run(
-    defineResource({ name: "rows", load: () => ids.map((id) => ({ id, payload: "small" })) }),
+  datatap({ destination: filesystem({ storage, format: "jsonl" }) }).run(
+    resource("rows", { load: () => ids.map((id) => ({ id, payload: "small" })) }),
   );
 
 const midResourceChild = async (args: ReadonlyArray<string>) => {
@@ -120,7 +118,7 @@ const midResourceChild = async (args: ReadonlyArray<string>) => {
 const interruptedRun = async (targetOf: () => Promise<Target>) => {
   const target = await targetOf();
   await runOnce(target.storage, [0]);
-  const committed = await manifestOf(target.storage, PIPELINE);
+  const committed = await manifestOf(target.storage, "rows");
 
   return { target, committed, ...(await midResourceChild(target.args)) };
 };
@@ -142,9 +140,7 @@ const startedMidResource = (targetOf: () => Promise<Target>) => {
 };
 
 const strayKeys = async (target: Target) => {
-  const listed = new Set(
-    Object.values((await manifestOf(target.storage, PIPELINE))?.files ?? {}).flat(),
-  );
+  const listed = new Set((await manifestOf(target.storage, "rows"))?.files ?? []);
 
   return (await target.dataKeys()).filter(
     (key) => !key.startsWith("_datatap/") && !listed.has(key),
@@ -161,14 +157,14 @@ describe.each(TARGETS)("a run into %s killed mid-resource", (_name, targetOf) =>
 
     expect({
       exit: await exited,
-      manifest: await manifestOf(target.storage, PIPELINE),
+      manifest: await manifestOf(target.storage, "rows"),
       strays: await strayKeys(target),
       openUploads: await target.openUploads(),
     }).toStrictEqual({ exit: [null, "SIGKILL"], manifest: committed, strays: [], openUploads: 1 });
 
     await runOnce(target.storage, [1]);
 
-    expect(await readTable(target.storage, PIPELINE, "rows", "jsonl")).toStrictEqual([
+    expect(await readTable(target.storage, "rows", "jsonl")).toStrictEqual([
       { id: 0, payload: "small" },
       { id: 1, payload: "small" },
     ]);
@@ -186,7 +182,7 @@ describe.each(TARGETS)("a run into %s stopped mid-resource by SIGTERM", (_name, 
     expect({
       exit: await exited,
       outcome: lines.at(-1),
-      manifest: await manifestOf(target.storage, PIPELINE),
+      manifest: await manifestOf(target.storage, "rows"),
       strays: await strayKeys(target),
       openUploads: await target.openUploads(),
     }).toStrictEqual({

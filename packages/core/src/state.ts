@@ -16,23 +16,16 @@ export const Table = Schema.Struct({
   columns: Schema.Array(Column),
 });
 
-const IncrementalValue = Schema.Union([Schema.String, Schema.Finite]);
-
-export const PipelineState = Schema.Struct({
-  version: Schema.Literal(1),
-  tables: Schema.Record(Schema.String, Table),
-  resources: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      incremental: Schema.optionalKey(
-        Schema.Struct({
-          cursor: Schema.String,
-          lastValue: IncrementalValue,
-          boundary: Schema.Array(Schema.String),
-        }),
-      ),
-    }),
-  ),
+export const CursorState = Schema.Struct({
+  field: Schema.String,
+  value: Schema.Union([Schema.String, Schema.Finite]),
+  boundary: Schema.Array(Schema.String),
 });
 
-export const StateJson = Schema.fromJsonString(PipelineState);
+export const TableState = Schema.Struct({
+  version: Schema.Literal(2),
+  schema: Schema.optional(Table),
+  cursor: Schema.optional(CursorState),
+});
+
+export const StateJson = Schema.fromJsonString(TableState);

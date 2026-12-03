@@ -10,7 +10,7 @@ export class StateConflict extends Schema.TaggedError<
   }
 
   get hint() {
-    return "Another run committed the same resource of this pipeline while this run was loading it. The files this run wrote were removed. Run again, and do not run one resource of a pipeline twice at the same time.";
+    return "Another run committed the same table while this run was loading it. The files this run wrote were removed. Run again, and do not load one table from two runs at the same time.";
   }
 }
 
@@ -23,7 +23,7 @@ export class StateLocked extends Schema.TaggedError<
   }
 
   get hint() {
-    return "Another run is writing the pipeline state, or a run stopped while it held the lock. The files this run wrote were removed. Run again; if no run is active, delete the .lock file next to the state file.";
+    return "Another run is writing this table's state, or a run stopped while it held the lock. The files this run wrote were removed. Run again; if no run is active, delete the .lock file next to the state file.";
   }
 }
 
@@ -49,7 +49,7 @@ export class UnwritableValue extends Schema.TaggedError<
   }
 
   get hint() {
-    return "A row holds a value that its column's type cannot store. Convert the value in the resource's map so that every row gives the column the same type.";
+    return "A row holds a value that its column's type cannot store. Convert the value where the resource builds its records, so that every row gives the column the same type.";
   }
 }
 

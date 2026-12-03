@@ -8,7 +8,7 @@ import type { Storage } from "./storage.ts";
 const StoredState = Schema.fromJsonString(
   Schema.Struct({
     state: Schema.String,
-    files: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+    files: Schema.Array(Schema.String),
   }),
 );
 
@@ -28,8 +28,8 @@ type StoredRow = typeof StoredRow.Type;
 
 const decodeText = (body: Uint8Array) => new TextDecoder().decode(body);
 
-export const manifestOf = async (storage: Storage, pipeline: string) => {
-  const stored = await storage.read(stateKey(pipeline));
+export const manifestOf = async (storage: Storage, table: string) => {
+  const stored = await storage.read(stateKey(table));
 
   return stored === undefined ? undefined : Schema.decodeSync(StoredState)(decodeText(stored.body));
 };
@@ -63,21 +63,15 @@ const withNumbers = ({ _datatap_load_id: _loadId, ...row }: StoredRow) =>
     ]),
   );
 
-export const readTable = async (
-  storage: Storage,
-  pipeline: string,
-  table: string,
-  format: FileFormat,
-) => {
-  const manifest = await manifestOf(storage, pipeline);
-  const files = manifest?.files[table] ?? [];
+export const readTable = async (storage: Storage, table: string, format: FileFormat) => {
+  const files = (await manifestOf(storage, table))?.files ?? [];
   const rows = await Promise.all(files.map((key) => readRows(storage, key, format)));
 
   return rows.flat().map(withNumbers);
 };
 
-export const readFirstFile = async (storage: Storage, pipeline: string, table: string) => {
-  const key = (await manifestOf(storage, pipeline))?.files[table]?.[0];
+export const readFirstFile = async (storage: Storage, table: string) => {
+  const key = (await manifestOf(storage, table))?.files[0];
   const stored = key === undefined ? undefined : await storage.read(key);
 
   return stored?.body;

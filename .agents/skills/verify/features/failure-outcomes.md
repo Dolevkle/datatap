@@ -11,7 +11,7 @@ When the API fails partway through a resource, `run` rejects with a `RunError` t
 
 ## How to get to it (user POV)
 
-- The app catches `RunError` from `pipeline.run()` and decides from `retryable` and `resources` whether to schedule a retry.
+- The app catches `RunError` from `datatap({ destination }).run()` and decides from `retryable` and `resources` whether to schedule a retry.
 
 ## Driving it with verify/pipeline.ts
 
@@ -20,7 +20,7 @@ Preconditions:
 - An empty SQLite path, or a Postgres URL from `postgres.sh up`.
 
 - **Whole journey.** Run `.agents/skills/verify/scripts/journeys.sh --journey failure --sqlite <file>` or `--postgres <url>`.
-- **`failure/fail` checks.** The server answers `/orders` page 3 with a 503 (`server-failed-page-3`), after pages 1 and 2 filled one batch (`batch-written-before-failure`). `run-exit` is 1, `retryable` is `true`, `outcomes` is `customers:loaded:5`, `orders:failed`, and `message-names-503` finds `returned 503 Service Unavailable`. In the database, `customers` has 5 rows, `orders-table` is `missing`, and `state-resources` is `["customers"]`.
+- **`failure/fail` checks.** The server answers `/orders` page 3 with a 503 (`server-failed-page-3`), after pages 1 and 2 filled one batch (`batch-written-before-failure`). `run-exit` is 1, `retryable` is `true`, `outcomes` is `customers:loaded:5`, `orders:failed`, and `message-names-503` finds `returned 503 Service Unavailable`. In the database, `customers` has 5 rows, `orders-table` is `missing`, and `state-tables` is `["customers"]`.
 - **`failure/recover` checks.** A clean run loads 250 orders once with the first-run cursor.
 - **By hand.** `serve --fail-on-page 3`, then `run`. The last line is `run-error {...}` and the exit code is 1.
 

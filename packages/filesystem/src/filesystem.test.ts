@@ -1,4 +1,4 @@
-import { createPipeline, defineResource } from "@datatap/core";
+import { datatap, resource } from "@datatap/core";
 import type { TableSchema } from "@datatap/core";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -131,8 +131,7 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
   const destination = () => filesystem({ storage: storage(), format });
 
   it("writes typed rows and lists the file in the state object", async () => {
-    const issues = defineResource({
-      name: "issues",
+    const issues = resource("issues", {
       load: () => [
         { id: 1, title: "Crash", open: true, score: 1.5, author: { login: "ada" } },
         {
@@ -145,9 +144,9 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
       ],
     });
 
-    await createPipeline({ name: "github", destination: destination() }).run(issues);
+    await datatap({ destination: destination() }).run(issues);
 
-    expect(await readTable(storage(), "github", "issues", format)).toStrictEqual([
+    expect(await readTable(storage(), "issues", format)).toStrictEqual([
       {
         id: 1,
         title: "Crash",
@@ -160,35 +159,32 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
   });
 
   it("appends a new file on every run", async () => {
-    const pipeline = createPipeline({ name: "log", destination: destination() });
-    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+    const tap = datatap({ destination: destination() });
+    const rows = resource("rows", { load: () => [{ id: 1 }] });
 
-    await pipeline.run(rows);
-    await pipeline.run(rows);
+    await tap.run(rows);
+    await tap.run(rows);
 
-    const manifest = await manifestOf(storage(), "log");
+    const manifest = await manifestOf(storage(), "rows");
 
     expect({
       files: manifest?.files,
       onDisk: filesOnDisk("rows"),
-      rows: await readTable(storage(), "log", "rows", format),
+      rows: await readTable(storage(), "rows", format),
     }).toStrictEqual({
-      files: {
-        rows: [
-          expect.stringMatching(fileKey("rows", format)),
-          expect.stringMatching(fileKey("rows", format)),
-        ],
-      },
-      onDisk: manifest?.files["rows"]?.toSorted(),
+      files: [
+        expect.stringMatching(fileKey("rows", format)),
+        expect.stringMatching(fileKey("rows", format)),
+      ],
+      onDisk: manifest?.files.toSorted(),
       rows: [{ id: 1 }, { id: 1 }],
     });
   });
 
   it("replaces the rows of a replace resource and deletes the old files", async () => {
-    const pipeline = createPipeline({ name: "plans", destination: destination() });
+    const tap = datatap({ destination: destination() });
     let run = 0;
-    const plans = defineResource({
-      name: "plans",
+    const plans = resource("plans", {
       write: "replace",
       load: () => {
         run += 1;
@@ -197,31 +193,30 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
       },
     });
 
-    await pipeline.run(plans);
-    await pipeline.run(plans);
+    await tap.run(plans);
+    await tap.run(plans);
 
     const manifest = await manifestOf(storage(), "plans");
 
     expect({
       files: manifest?.files,
       onDisk: filesOnDisk("plans"),
-      rows: await readTable(storage(), "plans", "plans", format),
+      rows: await readTable(storage(), "plans", format),
     }).toStrictEqual({
-      files: { plans: [expect.stringMatching(fileKey("plans", format))] },
-      onDisk: manifest?.files["plans"],
+      files: [expect.stringMatching(fileKey("plans", format))],
+      onDisk: manifest?.files,
       rows: [{ id: 2, tier: "pro" }],
     });
   });
 
   it("keeps every batch when a later batch adds a column", async () => {
-    const events = defineResource({
-      name: "events",
+    const events = resource("events", {
       load: () => [{ id: 1 }, { id: 2, kind: "push" }],
     });
 
-    await createPipeline({ name: "events", destination: destination(), batchSize: 1 }).run(events);
+    await datatap({ destination: destination(), batchSize: 1 }).run(events);
 
-    expect(await readTable(storage(), "events", "events", format)).toStrictEqual([
+    expect(await readTable(storage(), "events", format)).toStrictEqual([
       { id: 1 },
       { id: 2, kind: "push" },
     ]);
@@ -229,9 +224,8 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
 
   it("keeps incremental state between runs", async () => {
     const seen: Array<unknown> = [];
-    const events = defineResource({
-      name: "events",
-      incremental: { field: "at" },
+    const events = resource("events", {
+      cursor: { field: "at" },
       load: ({ lastValue }) => {
         seen.push(lastValue);
 
@@ -239,15 +233,14 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
       },
     });
 
-    await createPipeline({ name: "sync", destination: destination() }).run(events);
-    await createPipeline({ name: "sync", destination: destination() }).run(events);
+    await datatap({ destination: destination() }).run(events);
+    await datatap({ destination: destination() }).run(events);
 
     expect(seen).toStrictEqual([undefined, 2]);
   });
 
   it("writes no files and no state when a resource fails", async () => {
-    const broken = defineResource({
-      name: "broken",
+    const broken = resource("broken", {
       async *load() {
         yield { id: 1 };
         throw new Error("boom");
@@ -255,7 +248,7 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     });
 
     await expect(
-      createPipeline({ name: "broken", destination: destination(), batchSize: 1 }).run(broken),
+      datatap({ destination: destination(), batchSize: 1 }).run(broken),
     ).rejects.toMatchObject({
       _tag: "RunError",
       cause: { _tag: "ExtractError" },
@@ -268,16 +261,13 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
   });
 
   it("refuses merge resources with a hint", async () => {
-    const tickets = defineResource({
-      name: "tickets",
+    const tickets = resource("tickets", {
       write: "merge",
       primaryKey: "id",
       load: () => [{ id: 1 }],
     });
 
-    await expect(
-      createPipeline({ name: "tickets", destination: destination() }).run(tickets),
-    ).rejects.toMatchObject({
+    await expect(datatap({ destination: destination() }).run(tickets)).rejects.toMatchObject({
       cause: {
         _tag: "DestinationError",
         kind: "data",
@@ -291,13 +281,13 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     const connection = await destination().connect();
     const slow = await connection.begin();
     const fast = await connection.begin();
-    await slow.readState("race");
-    await fast.readState("race");
+    await slow.claim("notes", new AbortController().signal);
+    await fast.claim("notes", new AbortController().signal);
     await slow.insert(notes, [{ _datatap_load_id: "slow", id: 1 }]);
     await fast.insert(notes, [{ _datatap_load_id: "fast", id: 2 }]);
-    await fast.writeState("race", "{}");
+    await fast.writeState("notes", "{}");
     await fast.commit(new AbortController().signal);
-    await slow.writeState("race", "{}");
+    await slow.writeState("notes", "{}");
 
     await expect(slow.commit(new AbortController().signal)).rejects.toMatchObject({
       _tag: "StateConflict",
@@ -306,15 +296,15 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     });
     await connection.close();
 
-    const manifest = await manifestOf(storage(), "race");
+    const manifest = await manifestOf(storage(), "notes");
 
     expect({
       files: manifest?.files,
       onDisk: filesOnDisk("notes"),
-      rows: await readTable(storage(), "race", "notes", format),
+      rows: await readTable(storage(), "notes", format),
     }).toStrictEqual({
-      files: { notes: [expect.stringMatching(fileKey("notes", format))] },
-      onDisk: manifest?.files["notes"],
+      files: [expect.stringMatching(fileKey("notes", format))],
+      onDisk: manifest?.files,
       rows: [{ id: 2 }],
     });
   });
@@ -326,13 +316,13 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     }).connect();
     const slow = await connection.begin();
     const fast = await connection.begin();
-    await slow.readState("race");
-    await fast.readState("race");
+    await slow.claim("notes", new AbortController().signal);
+    await fast.claim("notes", new AbortController().signal);
     await slow.insert(notes, [{ _datatap_load_id: "slow", id: 1 }]);
     await slow.insert(tags, [{ _datatap_load_id: "slow", id: 1 }]);
-    await fast.writeState("race", "{}");
+    await fast.writeState("notes", "{}");
     await fast.commit(new AbortController().signal);
-    await slow.writeState("race", "{}");
+    await slow.writeState("notes", "{}");
 
     await expect(slow.commit(new AbortController().signal)).rejects.toMatchObject({
       _tag: "StateConflict",
@@ -351,7 +341,7 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
       format,
     }).connect();
     const transaction = await connection.begin();
-    await transaction.readState("aborted");
+    await transaction.claim("notes", new AbortController().signal);
     await transaction.insert(notes, [{ _datatap_load_id: "a", id: 1 }]);
     await transaction.insert(tags, [{ _datatap_load_id: "a", id: 1 }]);
 
@@ -363,12 +353,10 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
 
   it("removes its files and fails as transient when the state lock is held", async () => {
     mkdirSync(join(directory, "_datatap"));
-    writeFileSync(join(directory, "_datatap", "locked.json.lock"), "");
-    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+    writeFileSync(join(directory, "_datatap", "rows.json.lock"), "");
+    const rows = resource("rows", { load: () => [{ id: 1 }] });
 
-    await expect(
-      createPipeline({ name: "locked", destination: destination() }).run(rows),
-    ).rejects.toMatchObject({
+    await expect(datatap({ destination: destination() }).run(rows)).rejects.toMatchObject({
       cause: {
         _tag: "DestinationError",
         kind: "transient",
@@ -379,25 +367,22 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
   });
 
   it("keeps its files when the state write fails in a way that may have written it", async () => {
-    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+    const rows = resource("rows", { load: () => [{ id: 1 }] });
 
     await expect(
-      createPipeline({
-        name: "ambiguous",
+      datatap({
         destination: filesystem({ storage: failingAfterStateWrite(storage()), format }),
       }).run(rows),
     ).rejects.toMatchObject({ _tag: "RunError" });
-    expect(await readTable(storage(), "ambiguous", "rows", format)).toStrictEqual([{ id: 1 }]);
+    expect(await readTable(storage(), "rows", format)).toStrictEqual([{ id: 1 }]);
   });
 
   it("fails with a data error when the state object is not datatap state", async () => {
     mkdirSync(join(directory, "_datatap"));
-    writeFileSync(join(directory, "_datatap", "bad.json"), "not json");
-    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+    writeFileSync(join(directory, "_datatap", "rows.json"), "not json");
+    const rows = resource("rows", { load: () => [{ id: 1 }] });
 
-    await expect(
-      createPipeline({ name: "bad", destination: destination() }).run(rows),
-    ).rejects.toMatchObject({
+    await expect(datatap({ destination: destination() }).run(rows)).rejects.toMatchObject({
       cause: {
         _tag: "DestinationError",
         kind: "data",
@@ -407,42 +392,41 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
   });
 
   it("names each file after the table and the load id", async () => {
-    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }] });
+    const rows = resource("rows", { load: () => [{ id: 1 }] });
 
-    const result = await createPipeline({ name: "named", destination: destination() }).run(rows);
+    const result = await datatap({ destination: destination() }).run(rows);
 
-    expect((await manifestOf(storage(), "named"))?.files).toStrictEqual({
-      rows: [expect.stringMatching(new RegExp(`^rows/${result.loadId}-[0-9a-z]{6}\\.${format}$`))],
-    });
+    expect((await manifestOf(storage(), "rows"))?.files).toStrictEqual([
+      expect.stringMatching(new RegExp(`^rows/${result.loadId}-[0-9a-z]{6}\\.${format}$`)),
+    ]);
   });
 
   it("names the folder of a table with letters outside ASCII exactly as the table", async () => {
-    const rows = defineResource({ name: "Café Orders", load: () => [{ id: 1 }] });
+    const rows = resource("Café Orders", { load: () => [{ id: 1 }] });
 
-    await createPipeline({ name: "unicode", destination: destination() }).run(rows);
+    await datatap({ destination: destination() }).run(rows);
 
     expect(readdirSync(directory).toSorted()).toStrictEqual(["_datatap", "café_orders"]);
   });
 
   it("writes one file for many batches of the same columns", async () => {
-    const rows = defineResource({ name: "rows", load: () => [{ id: 1 }, { id: 2 }, { id: 3 }] });
+    const rows = resource("rows", { load: () => [{ id: 1 }, { id: 2 }, { id: 3 }] });
 
-    await createPipeline({ name: "batches", destination: destination(), batchSize: 1 }).run(rows);
+    await datatap({ destination: destination(), batchSize: 1 }).run(rows);
 
     expect({
-      files: (await manifestOf(storage(), "batches"))?.files,
-      rows: await readTable(storage(), "batches", "rows", format),
+      files: (await manifestOf(storage(), "rows"))?.files,
+      rows: await readTable(storage(), "rows", format),
     }).toStrictEqual({
-      files: { rows: [expect.stringMatching(fileKey("rows", format))] },
+      files: [expect.stringMatching(fileKey("rows", format))],
       rows: [{ id: 1 }, { id: 2 }, { id: 3 }],
     });
   });
 
   it("empties a replace resource when a run loads no rows", async () => {
-    const pipeline = createPipeline({ name: "empty", destination: destination() });
+    const tap = datatap({ destination: destination() });
     let run = 0;
-    const plans = defineResource({
-      name: "plans",
+    const plans = resource("plans", {
       write: "replace",
       load: () => {
         run += 1;
@@ -451,10 +435,10 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
       },
     });
 
-    await pipeline.run(plans);
-    await pipeline.run(plans);
+    await tap.run(plans);
+    await tap.run(plans);
 
-    expect(await readTable(storage(), "empty", "plans", format)).toStrictEqual([]);
+    expect(await readTable(storage(), "plans", format)).toStrictEqual([]);
     expect(readdirSync(join(directory, "plans"))).toStrictEqual([]);
   });
 
@@ -464,10 +448,10 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
       format,
     }).connect();
     const transaction = await connection.begin();
-    await transaction.readState("partial");
+    await transaction.claim("notes", new AbortController().signal);
     await transaction.insert(notes, [{ _datatap_load_id: "a", id: 1 }]);
     await transaction.insert({ ...notes, name: "other" }, [{ _datatap_load_id: "a", id: 2 }]);
-    await transaction.writeState("partial", "{}");
+    await transaction.writeState("notes", "{}");
 
     await expect(transaction.commit(new AbortController().signal)).rejects.toThrow(
       "second completion failed",
@@ -477,95 +461,86 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
 
     expect(readdirSync(join(directory, "notes"))).toStrictEqual([]);
     expect(readdirSync(join(directory, "_datatap", "tmp"))).toStrictEqual([]);
-    expect(await manifestOf(storage(), "partial")).toBeUndefined();
+    expect(await manifestOf(storage(), "notes")).toBeUndefined();
   });
 });
 
 describe("filesystem destination when a batch adds a column", () => {
-  const events = defineResource({
-    name: "events",
+  const events = resource("events", {
     load: () => [{ id: 1 }, { id: 2, kind: "push" }],
   });
 
   it("starts a new Parquet file for the new schema", async () => {
-    await createPipeline({
-      name: "events",
+    await datatap({
       destination: filesystem({ storage: storage(), format: "parquet" }),
       batchSize: 1,
     }).run(events);
 
     expect({
       files: (await manifestOf(storage(), "events"))?.files,
-      rows: await readTable(storage(), "events", "events", "parquet"),
+      rows: await readTable(storage(), "events", "parquet"),
     }).toStrictEqual({
-      files: {
-        events: [
-          expect.stringMatching(fileKey("events", "parquet")),
-          expect.stringMatching(fileKey("events", "parquet")),
-        ],
-      },
+      files: [
+        expect.stringMatching(fileKey("events", "parquet")),
+        expect.stringMatching(fileKey("events", "parquet")),
+      ],
       rows: [{ id: 1 }, { id: 2, kind: "push" }],
     });
   });
 
   it("starts a new Parquet file when a value of another type makes a variant column", async () => {
-    const codes = defineResource({
-      name: "codes",
+    const codes = resource("codes", {
       load: () => [
         { id: 1, code: 7 },
         { id: 2, code: "x7" },
       ],
     });
 
-    await createPipeline({
-      name: "codes",
+    await datatap({
       destination: filesystem({ storage: storage(), format: "parquet" }),
       batchSize: 1,
     }).run(codes);
 
-    expect(await readTable(storage(), "codes", "codes", "parquet")).toStrictEqual([
+    expect(await readTable(storage(), "codes", "parquet")).toStrictEqual([
       { id: 1, code: 7 },
       { id: 2, code: null, code__v_text: "x7" },
     ]);
   });
 
   it("keeps writing the same JSON Lines file", async () => {
-    await createPipeline({
-      name: "events",
+    await datatap({
       destination: filesystem({ storage: storage(), format: "jsonl" }),
       batchSize: 1,
     }).run(events);
 
     expect({
       files: (await manifestOf(storage(), "events"))?.files,
-      rows: await readTable(storage(), "events", "events", "jsonl"),
+      rows: await readTable(storage(), "events", "jsonl"),
     }).toStrictEqual({
-      files: { events: [expect.stringMatching(fileKey("events", "jsonl"))] },
+      files: [expect.stringMatching(fileKey("events", "jsonl"))],
       rows: [{ id: 1 }, { id: 2, kind: "push" }],
     });
   });
 });
 
-const huge = defineResource({ name: "ledger", load: () => [{ id: 9_007_199_254_740_993n }] });
+const huge = resource("ledger", { load: () => [{ id: 9_007_199_254_740_993n }] });
 
 describe("filesystem destination with integers above 2^53", () => {
   it("writes them as exact JSON numbers in JSON Lines", async () => {
-    await createPipeline({
-      name: "ledger",
+    await datatap({
       destination: filesystem({ storage: storage(), format: "jsonl" }),
     }).run(huge);
 
-    expect(new TextDecoder().decode(await readFirstFile(storage(), "ledger", "ledger"))).toContain(
+    expect(new TextDecoder().decode(await readFirstFile(storage(), "ledger"))).toContain(
       '"id":9007199254740993}',
     );
   });
 
   it("writes them as exact INT64 values in Parquet", async () => {
-    await createPipeline({
-      name: "ledger",
+    await datatap({
       destination: filesystem({ storage: storage(), format: "parquet" }),
     }).run(huge);
-    const body = await readFirstFile(storage(), "ledger", "ledger");
+    const body = await readFirstFile(storage(), "ledger");
     const buffer = new ArrayBuffer(body?.length ?? 0);
     new Uint8Array(buffer).set(body ?? new Uint8Array());
 
@@ -577,16 +552,14 @@ describe("filesystem destination with integers above 2^53", () => {
 
 describe("filesystem destination writing parquet", () => {
   it("annotates columns so other readers see text, JSON and UTC timestamps", async () => {
-    const events = defineResource({
-      name: "events",
+    const events = resource("events", {
       load: () => [{ name: "push", at: "2026-01-02T03:04:05.123456+02:00", tags: ["infra"] }],
     });
 
-    await createPipeline({
-      name: "events",
+    await datatap({
       destination: filesystem({ storage: storage(), format: "parquet" }),
     }).run(events);
-    const body = await readFirstFile(storage(), "events", "events");
+    const body = await readFirstFile(storage(), "events");
     const buffer = new ArrayBuffer(body?.length ?? 0);
     new Uint8Array(buffer).set(body ?? new Uint8Array());
     const columns = Object.fromEntries(
@@ -617,7 +590,7 @@ describe("filesystem destination writing parquet", () => {
     ).rejects.toMatchObject({
       _tag: "UnwritableValue",
       kind: "data",
-      hint: expect.stringContaining("Convert the value in the resource's map"),
+      hint: expect.stringContaining("Convert the value where the resource builds its records"),
     });
     await transaction.rollback();
     await connection.close();

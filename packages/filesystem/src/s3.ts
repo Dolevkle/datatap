@@ -40,7 +40,7 @@ const REJECTED_CREDENTIALS: FailureClassification = {
 
 const THROTTLED: FailureClassification = {
   kind: "rate-limit",
-  hint: "S3 is throttling requests to this prefix. Run again later, or spread pipelines across prefixes.",
+  hint: "S3 is throttling requests to this prefix. Run again later, or spread loads across prefixes.",
 };
 
 const UNAVAILABLE: FailureClassification = {

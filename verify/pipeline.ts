@@ -1,7 +1,6 @@
-import { createPipeline, RunError } from "datatap";
+import { datatap, RunError } from "datatap";
 import { postgres } from "datatap/postgres";
-import { restApi } from "datatap/rest";
-import type { RestResourceOptions } from "datatap/rest";
+import { rest } from "datatap/rest";
 import { sqlite } from "datatap/sqlite";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -27,7 +26,7 @@ import {
   order,
   START,
 } from "./shop.fixture.ts";
-import { PIPELINE, snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
+import { snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
 
 const { positionals, values: options } = parseArgs({
   allowPositionals: true,
@@ -41,7 +40,9 @@ const { positionals, values: options } = parseArgs({
     touch: { type: "string", default: "0" },
     grow: { type: "string", default: "0" },
     "fail-notes-of": { type: "string" },
+    "gate-notes": { type: "string" },
     notes: { type: "boolean", default: false },
+    concurrency: { type: "string", default: "1" },
     "drop-customer": { type: "string" },
     api: { type: "string" },
     sqlite: { type: "string" },
@@ -91,6 +92,18 @@ const serve = () => {
     options["fail-on-page"] === undefined
       ? undefined
       : integer("fail-on-page", options["fail-on-page"]);
+  const gateNotes =
+    options["gate-notes"] === undefined ? undefined : integer("gate-notes", options["gate-notes"]);
+  let gatedNotes: Array<() => void> | undefined = gateNotes === undefined ? undefined : [];
+  const openNotesGate = (reason: string) => {
+    if (gatedNotes !== undefined) {
+      console.log(`notes-gate-opened ${reason} ${gatedNotes.length}`);
+      gatedNotes.splice(0).forEach((respond) => {
+        respond();
+      });
+      gatedNotes = undefined;
+    }
+  };
   const all = Array.from({ length: total }, (_, index) => order(index + 1, touched)).toSorted(
     (left, right) => left.updated_at.localeCompare(right.updated_at) || left.id - right.id,
   );
@@ -167,17 +180,37 @@ const serve = () => {
       ).filter((row) => since === null || row.updated_at >= since);
       const rows = matching.slice((page - 1) * NOTES_PAGE_SIZE, page * NOTES_PAGE_SIZE);
       const next = new URL(url);
+      const respondNotes = () => {
+        console.log(
+          `served /customers/${customer}/notes page=${page} since=${since ?? "-"} rows=${rows.length}`,
+        );
+        sendJson(
+          response,
+          rows,
+          page * NOTES_PAGE_SIZE < matching.length ? { link: `<${next.href}>; rel="next"` } : {},
+        );
+      };
 
       next.host = request.headers.host ?? next.host;
       next.searchParams.set("page", String(page + 1));
-      console.log(
-        `served /customers/${customer}/notes page=${page} since=${since ?? "-"} rows=${rows.length}`,
-      );
-      sendJson(
-        response,
-        rows,
-        page * NOTES_PAGE_SIZE < matching.length ? { link: `<${next.href}>; rel="next"` } : {},
-      );
+
+      if (gatedNotes === undefined || gateNotes === undefined) {
+        respondNotes();
+        return;
+      }
+
+      gatedNotes.push(respondNotes);
+
+      if (gatedNotes.length === 1) {
+        setTimeout(() => {
+          openNotesGate("timeout");
+        }, 3000);
+      }
+
+      if (gatedNotes.length >= gateNotes) {
+        openNotesGate("count");
+      }
+
       return;
     }
 
@@ -251,39 +284,34 @@ const run = async () => {
     options["drop-customer"] === undefined
       ? undefined
       : integer("drop-customer", options["drop-customer"]);
-  const customers: RestResourceOptions = {
-    name: "customers",
+  const shop = rest({
+    baseUrl: options.api,
+    paginate: "link-header",
+    retry: { maxRetries: 0 },
+    concurrency: integer("concurrency", options.concurrency),
+  });
+  const cursor = { field: "updated_at", param: "since", start: new Date(START).toISOString() };
+  const customers = shop.resource("customers", {
     write: "replace",
     primaryKey: "id",
-    map: dropped === undefined ? undefined : (row) => (row["id"] === dropped ? undefined : row),
-  };
-  const orders: RestResourceOptions = {
-    name: "orders",
+    filter: dropped === undefined ? undefined : (row) => row["id"] !== dropped,
+  });
+  const orders = shop.resource("orders", {
     write: target === undefined ? "merge" : "append",
     primaryKey: "id",
-    endpoint: { path: "orders" },
-    incremental: { field: "updated_at", param: "since", start: new Date(START).toISOString() },
-  };
-  const notes: RestResourceOptions = {
-    name: "notes",
+    cursor,
+  });
+  const notes = shop.resource("notes", {
+    path: "customers/{id}/notes",
+    parent: customers,
+    include: ["id"],
     write: "merge",
     primaryKey: "id",
-    parent: { resource: "customers", include: ["id"] },
-    endpoint: "customers/{id}/notes",
-    incremental: { field: "updated_at", param: "since", start: new Date(START).toISOString() },
-  };
-
-  const source = restApi({
-    name: "shop",
-    client: {
-      baseUrl: options.api,
-      paginator: { type: "link-header" },
-      retry: { maxRetries: 0 },
-    },
-    resources: (options.notes ? [customers, notes] : [customers, orders]).filter(
-      (resource) => options.only === undefined || resource.name === options.only,
-    ),
+    cursor,
   });
+  const resources = (options.notes ? [customers, notes] : [customers, orders]).filter(
+    (resource) => options.only === undefined || resource.name === options.only,
+  );
 
   const controller = new AbortController();
   process.once("SIGTERM", () => {
@@ -292,11 +320,10 @@ const run = async () => {
   });
 
   try {
-    const result = await createPipeline({
-      name: PIPELINE,
+    const result = await datatap({
       destination: destination(),
       batchSize: integer("batch-size", options["batch-size"]),
-    }).run(source, {
+    }).run(resources, {
       signal: controller.signal,
       fullRefresh: options["full-refresh"],
       onProgress: (event) => console.log(`progress ${JSON.stringify(event)}`),

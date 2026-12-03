@@ -12,7 +12,7 @@ import { classifySqliteError } from "./failures.ts";
 import { session } from "./sqlite.ts";
 
 const STATE_TABLE =
-  "CREATE TABLE IF NOT EXISTS _datatap_state (pipeline_name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)";
+  "CREATE TABLE IF NOT EXISTS _datatap_state (table_name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)";
 
 const rows: TableSchema = {
   name: "rows",
@@ -21,8 +21,6 @@ const rows: TableSchema = {
 };
 
 const plain = (found: ReadonlyArray<object>) => found.map((row) => ({ ...row }));
-
-const scope = { pipeline: "p", resource: "rows" };
 
 const file = Effect.gen(function* () {
   const directory = yield* Effect.acquireRelease(
@@ -69,15 +67,13 @@ const writeLockIsFree = (other: DatabaseSync) => {
 };
 
 const FIRST_OPERATIONS = {
-  lockResource: (transaction) => transaction.lockResource(scope),
-  lockState: (transaction) => transaction.lockState("p"),
-  readState: (transaction) => Effect.asVoid(transaction.readState("p")),
+  claim: (transaction) => Effect.asVoid(transaction.claim("rows")),
   applySchemaChanges: (transaction) =>
     transaction.applySchemaChanges([{ kind: "create-table", table: rows }]),
   truncate: (transaction) => transaction.truncate(rows),
   insert: (transaction) => transaction.insert(rows, [{ id: 1 }]),
   upsert: (transaction) => transaction.upsert(rows, [{ id: 1 }]),
-  writeState: (transaction) => transaction.writeState("p", "{}"),
+  writeState: (transaction) => transaction.writeState("rows", "{}"),
 } satisfies Record<string, (transaction: EffectTransaction) => Effect.Effect<void, DriverError>>;
 
 const Wait = Schema.Struct({
@@ -112,7 +108,7 @@ describe("a transaction that opens lazily", () => {
 
       other.exec("BEGIN IMMEDIATE");
       other.exec("COMMIT");
-      yield* transaction.lockResource(scope);
+      yield* Effect.asVoid(transaction.claim("rows"));
 
       expect(database.isTransaction).toBe(true);
       expect(writeLockIsFree(other)).toBe(false);
@@ -127,9 +123,7 @@ describe("a transaction that opens lazily", () => {
     "opens on whichever operation comes first and holds the write lock from then on",
     [
       Schema.Literals([
-        "lockResource",
-        "lockState",
-        "readState",
+        "claim",
         "applySchemaChanges",
         "truncate",
         "insert",
@@ -194,7 +188,7 @@ describe("waiting for the write lock", () => {
     Effect.gen(function* () {
       const { database } = yield* holdingWriteLock;
       const transaction = yield* started(database, 0);
-      const error = yield* Effect.flip(transaction.lockResource(scope));
+      const error = yield* Effect.flip(Effect.asVoid(transaction.claim("rows")));
 
       expect(error.cause).toMatchObject({ errcode: 5 });
       expect(classifySqliteError(error.cause)?.kind).toBe("transient");
@@ -215,7 +209,9 @@ describe("waiting for the write lock", () => {
           freed === "before the timeout"
             ? Math.floor((timeoutMs * percent) / 100)
             : timeoutMs + percent;
-        const waiting = yield* Effect.forkChild(Effect.exit(transaction.lockResource(scope)));
+        const waiting = yield* Effect.forkChild(
+          Effect.exit(Effect.asVoid(transaction.claim("rows"))),
+        );
 
         yield* TestClock.adjust(Math.min(freedAt, timeoutMs));
         holder.exec("COMMIT");
@@ -235,7 +231,7 @@ describe("waiting for the write lock", () => {
       const { holder, database, open } = yield* holdingWriteLock;
       const other = yield* open;
       const transaction = yield* started(database, 60_000);
-      const waiting = yield* Effect.forkChild(transaction.lockResource(scope));
+      const waiting = yield* Effect.forkChild(Effect.asVoid(transaction.claim("rows")));
 
       yield* TestClock.adjust(1000);
       yield* Fiber.interrupt(waiting);

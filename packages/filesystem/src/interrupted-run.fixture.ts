@@ -1,4 +1,4 @@
-import { createPipeline, defineResource, RunError } from "@datatap/core";
+import { datatap, resource, RunError } from "@datatap/core";
 
 import { filesystem } from "./filesystem.ts";
 import { localDirectory } from "./local-directory.ts";
@@ -42,8 +42,7 @@ const PAYLOAD = "x".repeat(1024);
 
 const printLine = (line: string) => process.stdout.write(`${line}\n`);
 
-const rows = defineResource({
-  name: "rows",
+const rows = resource("rows", {
   async *load({ signal }) {
     for (let id = 1; !progress.partSizeWritten; id += 1) {
       yield { id, payload: PAYLOAD };
@@ -61,8 +60,7 @@ process.once("SIGTERM", () => controller.abort());
 process.stdin.resume();
 
 try {
-  await createPipeline({
-    name: "interrupted",
+  await datatap({
     destination: filesystem({ storage: observed(target), format: "jsonl" }),
     batchSize: 1000,
   }).run(rows, { signal: controller.signal });

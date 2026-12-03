@@ -1,11 +1,11 @@
 description: Revert of the fresh-schema fix: the Postgres destination creates its schema and state table without the setup lock.
 --- a/packages/postgres/src/postgres.ts
 +++ b/packages/postgres/src/postgres.ts
-@@ -41,7 +41,6 @@
+@@ -57,7 +57,6 @@
      (version.rows[0]?.version ?? 0) >= FIRST_VERSION_CHECKING_CLOSED_CONNECTIONS;
  
    yield* query("BEGIN");
 -  yield* query(LOCK, [JSON.stringify(["datatap-setup", schema])]);
    yield* query(`CREATE SCHEMA IF NOT EXISTS ${quote(schema)}`);
    yield* query(
-     `CREATE TABLE IF NOT EXISTS ${stateTable} (pipeline_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,
+     `CREATE TABLE IF NOT EXISTS ${stateTable} (table_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)`,
