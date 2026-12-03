@@ -21,7 +21,7 @@ Paths below are relative to the repo root. Run everything from the repo root.
 | `.agents/skills/verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
 | `.agents/skills/verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
 | `.agents/skills/verify/scripts/floci.sh`     | Starts, prints the URL of and removes a disposable `floci/floci:2.6.0` S3 emulator named `datatap-verify-floci` on a random localhost port.                                                                                                   |
-| `verify/filesystem.ts`, `verify/filesystem.checks.ts` | The files destination: `--filesystem DIR` (`localDirectory`) or `--s3 URL --bucket NAME` (`s3()` on Floci, or on real S3 with `--s3 aws`), both JSON Lines. The snapshot reads the state object's manifest and the files it lists, and lists every data file that the manifest does not (`strays`). |
+| `verify/filesystem.ts`, `verify/filesystem.checks.ts` | The files destination: `--filesystem DIR` (`localDirectory`) or `--s3 URL --bucket NAME` (`s3()` on Floci, or on real S3 with `--s3 aws`), both JSON Lines. The snapshot reads each table's state object (`_datatap/<table>.json`) and the files its manifest lists, and lists every data file that no manifest lists (`strays`). |
 
 The harness builds two resources from one `rest()` source:
 

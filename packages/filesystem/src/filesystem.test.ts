@@ -459,9 +459,11 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     await transaction.rollback();
     await connection.close();
 
-    expect(readdirSync(join(directory, "notes"))).toStrictEqual([]);
-    expect(readdirSync(join(directory, "_datatap", "tmp"))).toStrictEqual([]);
-    expect(await manifestOf(storage(), "notes")).toBeUndefined();
+    expect({
+      notes: readdirSync(join(directory, "notes")),
+      tmp: readdirSync(join(directory, "_datatap", "tmp")),
+      manifest: await manifestOf(storage(), "notes"),
+    }).toStrictEqual({ notes: [], tmp: [], manifest: undefined });
   });
 });
 
@@ -566,16 +568,17 @@ describe("filesystem destination writing parquet", () => {
       (await parquetMetadataAsync(buffer)).schema.map((element) => [element.name, element]),
     );
 
-    expect(columns["name"]?.converted_type?.toLowerCase()).toBe("utf8");
-    expect(columns["tags"]?.converted_type).toBe("JSON");
-    expect(columns["at"]?.logical_type).toStrictEqual({
-      type: "TIMESTAMP",
-      isAdjustedToUTC: true,
-      unit: "MICROS",
+    expect({
+      name: columns["name"]?.converted_type?.toLowerCase(),
+      tags: columns["tags"]?.converted_type,
+      at: columns["at"]?.logical_type,
+      rows: await parquetReadObjects({ file: buffer, columns: ["at", "tags"], utf8: true }),
+    }).toStrictEqual({
+      name: "utf8",
+      tags: "JSON",
+      at: { type: "TIMESTAMP", isAdjustedToUTC: true, unit: "MICROS" },
+      rows: [{ at: new Date("2026-01-02T01:04:05.123Z"), tags: ["infra"] }],
     });
-    expect(
-      await parquetReadObjects({ file: buffer, columns: ["at", "tags"], utf8: true }),
-    ).toStrictEqual([{ at: new Date("2026-01-02T01:04:05.123Z"), tags: ["infra"] }]);
   });
 
   it("rejects a value that does not fit its column as a data error", async () => {
