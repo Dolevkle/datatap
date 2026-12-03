@@ -1,6 +1,6 @@
 # Incremental merge
 
-A resource with `cursor: { field, param, start }` and `write: "merge"` sends its stored cursor as `since=`, drops records it already loaded at the boundary timestamp, and upserts changed records by primary key. A run after an API update loads only the changed records and leaves one row per key.
+A resource with `cursor: { field, param, start }` and `write: "merge"` sends its stored cursor as `cursor.param`, in the query string for a GET resource and as a top-level JSON body key for a POST resource. It drops records it already loaded at the boundary timestamp, and upserts changed records by primary key. A run after an API update loads only the changed records and leaves one row per key. The `incremental` journey drives the GET form, and the `search` journey ([POST endpoints and OAuth2](./post-and-oauth2.md)) drives the POST form.
 
 ## Sub-features
 

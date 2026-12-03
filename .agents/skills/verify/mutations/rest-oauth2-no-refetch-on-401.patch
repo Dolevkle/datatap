@@ -1,0 +1,14 @@
+description: The REST client never fetches a new OAuth2 token and resends after a 401.
+diff --git a/packages/rest/src/client.ts b/packages/rest/src/client.ts
+index f06902c..585d059 100644
+--- a/packages/rest/src/client.ts
++++ b/packages/rest/src/client.ts
+@@ -243,7 +243,7 @@ export class RestClient extends Context.Service<
+         const send = Effect.fnUntraced(function* (current: PageRequest) {
+           const sent = yield* sendOnce(current);
+ 
+-          if (sent.response.status !== 401 || sent.token === undefined) {
++          if (sent.response.status !== 401 || sent.token !== undefined) {
+             return sent.response;
+           }
+ 

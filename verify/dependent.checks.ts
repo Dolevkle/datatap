@@ -1,9 +1,9 @@
 import type { Checker } from "./checker.ts";
+import { START } from "./cursors.ts";
 import type { CursorState } from "./report.ts";
 
 type Step = (check: Checker) => void;
 
-const START = "2026-01-01T00:00:00.000Z";
 const NOTES_CURSOR: CursorState = {
   field: "updated_at",
   value: "2026-01-01T00:02:00.000Z",

@@ -1,6 +1,6 @@
 import { datatap, RunError } from "datatap";
 import { postgres } from "datatap/postgres";
-import { rest } from "datatap/rest";
+import { oauth2ClientCredentials, rest } from "datatap/rest";
 import { sqlite } from "datatap/sqlite";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 
 import { checkStep } from "./checks.ts";
 import { holdCommits } from "./hold-commits.ts";
+import { CLIENT_ID, CLIENT_SECRET, oauthEndpoints, sendJson } from "./oauth.server.ts";
 import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
 import {
   customers,
@@ -36,6 +37,11 @@ const { positionals, values: options } = parseArgs({
     "fail-notes-of": { type: "string" },
     "gate-notes": { type: "string" },
     notes: { type: "boolean", default: false },
+    search: { type: "boolean", default: false },
+    oauth2: { type: "boolean", default: false },
+    "revoke-after": { type: "string" },
+    "hang-token": { type: "boolean", default: false },
+    "client-secret": { type: "string", default: CLIENT_SECRET },
     concurrency: { type: "string", default: "1" },
     "drop-customer": { type: "string" },
     api: { type: "string" },
@@ -59,11 +65,6 @@ const integer = (name: string, value: string | undefined) => {
   }
 
   return parsed;
-};
-
-const sendJson = (response: ServerResponse, body: unknown, headers: Record<string, string>) => {
-  response.writeHead(200, { "content-type": "application/json", ...headers });
-  response.end(JSON.stringify(body));
 };
 
 const serve = () => {
@@ -118,6 +119,16 @@ const serve = () => {
   };
 
   const hanging: Array<() => void> = [];
+  const oauth = oauthEndpoints({
+    orders: all,
+    requireToken: options.oauth2,
+    revokeAfter:
+      options["revoke-after"] === undefined
+        ? undefined
+        : integer("revoke-after", options["revoke-after"]),
+    hangToken: options["hang-token"],
+    hanging,
+  });
   let hangCustomers = options["hang-customers"];
   let hangOrders = hangOnPage !== undefined;
 
@@ -128,10 +139,21 @@ const serve = () => {
       console.log(`released ${hanging.length}`);
       hangCustomers = false;
       hangOrders = false;
+      oauth.release();
       hanging.splice(0).forEach((respond) => {
         respond();
       });
       response.writeHead(200).end();
+      return;
+    }
+
+    if (url.pathname === "/oauth/token") {
+      void oauth.handleToken(request, response);
+      return;
+    }
+
+    if (url.pathname === "/orders/search") {
+      void oauth.handleSearch(request, response, url);
       return;
     }
 
@@ -271,6 +293,13 @@ const run = async () => {
       : integer("drop-customer", options["drop-customer"]);
   const shop = rest({
     baseUrl: options.api,
+    auth: options.oauth2
+      ? oauth2ClientCredentials({
+          tokenUrl: `${options.api}/oauth/token`,
+          clientId: CLIENT_ID,
+          clientSecret: options["client-secret"],
+        })
+      : undefined,
     paginate: "link-header",
     retry: { maxRetries: 0 },
     concurrency: integer("concurrency", options.concurrency),
@@ -282,6 +311,16 @@ const run = async () => {
     filter: dropped === undefined ? undefined : (row) => row["id"] !== dropped,
   });
   const orders = shop.resource("orders", { write: "merge", primaryKey: "id", cursor });
+  const search = shop.resource("orders", {
+    path: "orders/search",
+    method: "POST",
+    body: { limit: 25 },
+    dataPath: "results",
+    paginate: { type: "cursor", path: "paging.next.after", param: "after" },
+    write: "merge",
+    primaryKey: "id",
+    cursor,
+  });
   const notes = shop.resource("notes", {
     path: "customers/{id}/notes",
     parent: customers,
@@ -290,9 +329,9 @@ const run = async () => {
     primaryKey: "id",
     cursor,
   });
-  const resources = (options.notes ? [customers, notes] : [customers, orders]).filter(
-    (resource) => options.only === undefined || resource.name === options.only,
-  );
+  const resources = (
+    options.notes ? [customers, notes] : [customers, options.search ? search : orders]
+  ).filter((resource) => options.only === undefined || resource.name === options.only);
 
   const controller = new AbortController();
   process.once("SIGTERM", () => {

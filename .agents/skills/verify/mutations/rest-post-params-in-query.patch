@@ -1,0 +1,16 @@
+description: A POST resource sends the cursor and pagination params in the query string instead of the JSON body.
+diff --git a/packages/rest/src/request.ts b/packages/rest/src/request.ts
+index fff5227..5cbb502 100644
+--- a/packages/rest/src/request.ts
++++ b/packages/rest/src/request.ts
+@@ -9,10 +9,6 @@ export const withParam = (
+   name: string,
+   value: string | number,
+ ): PageRequest => {
+-  if (request.method === "POST") {
+-    return { ...request, body: { ...request.body, [name]: value } };
+-  }
+-
+   const url = new URL(request.url);
+ 
+   url.searchParams.set(name, String(value));
