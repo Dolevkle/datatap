@@ -72,6 +72,7 @@ export const snapshotSqlite = (path: string): Snapshot => {
       sample: [],
       misparented: 0,
       state: "missing",
+      strays: [],
     };
   }
 
@@ -115,6 +116,7 @@ export const snapshotSqlite = (path: string): Snapshot => {
     state: present.has("_datatap_state")
       ? stateOf(all("SELECT state FROM _datatap_state WHERE pipeline_name = ?", PIPELINE)[0])
       : "missing",
+    strays: [],
   };
 
   database.close();
@@ -189,6 +191,7 @@ export const snapshotPostgres = async (
           )[0],
         )
       : "missing",
+    strays: [],
   };
 
   await pool.end();

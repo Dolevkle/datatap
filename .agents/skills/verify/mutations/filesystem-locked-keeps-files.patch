@@ -1,0 +1,12 @@
+description: filesystem keeps the files of a run whose state write found the local state lock held.
+--- a/packages/filesystem/src/filesystem.ts
++++ b/packages/filesystem/src/filesystem.ts
+@@ -197,7 +197,7 @@
+ 
+     yield* attemptPromise(() => storage.write(key, body, { ifVersion: base.version })).pipe(
+       Effect.tapError(({ cause }) =>
+-        Predicate.isTagged(cause, "StateConflict") || Predicate.isTagged(cause, "StateLocked")
++        Predicate.isTagged(cause, "StateConflict")
+           ? removeFiles(
+               storage,
+               newKeys,

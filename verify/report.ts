@@ -27,6 +27,7 @@ export interface Snapshot {
   readonly sample: ReadonlyArray<string>;
   readonly misparented: number;
   readonly state: StoredState | "missing";
+  readonly strays: ReadonlyArray<string>;
 }
 
 interface RunReport {

@@ -1,0 +1,60 @@
+{
+  "name": "@datatap/filesystem",
+  "version": "0.0.0",
+  "description": "Filesystem destination for datatap: JSON Lines or Parquet files on a local directory or S3-compatible object storage.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dolevkle/datatap.git",
+    "directory": "packages/filesystem"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./s3": "./src/s3.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.mjs",
+      "./s3": "./dist/s3.mjs",
+      "./package.json": "./package.json"
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "effect": "catalog:",
+    "hyparquet-writer": "catalog:"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "catalog:",
+    "@datatap/core": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "hyparquet": "catalog:",
+    "testcontainers": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-s3": "^3.1183.0",
+    "@datatap/core": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aws-sdk/client-s3": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

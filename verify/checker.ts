@@ -2,7 +2,7 @@ import { parseRun } from "./report.ts";
 import type { Incremental, Snapshot } from "./report.ts";
 
 export interface Evidence {
-  readonly destination: "sqlite" | "postgres";
+  readonly destination: "sqlite" | "postgres" | "filesystem";
   readonly snapshot: Snapshot;
   readonly log: (name: string) => ReadonlyArray<string>;
 }

@@ -16,6 +16,7 @@ vpx examples/github-issues.ts facebook/react react.db
 | [`pokemon.ts`](pokemon.ts)                 | PokéAPI                     | The `auto` paginator following the `next` URL in the body, and records found automatically under `results`. Loads about 1,350 rows.                                                                                                                                |
 | [`products.ts`](products.ts)               | DummyJSON                   | Offset pagination with `skip`, `limit` and `total`, `replace` writes, nested objects flattened into columns such as `dimensions__width`, and arrays stored as JSON.                                                                                                |
 | [`csv-orders.ts`](csv-orders.ts)           | A local CSV file            | A custom resource written as a plain async generator, with no REST package. The engine does the incremental filtering on `created_at`, so the second run loads 0 rows even though the whole file is read again.                                                    |
+| [`orders-parquet.ts`](orders-parquet.ts)   | A local CSV file to Parquet | The filesystem destination: Parquet files in `lake/orders/` and the state object in `lake/_datatap/`, ready for DuckDB. Set `S3_BUCKET` to write to S3 instead, with credentials from the AWS SDK's default chain.                                                 |
 
 ## Writing your own
 

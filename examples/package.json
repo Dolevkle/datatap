@@ -6,6 +6,7 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@aws-sdk/client-s3": "catalog:",
     "datatap": "workspace:*",
     "pg": "catalog:"
   },
