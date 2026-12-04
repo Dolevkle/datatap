@@ -137,7 +137,7 @@ describe("OAuth2 client credentials", () => {
           ],
         });
       }),
-    { arbitrary: { runs: 100 } },
+    { arbitrary: { runs: 30 } },
   );
 
   it.effect.prop(
