@@ -49,7 +49,7 @@ export const duckdbDriver = (source: DuckdbSource) =>
 
         return database.path;
       });
-      const locks = locksOf(instance, file);
+      const locks = yield* locksOf(instance, file);
 
       yield* locks.setup.withPermit(execute(createStateTable(duckdbDialect)));
 
