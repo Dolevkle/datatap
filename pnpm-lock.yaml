@@ -415,6 +415,9 @@ importers:
 
   packages/postgres:
     dependencies:
+      '@datatap/sql':
+        specifier: workspace:^
+        version: link:../sql
       effect:
         specifier: 'catalog:'
         version: 4.1.7

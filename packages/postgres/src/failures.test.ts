@@ -176,7 +176,7 @@ describe("postgres failure kinds", () => {
     const waiting = resource("waiting", {
       async *load() {
         const terminated = await pool.query(
-          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1 AND state = 'idle in transaction'",
+          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
           [name],
         );
 
