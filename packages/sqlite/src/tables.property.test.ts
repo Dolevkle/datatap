@@ -1,9 +1,10 @@
 import type { ColumnType, TableSchema } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
+import { createTable } from "@datatap/sql";
 import { Schema } from "effect";
 import { DatabaseSync } from "node:sqlite";
 
-import { createTableSql, quote } from "./sql.ts";
+import { sqliteDialect } from "./dialect.ts";
 
 const Type = Schema.Literals(["text", "bigint", "double", "bool", "timestamp", "json"]);
 
@@ -36,9 +37,9 @@ const tableOf = (scenario: Scenario): TableSchema => ({
 const nullsStoredIn = (table: TableSchema, column: string) => {
   const database = new DatabaseSync(":memory:");
 
-  database.exec(createTableSql(table));
+  database.exec(createTable(sqliteDialect, table).sql);
 
-  const names = table.columns.map(({ name }) => quote(name));
+  const names = table.columns.map(({ name }) => sqliteDialect.identifier(name));
   const values = table.columns.map(({ name, type }) => (name === column ? null : SAMPLE[type]));
 
   try {
@@ -51,7 +52,9 @@ const nullsStoredIn = (table: TableSchema, column: string) => {
     return 0;
   }
 
-  const row = database.prepare(`SELECT count(*) AS n FROM t WHERE ${quote(column)} IS NULL`).get();
+  const row = database
+    .prepare(`SELECT count(*) AS n FROM t WHERE ${sqliteDialect.identifier(column)} IS NULL`)
+    .get();
 
   database.close();
 

@@ -1,5 +1,5 @@
 import type { TableSchema } from "@datatap/core";
-import type { DriverError, EffectTransaction } from "@datatap/core/internal";
+import { sqlConnection } from "@datatap/sql";
 import { describe, expect, it } from "@effect/vitest";
 import { Clock, Effect, Exit, Fiber, Schema } from "effect";
 import { TestClock } from "effect/testing";
@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { sqliteDriver } from "./driver.ts";
 import { classifySqliteError } from "./failures.ts";
-import { session } from "./sqlite.ts";
 
 const STATE_TABLE =
   "CREATE TABLE IF NOT EXISTS _datatap_state (table_name TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)";
@@ -53,7 +53,10 @@ const holdingWriteLock = Effect.gen(function* () {
 });
 
 const started = (database: DatabaseSync, busyTimeoutMs: number) =>
-  session(database, busyTimeoutMs).begin;
+  sqlConnection.pipe(
+    Effect.flatMap((connection) => connection.begin),
+    Effect.provide(sqliteDriver({ database }, busyTimeoutMs)),
+  );
 
 const writeLockIsFree = (other: DatabaseSync) => {
   try {
@@ -66,24 +69,14 @@ const writeLockIsFree = (other: DatabaseSync) => {
   }
 };
 
-const FIRST_OPERATIONS = {
-  claim: (transaction) => Effect.asVoid(transaction.claim("rows")),
-  applySchemaChanges: (transaction) =>
-    transaction.applySchemaChanges([{ kind: "create-table", table: rows }]),
-  truncate: (transaction) => transaction.truncate(rows),
-  insert: (transaction) => transaction.insert(rows, [{ id: 1 }]),
-  upsert: (transaction) => transaction.upsert(rows, [{ id: 1 }]),
-  writeState: (transaction) => transaction.writeState("rows", "{}"),
-} satisfies Record<string, (transaction: EffectTransaction) => Effect.Effect<void, DriverError>>;
-
 const Wait = Schema.Struct({
   timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 800 })),
   freed: Schema.Literals(["before the timeout", "after the timeout"]),
   percent: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 99 })),
 });
 
-describe("a transaction that opens lazily", () => {
-  it.effect("takes no lock until its first operation", () =>
+describe("a transaction that opens at its claim", () => {
+  it.effect("takes no lock until it claims a table", () =>
     Effect.gen(function* () {
       const { open } = yield* file;
       const database = yield* open;
@@ -120,28 +113,24 @@ describe("a transaction that opens lazily", () => {
   );
 
   it.effect.prop(
-    "opens on whichever operation comes first and holds the write lock from then on",
-    [
-      Schema.Literals([
-        "claim",
-        "applySchemaChanges",
-        "truncate",
-        "insert",
-        "upsert",
-        "writeState",
-      ]),
-    ],
-    ([name]) =>
+    "holds the write lock from its claim until it ends, however it ends",
+    [Schema.Literals(["commit", "rollback"])],
+    ([ending]) =>
       Effect.gen(function* () {
         const { open } = yield* file;
         const database = yield* open;
         const other = yield* open;
         const transaction = yield* started(database, 0);
 
-        yield* Effect.ignore(FIRST_OPERATIONS[name](transaction));
+        yield* Effect.asVoid(transaction.claim("rows"));
 
         expect(database.isTransaction).toBe(true);
         expect(writeLockIsFree(other)).toBe(false);
+
+        yield* transaction[ending];
+
+        expect(database.isTransaction).toBe(false);
+        expect(writeLockIsFree(other)).toBe(true);
       }),
   );
 
@@ -152,6 +141,7 @@ describe("a transaction that opens lazily", () => {
       const other = yield* open;
       const transaction = yield* started(database, 0);
 
+      yield* Effect.asVoid(transaction.claim("rows"));
       yield* transaction.applySchemaChanges([{ kind: "create-table", table: rows }]);
       yield* transaction.insert(rows, [{ id: 1 }]);
       yield* transaction.rollback;
@@ -171,6 +161,7 @@ describe("a transaction that opens lazily", () => {
       const other = yield* open;
       const transaction = yield* started(database, 0);
 
+      yield* Effect.asVoid(transaction.claim("rows"));
       yield* transaction.applySchemaChanges([{ kind: "create-table", table: rows }]);
       yield* transaction.insert(rows, [{ id: 1 }]);
       yield* transaction.commit;
@@ -254,12 +245,14 @@ describe("waiting to commit", () => {
     const reader = yield* open;
     const transaction = yield* started(database, 1000);
 
+    yield* Effect.asVoid(transaction.claim("rows"));
     yield* transaction.applySchemaChanges([{ kind: "create-table", table: rows }]);
     yield* transaction.insert(rows, [{ id: 1 }]);
     yield* transaction.commit;
 
     const writing = yield* started(database, 1000);
 
+    yield* Effect.asVoid(writing.claim("rows"));
     yield* writing.insert(rows, [{ id: 2 }]);
     reader.exec("BEGIN");
 

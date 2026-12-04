@@ -128,7 +128,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["packages/core/src/**"],
+        files: ["packages/core/src/**", "packages/sql/src/**"],
         rules: {
           "no-restricted-imports": [
             "error",
@@ -137,7 +137,7 @@ export default defineConfig({
                 {
                   regex: "^node:",
                   message:
-                    "@datatap/core must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
+                    "@datatap/core and @datatap/sql must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
                 },
               ],
             },
