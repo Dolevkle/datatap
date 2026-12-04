@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-  echo "usage: mutate.sh --out DIR [--postgres URL] [--destination sqlite|postgres|filesystem]... [--mutation NAME]..." >&2
+  echo "usage: mutate.sh --out DIR [--postgres URL] [--destination sqlite|postgres|duckdb|filesystem]... [--mutation NAME]..." >&2
   exit 2
 }
 
@@ -45,7 +45,7 @@ if [ -z "$destinations" ]; then
 fi
 for destination in $destinations; do
   case "$destination" in
-    sqlite | filesystem) ;;
+    sqlite | duckdb | filesystem) ;;
     postgres) [ -n "$postgres_url" ] || usage ;;
     *) usage ;;
   esac
@@ -66,6 +66,8 @@ run_journeys() {
   echo "### $label on $destination" >>"$log"
   if [ "$destination" = sqlite ]; then
     set -- --sqlite "$work/.dbs/$label/verify.db"
+  elif [ "$destination" = duckdb ]; then
+    set -- --duckdb "$work/.dbs/$label/verify.duckdb"
   elif [ "$destination" = filesystem ]; then
     rm -rf "$work/.files/$label"
     set -- --filesystem "$work/.files/$label"
@@ -108,7 +110,7 @@ for name in $selected; do
   where="$(location "$patch_file")"
   echo "== $name ($where)"
   if ! (cd "$work" && git apply -p1 "$patch_file") >>"$log" 2>&1; then
-    printf '%s\t%s\t%s\tSTALE\tpatch no longer applies\t\t\t\t\t\t\n' "$name" "$description" "$where" >>"$rows"
+    printf '%s\t%s\t%s\tSTALE\tpatch no longer applies\t\t\t\t\t\t\t\t\n' "$name" "$description" "$where" >>"$rows"
     rsync -a --exclude node_modules "$root/packages/" "$work/packages/"
     echo "   STALE: patch no longer applies"
     continue
@@ -119,6 +121,8 @@ for name in $selected; do
   sqlite_first=""
   postgres_verdict=""
   postgres_first=""
+  duckdb_verdict=""
+  duckdb_first=""
   filesystem_verdict=""
   filesystem_first=""
   for destination in $destinations; do
@@ -133,9 +137,9 @@ for name in $selected; do
   done
   rsync -a --exclude node_modules "$root/packages/" "$work/packages/"
   pristine || { echo "could not restore the work copy after $name" >&2; exit 1; }
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$description" "$where" "$result" "$first" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$description" "$where" "$result" "$first" \
     "$sqlite_verdict" "$sqlite_first" "$postgres_verdict" "$postgres_first" \
-    "$filesystem_verdict" "$filesystem_first" >>"$rows"
+    "$duckdb_verdict" "$duckdb_first" "$filesystem_verdict" "$filesystem_first" >>"$rows"
 done
 
 echo "== baseline after mutations"
@@ -143,7 +147,7 @@ baseline baseline.log
 
 node -e '
 const [rows, target] = process.argv.slice(1);
-const fields = ["mutation", "description", "location", "result", "firstFail", "sqlite", "sqliteFirstFail", "postgres", "postgresFirstFail", "filesystem", "filesystemFirstFail"];
+const fields = ["mutation", "description", "location", "result", "firstFail", "sqlite", "sqliteFirstFail", "postgres", "postgresFirstFail", "duckdb", "duckdbFirstFail", "filesystem", "filesystemFirstFail"];
 const matrix = require("node:fs").readFileSync(rows, "utf8").split("\n").filter(Boolean)
   .map((line) => Object.fromEntries(line.split("\t").map((value, index) => [fields[index], value])));
 require("node:fs").writeFileSync(target, JSON.stringify(matrix, null, 2) + "\n");
