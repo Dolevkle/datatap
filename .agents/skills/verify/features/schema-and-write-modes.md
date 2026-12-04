@@ -17,15 +17,15 @@ datatap creates tables from the records: nested objects become `parent__child` c
 
 Preconditions:
 
-- An empty SQLite path, or a Postgres URL from `postgres.sh up`.
+- An empty SQLite or DuckDB path, or a Postgres URL from `postgres.sh up`.
 
-- **Whole journey.** Run `.agents/skills/verify/scripts/journeys.sh --journey schema --sqlite <file>` or `--postgres <url>`.
+- **Whole journey.** Run `.agents/skills/verify/scripts/journeys.sh --journey schema --sqlite <file>`, `--duckdb <file>` or `--postgres <url>`.
 - **`schema/first` checks.** Everything `incremental/seed` checks, plus the columns in the `result` line's `create-table` changes and in the stored schema: `customers` is `_datatap_load_id:text`, `id:bigint:pk`, `name:text`, `address__city:text`, `address__zip:text` with write mode `replace`; `orders` is `_datatap_load_id:text`, `id:bigint:pk`, `customer_id:bigint`, `status:text`, `total_cents:bigint`, `items:json`, `updated_at:timestamp` with write mode `merge`.
 - **`schema/replace` checks.** A second run: `customers` has 5 rows whose only load id is this run's (replace emptied it), `orders:loaded:0`, and `orders-load-ids` is still the first run's.
 - **`schema/full-refresh` checks.** `run --full-refresh`: ten `/orders` requests starting at `since=2026-01-01T00:00:00.000Z`, `orders:loaded:250`, and both tables hold only this run's load id.
-- **Native types.** On SQLite, `sqlite3 <file> "select name, type from pragma_table_info('orders')"` shows `id INTEGER`, `items TEXT`, `updated_at TEXT`. On Postgres, `information_schema.columns` shows `bigint`, `jsonb` and `timestamp with time zone`. The journey does not check these.
+- **Native types.** On SQLite, `sqlite3 <file> "select name, type from pragma_table_info('orders')"` shows `id INTEGER`, `items TEXT`, `updated_at TEXT`. On Postgres, `information_schema.columns` shows `bigint`, `jsonb` and `timestamp with time zone`. On DuckDB the dialect (`packages/duckdb/src/dialect.ts`) creates `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `TIMESTAMPTZ` and `JSON` columns. The journey does not check these.
 
 ## Gotchas
 
 - The fixture's record shape is fixed, so this map has no journey for adding a column or for variant columns (`<column>__v_<type>`). Add a `serve` option that changes the record shape before claiming schema evolution works.
-- SQLite has no timestamp or JSON type. The engine's schema says `timestamp` and `json` while SQLite stores `TEXT`, which is why the checks read types from the stored schema.
+- SQLite has no timestamp or JSON type. The engine's schema says `timestamp` and `json` while SQLite stores `TEXT`, which is why the checks read types from the stored schema. Postgres and DuckDB have native types for both, and the timestamp-format check does not run on them.

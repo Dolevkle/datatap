@@ -109,7 +109,7 @@ describe("a Postgres connection the server ends during a run", () => {
                 for (let id = 0; id < drop.records; id += 1) {
                   if (id === dropAt) {
                     await admin.query(
-                      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1 AND state = 'idle in transaction'",
+                      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
                       [name],
                     );
                     await dropped.promise;

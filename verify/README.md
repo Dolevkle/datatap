@@ -3,7 +3,7 @@
 The harness behind the `verify` agent skill in [`.agents/skills/verify`](../.agents/skills/verify/SKILL.md). It is not an example of how to use datatap. It drives datatap the way an app developer does, so agents can prove a change works outside the unit tests:
 
 - `serve` starts a local fixture REST API that can hang or fail on a chosen page.
-- `run` runs a real REST-to-SQLite or REST-to-Postgres pipeline.
+- `run` runs a real REST-to-SQLite, REST-to-Postgres or REST-to-DuckDB pipeline.
 - `dump` prints the stored rows, cursors and state as JSON.
 - `check <journey>/<step>` asserts a journey's expected end state, printing one `PASS` or `FAIL` line per check.
 

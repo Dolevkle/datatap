@@ -1,0 +1,12 @@
+description: The DuckDB destination keeps waiting on a table lock after the wait is interrupted, so a cancelled run stays queued until the holder commits.
+--- a/packages/duckdb/src/driver.ts
++++ b/packages/duckdb/src/driver.ts
+@@ -76,7 +76,7 @@ export const duckdbDriver = (source: DuckdbSource) =>
+               ),
+             };
+ 
+-            yield* restore(Scope.provide(held)(locks.table(table).takeScoped(1))).pipe(
++            yield* Scope.provide(held)(locks.table(table).takeScoped(1)).pipe(
+               Effect.andThen(execute({ sql: "BEGIN TRANSACTION", values: [] })),
+               Effect.onError(() => end),
+             );

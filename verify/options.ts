@@ -1,0 +1,52 @@
+import { parseArgs } from "node:util";
+
+import { CLIENT_SECRET } from "./oauth.server.ts";
+
+export const { positionals, values: options } = parseArgs({
+  allowPositionals: true,
+  options: {
+    port: { type: "string", default: "0" },
+    orders: { type: "string", default: "250" },
+    "page-size": { type: "string", default: "25" },
+    "hang-on-page": { type: "string" },
+    "fail-on-page": { type: "string" },
+    "hang-customers": { type: "boolean", default: false },
+    touch: { type: "string", default: "0" },
+    grow: { type: "string", default: "0" },
+    "fail-notes-of": { type: "string" },
+    "gate-notes": { type: "string" },
+    notes: { type: "boolean", default: false },
+    search: { type: "boolean", default: false },
+    oauth2: { type: "boolean", default: false },
+    "revoke-after": { type: "string" },
+    "hang-token": { type: "boolean", default: false },
+    "client-secret": { type: "string", default: CLIENT_SECRET },
+    concurrency: { type: "string", default: "1" },
+    "drop-customer": { type: "string" },
+    api: { type: "string" },
+    "hold-api": { type: "string" },
+    sqlite: { type: "string" },
+    "busy-timeout-ms": { type: "string" },
+    postgres: { type: "string" },
+    duckdb: { type: "string" },
+    filesystem: { type: "string" },
+    s3: { type: "string" },
+    bucket: { type: "string" },
+    schema: { type: "string", default: "verify" },
+    "batch-size": { type: "string", default: "50" },
+    "full-refresh": { type: "boolean", default: false },
+    only: { type: "string" },
+    evidence: { type: "string" },
+  },
+});
+
+export const integer = (name: string, value: string | undefined) => {
+  const parsed = Number(value);
+
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    console.error(`--${name} must be a non-negative integer, got ${String(value)}`);
+    process.exit(2);
+  }
+
+  return parsed;
+};

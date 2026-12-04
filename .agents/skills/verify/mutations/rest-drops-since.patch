@@ -1,12 +1,12 @@
 description: The REST source never sends the cursor param (since=).
 --- a/packages/rest/src/records.ts
 +++ b/packages/rest/src/records.ts
-@@ -31,7 +31,7 @@
-     url.searchParams.set(name, String(value));
-   }
+@@ -50,7 +50,7 @@ export const resolveEndpoint = (
  
--  if (cursor !== undefined && lastValue !== undefined) {
-+  if (cursor !== undefined && lastValue === undefined) {
-     url.searchParams.set(
-       cursor.param,
-       cursor.toParam === undefined ? String(lastValue) : cursor.toParam(lastValue),
+   return {
+     request:
+-      cursor !== undefined && lastValue !== undefined
++      cursor !== undefined && lastValue === undefined
+         ? withParam(
+             request,
+             cursor.param,

@@ -1,3 +1,4 @@
+import { DuckDBInstance } from "@duckdb/node-api";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { Pool } from "pg";
@@ -20,9 +21,14 @@ const loadIdsSql = (table: string) =>
 const refundedSql = (table: string) =>
   `SELECT id FROM ${table} WHERE status = 'refunded' ORDER BY id`;
 
-const misparentedSql = (table: string, hasParentColumn: boolean, notDistinct: string) =>
+const misparentedSql = (
+  table: string,
+  hasParentColumn: boolean,
+  notDistinct: string,
+  divide = "/",
+) =>
   hasParentColumn
-    ? `SELECT count(*) AS n FROM ${table} WHERE _customers_id ${notDistinct} id / 100`
+    ? `SELECT count(*) AS n FROM ${table} WHERE _customers_id ${notDistinct} id ${divide} 100`
     : `SELECT count(*) AS n FROM ${table}`;
 
 const sampleSql = (table: string) =>
@@ -192,6 +198,100 @@ export const snapshotPostgres = async (
   };
 
   await pool.end();
+
+  return snapshot;
+};
+
+const toCell = (value: unknown): Cell =>
+  value === null ||
+  typeof value === "string" ||
+  typeof value === "number" ||
+  typeof value === "boolean"
+    ? value
+    : JSON.stringify(value);
+
+export const snapshotDuckdb = async (path: string): Promise<Snapshot> => {
+  if (!existsSync(path)) {
+    return {
+      tables: Object.fromEntries(TABLES.map((table) => [table, "missing" as const])),
+      refunded: [],
+      sample: [],
+      misparented: 0,
+      state: "missing",
+      strays: [],
+    };
+  }
+
+  const instance = await DuckDBInstance.create(path);
+  const connection = await instance.connect();
+  const all = async (sql: string) =>
+    (await connection.runAndReadAll(sql))
+      .getRowObjectsJson()
+      .map((row) =>
+        Object.fromEntries(Object.entries(row).map(([name, value]) => [name, toCell(value)])),
+      );
+
+  await connection.run("SET TimeZone = 'UTC'");
+
+  const present = new Set(
+    (await all("SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'")).map(
+      (row) => row["table_name"],
+    ),
+  );
+  const tables: Record<string, TableStats | "missing"> = {};
+
+  for (const table of TABLES) {
+    const quoted = `"${table}"`;
+
+    tables[table] = present.has(table)
+      ? toStats(
+          (
+            await all(
+              `SELECT rows, distinct_ids, CAST(max_cursor AS VARCHAR) AS max_cursor FROM (${statsSql(quoted, cursorOf(table))}) AS counted`,
+            )
+          )[0],
+          await all(loadIdsSql(quoted)),
+          table,
+        )
+      : "missing";
+  }
+
+  const snapshot: Snapshot = {
+    tables,
+    refunded: present.has("orders")
+      ? (await all(refundedSql('"orders"'))).map((row) => Number(row["id"]))
+      : [],
+    sample: present.has("orders") ? lines(await all(sampleSql('"orders"'))) : [],
+    misparented: present.has("notes")
+      ? Number(
+          (
+            await all(
+              misparentedSql(
+                '"notes"',
+                (
+                  await all(
+                    "SELECT column_name FROM information_schema.columns WHERE table_schema = 'main' AND table_name = 'notes'",
+                  )
+                ).some((row) => row["column_name"] === "_customers_id"),
+                "IS DISTINCT FROM",
+                "//",
+              ),
+            )
+          )[0]?.["n"],
+        )
+      : 0,
+    state: present.has("_datatap_state")
+      ? statesOf(
+          await all(
+            "SELECT table_name, CAST(state AS VARCHAR) AS state FROM _datatap_state ORDER BY table_name",
+          ),
+        )
+      : "missing",
+    strays: [],
+  };
+
+  connection.closeSync();
+  instance.closeSync();
 
   return snapshot;
 };

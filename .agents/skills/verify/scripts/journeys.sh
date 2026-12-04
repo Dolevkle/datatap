@@ -2,18 +2,27 @@
 set -eu
 
 usage() {
-  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --filesystem DIR | --s3 ENDPOINT [--evidence DIR] [--journey NAME]..." >&2
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
   echo "filesystem and s3 journeys: $FILE_JOURNEYS" >&2
+  echo "duckdb runs these and skips the rest with a reason: $DUCKDB_JOURNEYS" >&2
   exit 2
 }
 
 ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
 FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure"
+DUCKDB_JOURNEYS="crash incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
+duckdb_skip_reason() {
+  case "$1" in
+    cancel-commit) echo "a DuckDB COMMIT never waits for another transaction, so no commit can be held and cancelled" ;;
+    *) echo "DuckDB lets one process open a database file for writing, so a journey that starts a second process on the same file cannot run" ;;
+  esac
+}
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
 postgres_url=""
+duckdb_base=""
 filesystem_base=""
 s3_endpoint=""
 evidence="$root/.verify-evidence/journeys-$(date +%Y%m%d-%H%M%S)"
@@ -24,6 +33,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --sqlite) sqlite_base="$2" ;;
     --postgres) postgres_url="$2" ;;
+    --duckdb) duckdb_base="$2" ;;
     --filesystem) filesystem_base="$2" ;;
     --s3) s3_endpoint="$2" ;;
     --evidence) evidence="$2" ;;
@@ -33,7 +43,7 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 targets=0
-for value in "$sqlite_base" "$postgres_url" "$filesystem_base" "$s3_endpoint"; do
+for value in "$sqlite_base" "$postgres_url" "$duckdb_base" "$filesystem_base" "$s3_endpoint"; do
   [ -z "$value" ] || targets=$((targets + 1))
 done
 [ "$targets" -eq 1 ] || usage
@@ -82,6 +92,14 @@ use_database() {
     fi
     mkdir -p "$(dirname "$db")"
     target="--sqlite $db"
+  elif [ -n "$duckdb_base" ]; then
+    db="${duckdb_base%.duckdb}-$1.duckdb"
+    if [ -e "$db" ]; then
+      echo "$db already exists; pass a --duckdb path whose journey files do not exist yet" >&2
+      exit 2
+    fi
+    mkdir -p "$(dirname "$db")"
+    target="--duckdb $db"
   elif [ -n "$filesystem_base" ]; then
     directory="$filesystem_base/$1"
     if [ -e "$directory" ]; then
@@ -223,6 +241,19 @@ journey_overlap_subset() {
 }
 
 journey_overlap_locked() {
+  if [ -n "$duckdb_base" ]; then
+    hold_in_process overlap-locked-race
+    wait_for_orders_lock overlap-locked-race
+    release_in_process overlap-locked-race
+    check overlap-locked/race
+    plain_step overlap-locked settle
+    hold_in_process overlap-locked-other-table --only customers --full-refresh
+    wait_for "$evidence/overlap-locked-other-table.run-a.log" '^run-error \|^result ' "$waiting_pid" || true
+    record_release overlap-locked-other-table.run-a overlap-locked-other-table.release
+    release_in_process overlap-locked-other-table
+    check overlap-locked/other-table
+    return
+  fi
   serve overlap-locked-race.server-b --hang-on-page 4
   server_b=$server_pid
   api_b=$api
@@ -259,14 +290,42 @@ journey_overlap_concurrent() {
   plain_step overlap-concurrent settle
 }
 
-stop_run() {
-  kill -TERM "$1" 2>/dev/null || true
-  wait_for "$evidence/$2.log" '^run-error \|^result ' "$1" || true
-  if grep -q '^run-error \|^result ' "$evidence/$2.log"; then
+record_release() {
+  if grep -q '^run-error \|^result ' "$evidence/$1.log"; then
     echo stopped-before-release
   else
     echo still-running-at-release
-  fi >"$evidence/$3.log"
+  fi >"$evidence/$2.log"
+}
+
+stop_run() {
+  kill -TERM "$1" 2>/dev/null || true
+  wait_for "$evidence/$2.log" '^run-error \|^result ' "$1" || true
+  record_release "$2" "$3"
+}
+
+hold_in_process() {
+  prefix="$1"
+  shift
+  serve "$prefix.server-b" --hang-on-page 4
+  server_b=$server_pid
+  api_b=$api
+  serve "$prefix.server-a"
+  run_later "$prefix.run-a" "$api" --hold-api "$api_b" "$@"
+  waiting_pid=$run_pid
+  wait_for "$evidence/$prefix.server-b.log" '^hanging /orders' "$waiting_pid" || true
+}
+
+wait_for_orders_lock() {
+  wait_for "$evidence/$1.server-a.log" '^served /orders page=2 ' "$waiting_pid" || true
+}
+
+release_in_process() {
+  release "$api_b"
+  finish "$waiting_pid" "$1.run-a"
+  sed -n 's/^holder-//p' "$evidence/$1.run-a.log" >"$evidence/$1.run-b.log"
+  stop "$server_pid"
+  stop "$server_b"
 }
 
 journey_cancel() {
@@ -282,6 +341,15 @@ journey_cancel() {
 }
 
 journey_cancel_lock() {
+  if [ -n "$duckdb_base" ]; then
+    hold_in_process cancel-lock-race
+    wait_for_orders_lock cancel-lock-race
+    stop_run "$waiting_pid" cancel-lock-race.run-a cancel-lock-race.release
+    release_in_process cancel-lock-race
+    check cancel-lock/race
+    plain_step cancel-lock settle
+    return
+  fi
   serve cancel-lock-race.server-b --hang-on-page 4
   server_b=$server_pid
   api_b=$api
@@ -355,6 +423,21 @@ journey_destination_failure() {
     failing_destination_run no-bucket "--s3 $s3_endpoint --bucket $bucket-missing"
     failing_destination_run unreachable "--s3 http://127.0.0.1:1 --bucket $bucket"
     plain_step destination-failure recover
+  elif [ -n "$duckdb_base" ]; then
+    serve destination-failure-held.server-b --hang-on-page 4
+    server_b=$server_pid
+    api_b=$api
+    run_later destination-failure-held.run-b "$api_b"
+    holder_pid=$run_pid
+    wait_for "$evidence/destination-failure-held.server-b.log" '^hanging /orders' "$holder_pid" || true
+    serve destination-failure-held.server-a
+    run_now destination-failure-held.run-a "$api"
+    release "$api_b"
+    finish "$holder_pid" destination-failure-held.run-b
+    stop "$server_pid"
+    stop "$server_b"
+    check destination-failure/held
+    plain_step destination-failure settle
   elif [ -n "$sqlite_base" ]; then
     serve destination-failure-race.server-b --hang-on-page 4
     server_b=$server_pid
@@ -422,6 +505,15 @@ for journey in $journeys; do
     *" $journey "*) ;;
     *) usage ;;
   esac
+  if [ -n "$duckdb_base" ]; then
+    case " $DUCKDB_JOURNEYS " in
+      *" $journey "*) ;;
+      *)
+        echo "== $journey (skipped: $(duckdb_skip_reason "$journey"))"
+        continue
+        ;;
+    esac
+  fi
   echo "== $journey"
   use_database "$journey"
   "journey_$(echo "$journey" | tr - _)"

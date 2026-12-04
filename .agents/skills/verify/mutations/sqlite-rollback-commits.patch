@@ -1,12 +1,12 @@
 description: The SQLite destination's rollback runs COMMIT.
---- a/packages/sqlite/src/sqlite.ts
-+++ b/packages/sqlite/src/sqlite.ts
-@@ -108,7 +108,7 @@ export const session = (database: DatabaseSync, busyTimeoutMs: number) => {
-       rollback: Effect.suspend(() =>
-         state === "open"
-           ? attempt(() => {
--              database.exec("ROLLBACK");
-+              database.exec("COMMIT");
-               state = "closed";
-             })
-           : Effect.void,
+--- a/packages/sqlite/src/driver.ts
++++ b/packages/sqlite/src/driver.ts
+@@ -43,7 +43,7 @@ export const sqliteDriver = (source: SqliteSource, busyTimeoutMs: number) =>
+ 
+       const transaction: OpenTransaction = {
+         commit: Effect.interruptible(retryBusy(exec("COMMIT"))),
+-        rollback: exec("ROLLBACK"),
++        rollback: exec("COMMIT"),
+       };
+ 
+       const open = () =>

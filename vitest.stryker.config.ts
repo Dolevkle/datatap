@@ -4,16 +4,24 @@ import { defineConfig } from "vite-plus";
 import type { UserConfig } from "vite-plus";
 import core from "./packages/core/vite.config.ts";
 import datatap from "./packages/datatap/vite.config.ts";
+import duckdb from "./packages/duckdb/vite.config.ts";
 import filesystem from "./packages/filesystem/vite.config.ts";
 import postgres from "./packages/postgres/vite.config.ts";
 import rest from "./packages/rest/vite.config.ts";
+import sql from "./packages/sql/vite.config.ts";
 import sqlite from "./packages/sqlite/vite.config.ts";
 import rootConfig from "./vite.config.ts";
 
-const packageConfigs = { core, datatap, filesystem, postgres, rest, sqlite } satisfies Record<
-  string,
-  UserConfig
->;
+const packageConfigs = {
+  core,
+  datatap,
+  duckdb,
+  filesystem,
+  postgres,
+  rest,
+  sql,
+  sqlite,
+} satisfies Record<string, UserConfig>;
 
 const packagesDir = path.join(import.meta.dirname, "packages");
 

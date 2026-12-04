@@ -1,12 +1,11 @@
-description: The Postgres destination's claim takes no lock on the table.
---- a/packages/postgres/src/postgres.ts
-+++ b/packages/postgres/src/postgres.ts
-@@ -90,7 +90,7 @@
+description: The Postgres destination's open takes no lock on the table.
+--- a/packages/postgres/src/driver.ts
++++ b/packages/postgres/src/driver.ts
+@@ -89,7 +89,6 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
+             );
+           }
  
-   const transaction: EffectTransaction = {
-     claim: (table) =>
--      Effect.andThen(lockUntilCommit(["datatap-table", schema, table]), readState(table)),
-+      readState(table),
-     applySchemaChanges: (changes) =>
-       Effect.forEach(
-         changes,
+-          yield* run(LOCK, [JSON.stringify(["datatap-table", schema, table])]);
+         }).pipe(
+           Effect.onInterrupt(() => Effect.sync(() => release(client, true))),
+           Effect.onError(() =>
