@@ -16,7 +16,8 @@ export const duckdbDialect: SqlDialect = {
   stateTypes: { state: "JSON", updatedAt: "TIMESTAMPTZ" },
   placeholder: () => "?",
   maxParameters: 32_766,
-  value: (_type, value) => value ?? null,
+  value: (type, value) =>
+    type === "timestamp" && typeof value === "string" ? value.toUpperCase() : (value ?? null),
   stateTableExists: {
     sql: "SELECT 1 FROM information_schema.tables WHERE table_catalog = current_database() AND table_schema = current_schema() AND table_name = '_datatap_state'",
     values: [],

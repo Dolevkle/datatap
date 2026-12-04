@@ -73,7 +73,8 @@ const Moment = Schema.Struct({
   nanos: intBetween(0, 999),
   offsetMinutes: Schema.Literals([0, 60, -300, 330, 345, -720, 840]),
   digits: intBetween(0, 9),
-  separator: Schema.Literals(["T", " "]),
+  separator: Schema.Literals(["T", "t", " "]),
+  zulu: Schema.Literals(["Z", "z"]),
 });
 
 type Moment = typeof Moment.Type;
@@ -94,7 +95,7 @@ const spell = (moment: Moment) => {
   const minutes = Math.abs(moment.offsetMinutes);
   const zone =
     moment.offsetMinutes === 0
-      ? "Z"
+      ? moment.zulu
       : `${moment.offsetMinutes < 0 ? "-" : "+"}${twoDigits(Math.floor(minutes / 60))}:${twoDigits(minutes % 60)}`;
 
   return `${local}${fraction === "" ? "" : `.${fraction}`}${zone}`;
@@ -105,7 +106,7 @@ const epochMicros = (moment: Moment) =>
 
 describe("duckdb timestamps", () => {
   it.effect.prop(
-    "are stored as the instant they spell, whatever the offset, separator and precision",
+    "are stored as the instant they spell, whatever the offset, separator, letter case and precision, and a missing one as null",
     [Schema.Array(Moment).check(Schema.isMinLength(1), Schema.isMaxLength(6))],
     ([moments]) =>
       Effect.gen(function* () {
@@ -113,20 +114,29 @@ describe("duckdb timestamps", () => {
 
         yield* Effect.promise(() =>
           datatap({ destination: duckdb({ instance }) }).run(
-            resource("events", { load: () => moments.map((moment) => ({ at: spell(moment) })) }),
+            resource("events", {
+              load: () => [
+                ...moments.map((moment) => ({ at: spell(moment) })),
+                { note: "no time" },
+              ],
+            }),
           ),
         );
 
         const stored = yield* Effect.promise(() =>
-          select(connection, 'SELECT epoch_us("at") AS micros FROM events ORDER BY "at"'),
+          select(
+            connection,
+            'SELECT epoch_us("at") AS micros FROM events ORDER BY "at" NULLS LAST',
+          ),
         );
 
-        expect(stored.map((row) => row["micros"])).toStrictEqual(
-          moments
+        expect(stored.map((row) => row["micros"])).toStrictEqual([
+          ...moments
             .map(epochMicros)
             .toSorted((left, right) => (left < right ? -1 : left > right ? 1 : 0))
             .map(String),
-        );
+          null,
+        ]);
       }),
     { arbitrary: { runs: 60, size: 30 } },
   );
