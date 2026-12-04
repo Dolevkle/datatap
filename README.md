@@ -81,7 +81,7 @@ await tap.run([issues, pulls], {
 
 The first run creates an `issues` table with columns inferred from the data. Each later run fetches only records whose `updated_at` is newer than the last one loaded, upserts them by `id`, and adds columns for any new fields. Rows, schema and the cursor value are committed together, so a failed run changes nothing. Pass `{ fullRefresh: true }` to `run` to reload everything from `start`.
 
-`bearer(token)` sends no `Authorization` header when the token is `undefined` or empty, so the same program runs with and without credentials. `basic(username, password)` and `apiKey(name, value, location)` build the other kinds of auth.
+`bearer(token)` sends no `Authorization` header when the token is `undefined` or empty, so the same program runs with and without credentials. `basic(username, password)`, `apiKey(name, value, location)` and `oauth2ClientCredentials(options)` build the other kinds of auth.
 
 | Option on a resource        | Meaning                                                                        |
 | --------------------------- | ------------------------------------------------------------------------------ |
@@ -90,6 +90,40 @@ The first run creates an `issues` table with columns inferred from the data. Eac
 | `write: "merge"`            | Insert new records and update existing ones by `primaryKey`.                   |
 | `cursor: { field, start }`  | Load only records whose `field` grew since the last run, beginning at `start`. |
 | `table`                     | Store in this table instead of one named after the resource.                   |
+
+### OAuth2 client credentials
+
+For an API that hands out short-lived access tokens, pass `oauth2ClientCredentials` as the `auth`. datatap fetches a token, sends it as `Authorization: Bearer ...`, keeps it, and fetches a new one when it is about to expire or the API rejects it:
+
+```ts
+import { oauth2ClientCredentials, rest } from "datatap/rest";
+
+const { CLIENT_ID, CLIENT_SECRET } = process.env;
+
+if (CLIENT_ID === undefined || CLIENT_SECRET === undefined) {
+  throw new Error("Set CLIENT_ID and CLIENT_SECRET.");
+}
+
+const api = rest({
+  baseUrl: "https://api.example.com/v2",
+  auth: oauth2ClientCredentials({
+    tokenUrl: "https://auth.example.com/oauth/token",
+    clientId: CLIENT_ID,
+    clientSecret: CLIENT_SECRET,
+    scope: "read:orders",
+    params: { audience: "https://api.example.com/" },
+  }),
+});
+```
+
+- The token request is a `POST` to `tokenUrl` with `content-type: application/x-www-form-urlencoded` and a form of `grant_type=client_credentials`, plus `scope` when you set it and every entry of `params` (such as Auth0's `audience`). `params` cannot set `grant_type`, `scope`, `client_id` or `client_secret`.
+- `credentials: "basic"` (the default, RFC 6749 section 2.3.1) sends `Authorization: Basic ...` with the form-encoded client ID and secret. `credentials: "body"` puts `client_id` and `client_secret` in the form instead, which some providers require.
+- The response must be JSON with an `access_token` of visible ASCII characters and, optionally, an `expires_in` in seconds, as a number or a numeric string. Anything else fails the run with a `data` error. Error messages never contain the client secret or a token: where an API or token endpoint echoes either back in its status text or error body, the message shows `[redacted]` instead, and an error body from the token endpoint is not quoted.
+- One `rest()` client keeps one token for all its resources and all its runs. Concurrent requests share one fetch and its outcome: when it fails, every request that waited for it fails with the same error, then retries on its own schedule. When the run that started the fetch is cancelled, the requests of other runs that waited for it start a new one. A token counts as expired a minute before `expires_in` runs out, or halfway through a shorter lifetime. Without `expires_in` the token is kept until the API answers 401.
+- When the API answers 401 to a request that carried the token, datatap drops that token, fetches a new one and sends the request once more. A second 401 fails the run as an `auth` error. This resend does not count toward `retry.maxRetries`.
+- The token goes only to requests to the `baseUrl` origin. A redirect or next link to another origin never carries it, and a 401 from another origin does not touch the token.
+- A token endpoint that answers 400 or 401 fails the run as an `auth` error that names `clientId`, `clientSecret` and `scope`. A 429, 408 or 5xx answer or a network failure is retried like an API request, and a redirect is an error. Token requests are not counted against `requestsPerSecond`, and an API request takes its slot only once its token is ready, so requests that waited for a slow token fetch still start at that pace.
+- `rest()` throws a `TypeError` when `tokenUrl` is not an `http` or `https` URL without a user name or password, when `clientId` or `clientSecret` is empty, when `credentials` is not `"basic"` or `"body"`, or when `params` sets a reserved field.
 
 ### Typed records
 
@@ -157,6 +191,37 @@ await tap.run([issues, comments]);
 - `rest({ concurrency: 8 })` fetches the children of up to 8 parents at once, which matters when each request waits on the network. Rows are still stored in parent order, so datatap holds the children of each parent in memory until the parents before it are done. The default is 1, which streams one parent's children at a time.
 - `tap.run(comments)` loads the child alone. The parent's endpoint is still fetched for the placeholders, and nothing is written to the parent's table.
 - A dependent resource reports no `estimatedTotal`, because the total of one parent's children is not the total of the resource.
+
+### POST endpoints
+
+Some APIs read through a POST, such as Notion's `POST /databases/{id}/query`, HubSpot's `POST /crm/v3/objects/contacts/search` and Elasticsearch's `_search`. Set `method: "POST"` and put the query in `body`:
+
+```ts
+const notion = rest({
+  baseUrl: "https://api.notion.com/v1",
+  auth: bearer(process.env.NOTION_TOKEN),
+  headers: { "notion-version": "2022-06-28" },
+});
+
+const pages = notion.resource("pages", {
+  path: `databases/${databaseId}/query`,
+  method: "POST",
+  body: { filter: { property: "Status", status: { equals: "Done" } } },
+  paginate: { type: "cursor", path: "next_cursor", param: "start_cursor" },
+  dataPath: "results",
+});
+```
+
+- `body` is a JSON object, sent as `JSON.stringify(body)` with `content-type: application/json`, which replaces any `content-type` in `headers`. Without a `body`, a POST sends `{}`. `resource()` copies the body, so changing your object later changes nothing.
+- On a POST resource, the paginator's parameters go into the body as top-level keys: `param` of a `cursor` or `page-number` paginator, and `offsetParam` and `limitParam` of an `offset` paginator. So does the `cursor.param` of an incremental resource, with the stored value as it is: a number stays a number and a string stays a string, unless `toParam` turns it into text. In a GET query string it is always text. `params` always stays in the query string. A cursor from the response keeps its type, so a numeric cursor is sent as a number, and `page` and `offset` are numbers.
+- A number, or a numeric string, that you put in `body` under an offset or page-number parameter is where paging starts, as it is for a query parameter on a GET.
+- `next-url`, `link-header` and `auto` send the next request as a POST of the same body to the new URL. After a redirect, the next page builds on the request the redirect led to: after a 301, 302 or 303 it is a GET without a body, and a relative link resolves against the redirected URL.
+- A redirect follows `fetch`: 301, 302 and 303 turn a POST into a GET with no body and no `content-type`, and 307 and 308 send the method and body again.
+- A POST body never leaves the origin it was sent to. A next link, or a 307 or 308 redirect, that would send the POST to another origin fails the run with a `data` error that names both URLs, and nothing is sent there. A 301, 302 or 303 redirect drops the body, so it can lead to another origin.
+- A POST is retried like a GET, because these are read queries. Do not use `method: "POST"` for an endpoint that changes data.
+- A paginator that asks for the same method, URL and body twice fails the run with a `data` error, so a cursor that only changes inside the body is not mistaken for a loop, and a body that repeats is.
+- `resource()` throws a `TypeError` for a `method` other than `"GET"` and `"POST"`, for a `body` without `method: "POST"`, and for a `body` that is not a plain object of JSON values (an array, a `Map`, a `Date`, `undefined` or `NaN` anywhere inside it, a circular reference, a getter that throws). TypeScript rejects the same mistakes.
+- Error messages name the method of the request: `POST https://... returned 500 ...`.
 
 ## When a run fails
 

@@ -8,15 +8,27 @@ import type { JsonObject } from "./json.ts";
 import { estimatedTotalOf, firstPage, nextPage } from "./pagination.ts";
 import type { Paginator } from "./pagination.ts";
 import type { ResourcePlan } from "./plan.ts";
+import { describeRequest, withParam } from "./request.ts";
+import type { PageRequest } from "./request.ts";
 
 const LEADING_SLASHES = /^\/+/;
 
 export interface ResolvedEndpoint {
-  readonly url: URL;
+  readonly request: PageRequest;
   readonly headers: Headers;
   readonly dataPath: string | undefined;
   readonly paginator: Paginator;
 }
+
+const endpointHeaders = (plan: ResourcePlan) => {
+  const headers = new Headers({ accept: "application/json", ...plan.headers });
+
+  if (plan.postBody !== undefined) {
+    headers.delete("content-type");
+  }
+
+  return headers;
+};
 
 export const resolveEndpoint = (
   plan: ResourcePlan,
@@ -31,16 +43,21 @@ export const resolveEndpoint = (
     url.searchParams.set(name, String(value));
   }
 
-  if (cursor !== undefined && lastValue !== undefined) {
-    url.searchParams.set(
-      cursor.param,
-      cursor.toParam === undefined ? String(lastValue) : cursor.toParam(lastValue),
-    );
-  }
+  const request: PageRequest =
+    plan.postBody === undefined
+      ? { method: "GET", url }
+      : { method: "POST", url, body: plan.postBody };
 
   return {
-    url,
-    headers: new Headers({ accept: "application/json", ...plan.headers }),
+    request:
+      cursor !== undefined && lastValue !== undefined
+        ? withParam(
+            request,
+            cursor.param,
+            cursor.toParam === undefined ? lastValue : cursor.toParam(lastValue),
+          )
+        : request,
+    headers: endpointHeaders(plan),
     dataPath: plan.dataPath,
     paginator: plan.paginator,
   };
@@ -59,24 +76,28 @@ export const streamPages = (
   Stream.suspend(() => {
     const visited = new Set<string>();
 
-    const fetchPage = Effect.fnUntraced(function* (url: URL) {
+    const fetchPage = Effect.fnUntraced(function* (request: PageRequest) {
       const client = yield* RestClient;
+      const { url } = request;
 
-      visited.add(url.href);
+      visited.add(describeRequest(request));
 
-      const response = yield* client.get({ url, headers: endpoint.headers, signal });
+      const response = yield* client.get({ request, headers: endpoint.headers, signal });
+
+      visited.add(describeRequest(response.request));
+
       const selection = selectRecords(response.body, endpoint.dataPath);
 
       if (selection.kind === "invalid") {
         return yield* new ResponseError({
           url: url.href,
-          message: `GET ${url.href}: ${selection.message}`,
+          message: `${request.method} ${url.href}: ${selection.message}`,
           cause: response.body,
         });
       }
 
       const page = {
-        url,
+        request: response.request,
         headers: response.headers,
         body: response.body,
         recordCount: selection.records.length,
@@ -91,25 +112,25 @@ export const streamPages = (
       if (next.kind === "invalid") {
         return yield* new PaginationError({
           url: url.href,
-          message: `GET ${url.href}: ${next.message}`,
+          message: `${request.method} ${url.href}: ${next.message}`,
         });
       }
 
-      if (next.kind === "next" && visited.has(next.url.href)) {
+      if (next.kind === "next" && visited.has(describeRequest(next.request))) {
         return yield* new PaginationError({
           url: url.href,
-          message: `The paginator asked for ${next.url.href} again after ${url.href}, which would never end.`,
+          message: `The paginator asked for ${describeRequest(next.request)} again after ${describeRequest(response.request)}, which would never end.`,
         });
       }
 
       const pages: ReadonlyArray<RecordPage> = [{ records: selection.records, url }];
       const result = [
         pages,
-        next.kind === "next" ? Option.some(next.url) : Option.none<URL>(),
+        next.kind === "next" ? Option.some(next.request) : Option.none<PageRequest>(),
       ] as const;
 
       return result;
     });
 
-    return Stream.paginate(firstPage(endpoint.paginator, endpoint.url), fetchPage);
+    return Stream.paginate(firstPage(endpoint.paginator, endpoint.request), fetchPage);
   });

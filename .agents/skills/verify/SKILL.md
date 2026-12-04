@@ -14,7 +14,7 @@ Paths below are relative to the repo root. Run everything from the repo root.
 | Piece                                        | What it does                                                                                                                                                                                                                                  |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `dump`, `check`, `wait-blocked`, `drop-idle`, `hold-commits`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
-| `verify/checks.ts`                  | The expected end state of every journey step, as code. `check <journey>/<step>` runs these against the database and the step's logs.                                                                                                          |
+| `verify/checks.ts`                  | The expected end state of every journey step, as code (`dependent.checks.ts` and `search.checks.ts` hold the steps of those journeys). `check <journey>/<step>` runs these against the database and the step's logs.                                                                                                          |
 | `verify/checker.ts`                 | The check primitives (`Checker`): rows and distinct ids, load ids, cursor, state resources, exit codes, the cancelled outcome.                                                                                                                |
 | `verify/report.ts`                  | Parses run logs (`result`, `run-error`, `progress`) and the stored state into typed values for the checks.                                                                                                                                   |
 | `.agents/skills/verify/scripts/journeys.sh`  | Runs every journey end to end against fresh databases, checks each step, and exits 1 if any check fails.                                                                                                                                      |
@@ -31,6 +31,8 @@ The harness builds two resources from one `rest()` source:
 With `run --notes` the run loads `customers` and a dependent resource `notes` instead of `orders`:
 
 - `notes`: `path: "customers/{id}/notes"`, `parent: customers`, `include: ["id"]`, `write: "merge"`, `primaryKey: "id"`, `cursor: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00.000Z" }`. The fixture serves 3 notes per customer (id `customer * 100 + n`, so the stored `_customers_id` must equal `id / 100`), two per page behind a `Link` header. `serve --grow K` adds K newer notes per customer, and `serve --fail-notes-of N` answers customer N's notes with a 503. `run --drop-customer N` gives `customers` a `filter` that drops customer N.
+
+With `run --search` the run loads `customers` and a POST `orders` resource instead of the GET one: `path: "orders/search"`, `method: "POST"`, `body: { limit: 25 }`, `dataPath: "results"`, a `cursor` paginator (`paging.next.after` into the body key `after`), and the same incremental `cursor` as the GET resource, so `since` goes into the body. `POST /orders/search` answers 400 to anything that is not a JSON POST without a query string. `run --oauth2` builds the `rest()` client with `oauth2ClientCredentials` against `POST /oauth/token` (client `verify`, secret `verify-secret`, or `--client-secret`); `serve --oauth2` then requires the latest issued token on `/orders/search`, `--revoke-after K` stops accepting the current token once after K served search responses, and `--hang-token` makes the token endpoint hang until `/release`.
 
 With a files destination, `orders` uses `write: "append"`, because the filesystem destination refuses `merge`. Rows that the API updates are appended again, so the checks expect `rows` above `distinctIds` after `incremental/touch`. Every files step also checks `no-stray-files`: no data file outside the manifest.
 
@@ -94,6 +96,7 @@ Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `
 | `dependent`          | `fail`, `recover`, `grow`, `repeat` | `notes` per customer: customer 3's notes answer 503 after earlier notes were written in batches of two; a clean run; a run with one new note per customer; a run with nothing new. |
 | `dependent-drop`     | `run`                  | `customers`' `filter` drops customer 2 (`--drop-customer 2`); `notes` must skip customer 2 entirely. |
 | `dependent-concurrent` | `run`                | `rest({ concurrency: 3 })` against a server that holds notes requests until three are open (`--gate-notes 3`); every note is stored once with its parent id. |
+| `search`             | `seed`, `touch`, `bad-secret`, `cancel-token` | `orders` read through `POST /orders/search` with the cursor and page in the JSON body, behind OAuth2 client credentials: a token revoked mid-run (`--revoke-after 3`) is refetched and the request resent; a changed order; a wrong secret; `SIGTERM` while the token request hangs (`--hang-token`). |
 
 After each step, `journeys.sh` runs `check <journey>/<step>`, which prints one line per check and exits 1 on any FAIL:
 
@@ -109,10 +112,11 @@ On SQLite, a second writer waits for the write lock for `busyTimeoutMs` (5000 by
 To drive the pieces by hand, for a scenario the journeys do not cover:
 
 ```sh
-node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang-on-page N] [--hang-customers] [--fail-on-page N] [--touch K] [--grow K] [--fail-notes-of N] [--gate-notes K]
+node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang-on-page N] [--hang-customers] [--fail-on-page N] [--touch K] [--grow K] [--fail-notes-of N] [--gate-notes K] [--oauth2 [--revoke-after K] [--hang-token]]
 # prints: listening http://127.0.0.1:<port>; then one line per request: served|hanging|failing /orders page=N since=...
+# (POST /orders/search logs served|rejected|unauthorized POST /orders/search ...; /oauth/token logs issued tok-N, refused token ... or hanging token)
 # GET /release answers every hanging request and stops hanging.
-node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE] [--notes [--drop-customer N] [--concurrency N]]
+node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE] [--notes [--drop-customer N] [--concurrency N]] [--search] [--oauth2 [--client-secret S]]
 # prints: progress {...} per event, then result {...} or run-error {...} with message, kind, retryable and hint (exit code 1)
 # SIGTERM prints cancel-requested and aborts the run's signal, as an app would; SIGKILL is a crash
 node verify/pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])

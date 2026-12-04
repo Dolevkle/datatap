@@ -1,18 +1,9 @@
 import type { Checker } from "./checker.ts";
+import { FIRST_CURSOR, TOUCHED_CURSOR } from "./cursors.ts";
 import type { CursorState } from "./report.ts";
 
 type Step = (check: Checker) => void;
 
-const FIRST_CURSOR: CursorState = {
-  field: "updated_at",
-  value: "2026-01-01T02:04:00.000Z",
-  boundary: ["[249]", "[250]"],
-};
-const TOUCHED_CURSOR: CursorState = {
-  field: "updated_at",
-  value: "2026-06-01T00:03:00.000Z",
-  boundary: ["[3]"],
-};
 const ORDERS = 250;
 const TOUCHED = 3;
 const LOST_RACE_HINT = "The files this run wrote were removed";

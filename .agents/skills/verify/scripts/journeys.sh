@@ -8,7 +8,7 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent"
+ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
 FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
@@ -401,6 +401,20 @@ journey_dependent_drop() {
 
 journey_dependent_concurrent() {
   plain_step dependent-concurrent run --gate-notes 3 -- --notes --concurrency 3
+}
+
+journey_search() {
+  plain_step search seed --oauth2 --revoke-after 3 -- --search --oauth2
+  plain_step search touch --oauth2 --touch 3 -- --search --oauth2
+  plain_step search bad-secret --oauth2 -- --search --oauth2 --client-secret wrong
+  serve search-cancel-token.server --oauth2 --hang-token
+  run_later search-cancel-token.run "$api" --search --oauth2
+  wait_for "$evidence/search-cancel-token.server.log" '^hanging token' "$run_pid" || true
+  stop_run "$run_pid" search-cancel-token.run search-cancel-token.release
+  release "$api"
+  finish "$run_pid" search-cancel-token.run
+  stop "$server_pid"
+  check search/cancel-token
 }
 
 for journey in $journeys; do

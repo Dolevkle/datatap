@@ -1,16 +1,19 @@
 import { resource as coreResource } from "@datatap/core";
 import type { CursorValue, FieldPath, Resource, Writes } from "@datatap/core";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import { Effect, Predicate, Ref, Stream } from "effect";
+import { Effect, Exit, Option, Predicate, Ref, Schema, Stream } from "effect";
 
+import type { Auth } from "./auth.ts";
 import { fetchProblem, redacted, RestClient } from "./client.ts";
 import { ResponseError } from "./errors.ts";
+import { isJsonObject } from "./json.ts";
 import type { JsonObject, RestRecord } from "./json.ts";
 import { loadPages } from "./load.ts";
 import type { Paginate, Paginator } from "./pagination.ts";
 import { placeholdersOf } from "./parent.ts";
 import { planOf, registerPlan } from "./plan.ts";
 import type { ParentLink, ResourcePlan } from "./plan.ts";
+import { makeTokenCache } from "./token-cache.ts";
 import type {
   ItemOf,
   RestOptions,
@@ -26,6 +29,8 @@ interface AnyResourceOptions {
   readonly params?: Readonly<Record<string, string | number | boolean>> | undefined;
   readonly headers?: Readonly<Record<string, string>> | undefined;
   readonly dataPath?: string | undefined;
+  readonly method?: string | undefined;
+  readonly body?: unknown;
   readonly paginate?: Paginate | undefined;
   readonly schema?: StandardSchemaV1<unknown, object> | undefined;
   readonly filter?: ((record: RestRecord) => boolean) | undefined;
@@ -60,6 +65,50 @@ const requireInteger = (label: string, value: number | undefined, minimum: 0 | 1
   }
 };
 
+const CREDENTIAL_MODES: ReadonlySet<string> = new Set(["basic", "body"]);
+
+const RESERVED_TOKEN_FIELDS = new Set(["grant_type", "scope", "client_id", "client_secret"]);
+
+const requireNonEmpty = (label: string, value: string) => {
+  if (!(Predicate.isString(value) && value.length > 0)) {
+    throw new TypeError(`${label} must be a non-empty string.`);
+  }
+};
+
+const validateAuth = (auth: Auth | undefined) => {
+  if (auth?.type !== "oauth2-client-credentials") {
+    return;
+  }
+
+  if (!URL.canParse(auth.tokenUrl)) {
+    throw new TypeError(`auth.tokenUrl must be an absolute URL, got "${auth.tokenUrl}".`);
+  }
+
+  const tokenUrl = new URL(auth.tokenUrl);
+  const problem = fetchProblem(tokenUrl);
+
+  if (problem !== undefined) {
+    throw new TypeError(`auth.tokenUrl ${problem}: ${redacted(tokenUrl)}`);
+  }
+
+  requireNonEmpty("auth.clientId", auth.clientId);
+  requireNonEmpty("auth.clientSecret", auth.clientSecret);
+
+  if (auth.credentials !== undefined && !CREDENTIAL_MODES.has(auth.credentials)) {
+    throw new TypeError(
+      `auth.credentials must be "basic" or "body", got ${JSON.stringify(auth.credentials)}.`,
+    );
+  }
+
+  const reserved = Object.keys(auth.params ?? {}).find((name) => RESERVED_TOKEN_FIELDS.has(name));
+
+  if (reserved !== undefined) {
+    throw new TypeError(
+      `auth.params must not set "${reserved}", which datatap sets from the other auth options.`,
+    );
+  }
+};
+
 const validateOptions = (options: RestOptions) => {
   if (!URL.canParse(options.baseUrl)) {
     throw new TypeError(`baseUrl must be an absolute URL, got "${options.baseUrl}".`);
@@ -71,6 +120,7 @@ const validateOptions = (options: RestOptions) => {
     throw new TypeError(`baseUrl ${problem}: ${redacted(new URL(options.baseUrl))}`);
   }
 
+  validateAuth(options.auth);
   requireInteger("concurrency", options.concurrency, 1);
   requirePositive("requestsPerSecond", options.requestsPerSecond);
   requireInteger("retry.maxRetries", options.retry?.maxRetries, 0);
@@ -162,13 +212,46 @@ const parentLinkOf = (
   return { plan, include };
 };
 
+const JsonText = Schema.fromJsonString(Schema.Json);
+
+const postBodyOf = (name: string, { method, body }: AnyResourceOptions): JsonObject | undefined => {
+  if (method !== undefined && method !== "GET" && method !== "POST") {
+    throw new TypeError(
+      `Resource "${name}" has method ${JSON.stringify(method)}, but only "GET" and "POST" are supported.`,
+    );
+  }
+
+  if (method !== "POST") {
+    if (body !== undefined) {
+      throw new TypeError(`Resource "${name}" has a body but its method is not "POST".`);
+    }
+
+    return undefined;
+  }
+
+  if (body === undefined) {
+    return {};
+  }
+
+  const encoded = Schema.encodeUnknownExit(JsonText)(body);
+  const snapshot = Exit.isSuccess(encoded)
+    ? Schema.decodeOption(JsonText)(encoded.value)
+    : Option.none();
+
+  if (Option.isNone(snapshot) || !isJsonObject(snapshot.value)) {
+    throw new TypeError(`Resource "${name}" has a body that is not a plain object of JSON values.`);
+  }
+
+  return snapshot.value;
+};
+
 const writesOf = ({ write, primaryKey }: AnyResourceOptions): Writes =>
   write === "merge" ? { write, primaryKey: primaryKey ?? [] } : { write, primaryKey };
 
 export const rest = (options: RestOptions): RestSource => {
   validateOptions(options);
 
-  const client = RestClient.layer(options, Ref.makeUnsafe(0));
+  const client = RestClient.layer(options, Ref.makeUnsafe(0), makeTokenCache());
 
   function resource<
     const Name extends string,
@@ -190,6 +273,7 @@ export const rest = (options: RestOptions): RestSource => {
       params: resourceOptions.params ?? {},
       headers: { ...options.headers, ...resourceOptions.headers },
       dataPath: resourceOptions.dataPath,
+      postBody: postBodyOf(name, resourceOptions),
       paginator: toPaginator(resourceOptions.paginate ?? options.paginate ?? "auto"),
       cursor: cursor === undefined ? undefined : { param: cursor.param, toParam: cursor.toParam },
       validate: schema === undefined ? undefined : validatorFor(name, schema),

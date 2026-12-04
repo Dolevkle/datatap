@@ -1,20 +1,10 @@
 import { Checker } from "./checker.ts";
 import type { Evidence } from "./checker.ts";
+import { FIRST_CURSOR, START, TOUCHED_CURSOR } from "./cursors.ts";
 import { dependentSteps } from "./dependent.checks.ts";
+import { searchSteps } from "./search.checks.ts";
 import { filesystemSteps } from "./filesystem.checks.ts";
-import type { CursorState } from "./report.ts";
 
-const START = "2026-01-01T00:00:00.000Z";
-const FIRST_CURSOR: CursorState = {
-  field: "updated_at",
-  value: "2026-01-01T02:04:00.000Z",
-  boundary: ["[249]", "[250]"],
-};
-const TOUCHED_CURSOR: CursorState = {
-  field: "updated_at",
-  value: "2026-06-01T00:03:00.000Z",
-  boundary: ["[3]"],
-};
 const CUSTOMER_COLUMNS = [
   "_datatap_load_id:text",
   "id:bigint:pk",
@@ -427,6 +417,7 @@ const STEPS = new Map<string, Step>([
   ["destination-failure/dropped", droppedConnection],
   ["destination-failure/recover", failureRecover],
   ...dependentSteps,
+  ...searchSteps,
 ]);
 
 const FILESYSTEM_STEPS = new Map<string, Step>(filesystemSteps);
