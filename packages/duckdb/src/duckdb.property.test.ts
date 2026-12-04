@@ -70,8 +70,9 @@ describe("duckdb merge tables keyed by 64-bit integers", () => {
 const Moment = Schema.Struct({
   seconds: intBetween(-2_000_000_000, 4_000_000_000),
   micros: intBetween(0, 999_999),
+  nanos: intBetween(0, 999),
   offsetMinutes: Schema.Literals([0, 60, -300, 330, 345, -720, 840]),
-  digits: intBetween(0, 6),
+  digits: intBetween(0, 9),
   separator: Schema.Literals(["T", " "]),
 });
 
@@ -87,7 +88,9 @@ const spell = (moment: Moment) => {
     .toISOString()
     .slice(0, 19)
     .replace("T", moment.separator);
-  const fraction = String(moment.micros).padStart(6, "0").slice(0, moment.digits);
+  const fraction = (
+    String(moment.micros).padStart(6, "0") + String(moment.nanos).padStart(3, "0")
+  ).slice(0, moment.digits);
   const minutes = Math.abs(moment.offsetMinutes);
   const zone =
     moment.offsetMinutes === 0
