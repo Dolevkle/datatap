@@ -1,4 +1,5 @@
 import { datatap, RunError } from "datatap";
+import { duckdb } from "datatap/duckdb";
 import { postgres } from "datatap/postgres";
 import { oauth2ClientCredentials, rest } from "datatap/rest";
 import { sqlite } from "datatap/sqlite";
@@ -27,7 +28,7 @@ import {
   order,
   START,
 } from "./shop.fixture.ts";
-import { snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
+import { snapshotDuckdb, snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
 
 const { positionals, values: options } = parseArgs({
   allowPositionals: true,
@@ -54,6 +55,7 @@ const { positionals, values: options } = parseArgs({
     sqlite: { type: "string" },
     "busy-timeout-ms": { type: "string" },
     postgres: { type: "string" },
+    duckdb: { type: "string" },
     filesystem: { type: "string" },
     s3: { type: "string" },
     bucket: { type: "string" },
@@ -292,7 +294,13 @@ const destination = () => {
     return postgres({ connectionString: options.postgres, schema: options.schema });
   }
 
-  console.error("Pass --sqlite <file>, --postgres <url>, --filesystem <dir> or --s3 <endpoint>");
+  if (options.duckdb !== undefined) {
+    return duckdb({ path: options.duckdb });
+  }
+
+  console.error(
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint>",
+  );
   return process.exit(2);
 };
 
@@ -397,7 +405,11 @@ const snapshot = async () => {
     };
   }
 
-  console.error("Pass --sqlite <file> or --postgres <url>");
+  if (options.duckdb !== undefined) {
+    return { destination: "duckdb" as const, snapshot: await snapshotDuckdb(options.duckdb) };
+  }
+
+  console.error("Pass --sqlite <file>, --postgres <url> or --duckdb <file>");
   return process.exit(2);
 };
 
@@ -409,7 +421,9 @@ const check = async (step: string | undefined) => {
   const evidence = options.evidence;
 
   if (step === undefined || evidence === undefined) {
-    console.error("Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL)");
+    console.error(
+      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE)",
+    );
     process.exit(2);
   }
 

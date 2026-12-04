@@ -2,7 +2,7 @@ import { parseRun } from "./report.ts";
 import type { CursorState, Snapshot } from "./report.ts";
 
 export interface Evidence {
-  readonly destination: "sqlite" | "postgres" | "filesystem";
+  readonly destination: "sqlite" | "postgres" | "duckdb" | "filesystem";
   readonly snapshot: Snapshot;
   readonly log: (name: string) => ReadonlyArray<string>;
 }

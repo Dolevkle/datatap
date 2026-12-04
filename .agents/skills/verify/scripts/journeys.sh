@@ -2,18 +2,22 @@
 set -eu
 
 usage() {
-  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --filesystem DIR | --s3 ENDPOINT [--evidence DIR] [--journey NAME]..." >&2
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
   echo "filesystem and s3 journeys: $FILE_JOURNEYS" >&2
+  echo "duckdb runs these and skips the rest with a reason: $DUCKDB_JOURNEYS" >&2
   exit 2
 }
 
 ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
 FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure"
+DUCKDB_JOURNEYS="crash incremental failure schema cancel dependent dependent-drop dependent-concurrent search"
+DUCKDB_SKIP_REASON="DuckDB lets one process open a database file for writing, so a journey that runs two processes against one file cannot run"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
 postgres_url=""
+duckdb_base=""
 filesystem_base=""
 s3_endpoint=""
 evidence="$root/.verify-evidence/journeys-$(date +%Y%m%d-%H%M%S)"
@@ -24,6 +28,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --sqlite) sqlite_base="$2" ;;
     --postgres) postgres_url="$2" ;;
+    --duckdb) duckdb_base="$2" ;;
     --filesystem) filesystem_base="$2" ;;
     --s3) s3_endpoint="$2" ;;
     --evidence) evidence="$2" ;;
@@ -33,7 +38,7 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 targets=0
-for value in "$sqlite_base" "$postgres_url" "$filesystem_base" "$s3_endpoint"; do
+for value in "$sqlite_base" "$postgres_url" "$duckdb_base" "$filesystem_base" "$s3_endpoint"; do
   [ -z "$value" ] || targets=$((targets + 1))
 done
 [ "$targets" -eq 1 ] || usage
@@ -82,6 +87,14 @@ use_database() {
     fi
     mkdir -p "$(dirname "$db")"
     target="--sqlite $db"
+  elif [ -n "$duckdb_base" ]; then
+    db="${duckdb_base%.duckdb}-$1.duckdb"
+    if [ -e "$db" ]; then
+      echo "$db already exists; pass a --duckdb path whose journey files do not exist yet" >&2
+      exit 2
+    fi
+    mkdir -p "$(dirname "$db")"
+    target="--duckdb $db"
   elif [ -n "$filesystem_base" ]; then
     directory="$filesystem_base/$1"
     if [ -e "$directory" ]; then
@@ -422,6 +435,15 @@ for journey in $journeys; do
     *" $journey "*) ;;
     *) usage ;;
   esac
+  if [ -n "$duckdb_base" ]; then
+    case " $DUCKDB_JOURNEYS " in
+      *" $journey "*) ;;
+      *)
+        echo "== $journey (skipped: $DUCKDB_SKIP_REASON)"
+        continue
+        ;;
+    esac
+  fi
   echo "== $journey"
   use_database "$journey"
   "journey_$(echo "$journey" | tr - _)"

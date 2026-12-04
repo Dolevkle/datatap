@@ -546,6 +546,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 'catalog:'
         version: 3.1183.0
+      '@duckdb/node-api':
+        specifier: 'catalog:'
+        version: 2.0.1-r.1
       datatap:
         specifier: workspace:*
         version: link:../packages/datatap
