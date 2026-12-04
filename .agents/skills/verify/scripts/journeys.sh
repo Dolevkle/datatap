@@ -12,7 +12,12 @@ usage() {
 ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
 FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure"
 DUCKDB_JOURNEYS="crash incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
-DUCKDB_SKIP_REASON="DuckDB lets one process open a database file for writing, so a journey that needs two processes to write one file at once cannot run"
+duckdb_skip_reason() {
+  case "$1" in
+    cancel-commit) echo "a DuckDB COMMIT never waits for another transaction, so no commit can be held and cancelled" ;;
+    *) echo "DuckDB lets one process open a database file for writing, so a journey that starts a second process on the same file cannot run" ;;
+  esac
+}
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
@@ -312,7 +317,7 @@ hold_in_process() {
 }
 
 wait_for_orders_lock() {
-  wait_for "$evidence/$1.run-a.log" '^progress .*"kind":"resource-started","resource":"orders"' "$waiting_pid" || true
+  wait_for "$evidence/$1.server-a.log" '^served /orders page=2 ' "$waiting_pid" || true
 }
 
 release_in_process() {
@@ -504,7 +509,7 @@ for journey in $journeys; do
     case " $DUCKDB_JOURNEYS " in
       *" $journey "*) ;;
       *)
-        echo "== $journey (skipped: $DUCKDB_SKIP_REASON)"
+        echo "== $journey (skipped: $(duckdb_skip_reason "$journey"))"
         continue
         ;;
     esac
