@@ -21,7 +21,10 @@ export const duckdbDriver = (source: DuckdbSource) =>
       const instance =
         "instance" in source
           ? source.instance
-          : yield* attemptPromise(() => DuckDBInstance.fromCache(source.path));
+          : yield* Effect.acquireRelease(
+              attemptPromise(() => DuckDBInstance.fromCache(source.path)),
+              (cached) => Effect.sync(() => cached.closeSync()),
+            );
       const connection = yield* Effect.acquireRelease(
         attemptPromise(() => instance.connect()),
         (opened) => Effect.sync(() => opened.closeSync()),

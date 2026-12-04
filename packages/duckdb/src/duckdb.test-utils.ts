@@ -1,12 +1,13 @@
 import type { Destination } from "@datatap/core";
 import { DuckDBInstance } from "@duckdb/node-api";
 import type { DuckDBConnection } from "@duckdb/node-api";
-import { Effect } from "effect";
-import { spawn } from "node:child_process";
+import { Effect, Schema } from "effect";
+import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 export const select = async (connection: DuckDBConnection, sql: string) =>
   (await connection.runAndReadAll(sql)).getRowObjectsJson();
@@ -86,6 +87,30 @@ export const otherProcessHolding = (path: string) =>
         await exited;
       }),
   );
+
+const READ_FILE = `
+import { DuckDBInstance } from "@duckdb/node-api";
+
+const instance = await DuckDBInstance.create(process.argv[1], { access_mode: "READ_ONLY" });
+const connection = await instance.connect();
+
+console.log(JSON.stringify((await connection.runAndReadAll(process.argv[2])).getRowObjectsJson()));
+`;
+
+const decodeRows = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(Schema.Record(Schema.String, Schema.Unknown))),
+);
+
+export const selectInOtherProcess = (path: string, sql: string) =>
+  Effect.promise(async () => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--input-type=module", "-e", READ_FILE, path, sql],
+      { cwd: packageDirectory },
+    );
+
+    return decodeRows(stdout);
+  });
 
 export const readOnlyDatabase = Effect.gen(function* () {
   const directory = yield* temporaryDirectory;

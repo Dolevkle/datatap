@@ -1,9 +1,16 @@
 import { datatap, resource } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { join } from "node:path";
 
 import { duckdb } from "./duckdb.ts";
-import { fileDatabase, memoryDatabase, select } from "./duckdb.test-utils.ts";
+import {
+  fileDatabase,
+  memoryDatabase,
+  select,
+  selectInOtherProcess,
+  temporaryDirectory,
+} from "./duckdb.test-utils.ts";
 
 describe("duckdb destination", () => {
   it.effect("creates tables with native column types and writes typed rows", () =>
@@ -233,6 +240,20 @@ describe("duckdb destination with a file path", () => {
       expect(
         yield* Effect.promise(() => select(connection, "SELECT table_name FROM _datatap_state")),
       ).toStrictEqual([{ table_name: "rows" }]);
+    }),
+  );
+
+  it.effect("lets another process open the file once the run resolves", () =>
+    Effect.gen(function* () {
+      const path = join(yield* temporaryDirectory, "freed.duckdb");
+
+      yield* Effect.promise(() =>
+        datatap({ destination: duckdb({ path }) }).run(
+          resource("rows", { load: () => [{ id: 1 }] }),
+        ),
+      );
+
+      expect(yield* selectInOtherProcess(path, "SELECT id FROM rows")).toStrictEqual([{ id: "1" }]);
     }),
   );
 });
