@@ -6,6 +6,10 @@ import { classifyDuckdbError } from "./failures.ts";
 const ANCHORED = [
   ["TransactionContext Error: Conflict on ", "transient"],
   ["TransactionContext Error: Catalog write-write conflict on ", "transient"],
+  [
+    "TransactionContext Error: Failed to commit: PRIMARY KEY or UNIQUE constraint violation",
+    "transient",
+  ],
   ["IO Error: Could not set lock on file ", "transient"],
   ["IO Error: Cannot open file ", "auth"],
   ["Constraint Error: ", "data"],
@@ -70,6 +74,20 @@ describe("classifyDuckdbError", () => {
     ).toBeUndefined();
   });
 
+  it.prop(
+    "leaves a commit that failed for a reason other than a duplicate key unclassified",
+    [Foreign, Rest],
+    ([foreign, rest]) => {
+      expect(
+        classifyDuckdbError(
+          new Error(
+            `TransactionContext Error: Failed to commit: ${foreign}${rest.replaceAll("read-only", "")}`,
+          ),
+        ),
+      ).toBeUndefined();
+    },
+  );
+
   it.prop("gives every class a hint that says what to do", [Anchored, Rest], ([prefix, rest]) => {
     expect(
       (classifyDuckdbError(new Error(messageOf(prefix, rest)))?.hint ?? "").length,
@@ -89,4 +107,18 @@ describe("classifyDuckdbError", () => {
       classifyDuckdbError(new Error(`IO Error: Could not set lock on file ${rest}`))?.hint,
     ).toContain("Another process");
   });
+
+  it.prop(
+    "names the writer outside datatap's lock in the hint of a failed commit",
+    [Rest],
+    ([rest]) => {
+      expect(
+        classifyDuckdbError(
+          new Error(
+            `TransactionContext Error: Failed to commit: PRIMARY KEY or UNIQUE constraint violation${rest}`,
+          ),
+        )?.hint,
+      ).toContain("outside datatap's lock");
+    },
+  );
 });

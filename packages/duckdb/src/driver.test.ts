@@ -1,7 +1,7 @@
 import { SqlDriver } from "@datatap/sql";
 import type { SqlStatement } from "@datatap/sql";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Exit, Layer } from "effect";
 
 import { duckdbDriver } from "./driver.ts";
 import { connectionCount, memoryDatabase, select } from "./duckdb.test-utils.ts";
@@ -86,6 +86,32 @@ describe("the DuckDB driver", () => {
       yield* Effect.flatMap(second.open("b"), (transaction) => transaction.commit);
       yield* open.commit;
     }),
+  );
+
+  it.effect(
+    "ends a transaction whose COMMIT failed without a rollback error, and frees its table",
+    () =>
+      Effect.gen(function* () {
+        const { instance, connection } = yield* memoryDatabase;
+        const first = yield* driverOn({ instance });
+        const second = yield* driverOn({ instance });
+
+        yield* first.execute(sql("CREATE TABLE t (id BIGINT PRIMARY KEY)"));
+
+        const transaction = yield* first.open("t");
+
+        yield* first.execute(sql("INSERT INTO t VALUES (1)"));
+        yield* Effect.promise(() => connection.run("INSERT INTO t VALUES (1)"));
+
+        const failure = yield* Effect.flip(transaction.commit);
+
+        expect(failure.cause).toMatchObject({
+          message: expect.stringMatching(/^TransactionContext Error: Failed to commit:/),
+        });
+        expect(yield* Effect.exit(transaction.rollback)).toStrictEqual(Exit.void);
+        yield* Effect.flatMap(second.open("t"), (next) => next.commit);
+        yield* Effect.flatMap(first.open("t"), (next) => next.rollback);
+      }),
   );
 
   it.effect("sets its state table up once, however many connections open at the same time", () =>

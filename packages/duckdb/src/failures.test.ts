@@ -6,15 +6,20 @@ import { join } from "node:path";
 import { duckdb } from "./duckdb.ts";
 import { classifyDuckdbError } from "./failures.ts";
 import {
+  beforeCommit,
   memoryDatabase,
   otherProcessHolding,
   readOnlyDatabase,
+  select,
   temporaryDirectory,
 } from "./duckdb.test-utils.ts";
 
 const rows = resource("rows", { load: () => [{ id: 1 }] });
 
 const readings = (id: number) => resource("readings", { load: () => [{ id }] });
+
+const accounts = (id: number, owner: string) =>
+  resource("accounts", { write: "merge", primaryKey: "id", load: () => [{ id, owner }] });
 
 const runErrorOf = async (run: Promise<unknown>) => {
   const error = await run.then(
@@ -148,6 +153,43 @@ describe("duckdb failure kinds", () => {
           operation: "insert rows",
           cause: { message: expect.stringMatching(/^Conversion Error:/) },
         });
+      }),
+  );
+
+  it.effect(
+    "fails a commit that a writer outside datatap beat as transient, and the rerun writes over it",
+    () =>
+      Effect.gen(function* () {
+        const { instance, connection } = yield* memoryDatabase;
+        const tap = datatap({ destination: duckdb({ instance }) });
+
+        yield* Effect.promise(() => tap.run(accounts(1, "datatap")));
+
+        const outsider = beforeCommit(duckdb({ instance }), async () => {
+          await connection.run("INSERT INTO accounts (id, owner) VALUES (2, 'app')");
+        });
+        const error = yield* Effect.promise(() =>
+          runErrorOf(datatap({ destination: outsider }).run(accounts(2, "datatap"))),
+        );
+
+        expect([error.kind, error.retryable]).toStrictEqual(["transient", true]);
+        expect(error.hint).toContain("outside datatap's lock");
+        expect(error.cause).toMatchObject({
+          _tag: "DestinationError",
+          operation: "commit",
+          cause: { message: expect.stringMatching(/^TransactionContext Error: Failed to commit:/) },
+        });
+
+        yield* Effect.promise(() => tap.run(accounts(2, "datatap")));
+
+        expect(
+          yield* Effect.promise(() =>
+            select(connection, "SELECT id, owner FROM accounts ORDER BY id"),
+          ),
+        ).toStrictEqual([
+          { id: "1", owner: "datatap" },
+          { id: "2", owner: "datatap" },
+        ]);
       }),
   );
 

@@ -125,6 +125,29 @@ export const aroundClaim = (
   },
 });
 
+export const beforeCommit = (inner: Destination, first: () => Promise<void>): Destination => ({
+  ...inner,
+  connect: async () => {
+    const connection = await inner.connect();
+
+    return {
+      ...connection,
+      begin: async () => {
+        const transaction = await connection.begin();
+
+        return {
+          ...transaction,
+          commit: async (signal) => {
+            await first();
+
+            return transaction.commit(signal);
+          },
+        };
+      },
+    };
+  },
+});
+
 export const connectionCount = async (connection: DuckDBConnection) => {
   const [row] = await select(connection, "SELECT count FROM duckdb_connection_count()");
 

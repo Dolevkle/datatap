@@ -55,9 +55,22 @@ export const duckdbDriver = (source: DuckdbSource) =>
           Effect.gen(function* () {
             const held = yield* Scope.fork(scope);
             const end = Scope.close(held, Exit.void);
+            let endedByCommit = false;
             const transaction: OpenTransaction = {
-              commit: Effect.ensuring(execute({ sql: "COMMIT", values: [] }), end),
-              rollback: Effect.ensuring(execute({ sql: "ROLLBACK", values: [] }), end),
+              commit: Effect.ensuring(
+                Effect.suspend(() => {
+                  endedByCommit = true;
+
+                  return execute({ sql: "COMMIT", values: [] });
+                }),
+                end,
+              ),
+              rollback: Effect.ensuring(
+                Effect.suspend(() =>
+                  endedByCommit ? Effect.void : execute({ sql: "ROLLBACK", values: [] }),
+                ),
+                end,
+              ),
             };
 
             yield* restore(Scope.provide(held)(locks.table(table).takeScoped(1))).pipe(
