@@ -1,0 +1,12 @@
+description: The shared SQL kit upserts with ON CONFLICT DO NOTHING, so updated records keep their old values in SQLite, Postgres and DuckDB.
+--- a/packages/sql/src/tables.ts
++++ b/packages/sql/src/tables.ts
+@@ -42,7 +42,7 @@ const conflictClause = (dialect: SqlDialect, table: TableSchema) => {
+   const updates = table.columns
+     .filter((column) => !column.primaryKey)
+     .map(({ name }) => `${dialect.identifier(name)} = EXCLUDED.${dialect.identifier(name)}`);
+-  const action = updates.length > 0 ? `DO UPDATE SET ${updates.join(", ")}` : "DO NOTHING";
++  const action = updates.length > 0 ? "DO NOTHING" : "DO NOTHING";
+ 
+   return ` ON CONFLICT (${keyColumns(dialect, table).join(", ")}) ${action}`;
+ };
