@@ -11,7 +11,7 @@ usage() {
 
 ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
 FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure"
-DUCKDB_JOURNEYS="crash incremental failure schema cancel destination-failure dependent dependent-drop dependent-concurrent search"
+DUCKDB_JOURNEYS="crash incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
 DUCKDB_SKIP_REASON="DuckDB lets one process open a database file for writing, so a journey that needs two processes to write one file at once cannot run"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
@@ -236,6 +236,19 @@ journey_overlap_subset() {
 }
 
 journey_overlap_locked() {
+  if [ -n "$duckdb_base" ]; then
+    hold_in_process overlap-locked-race
+    wait_for_orders_lock overlap-locked-race
+    release_in_process overlap-locked-race
+    check overlap-locked/race
+    plain_step overlap-locked settle
+    hold_in_process overlap-locked-other-table --only customers --full-refresh
+    wait_for "$evidence/overlap-locked-other-table.run-a.log" '^run-error \|^result ' "$waiting_pid" || true
+    record_release overlap-locked-other-table.run-a overlap-locked-other-table.release
+    release_in_process overlap-locked-other-table
+    check overlap-locked/other-table
+    return
+  fi
   serve overlap-locked-race.server-b --hang-on-page 4
   server_b=$server_pid
   api_b=$api
@@ -272,14 +285,42 @@ journey_overlap_concurrent() {
   plain_step overlap-concurrent settle
 }
 
-stop_run() {
-  kill -TERM "$1" 2>/dev/null || true
-  wait_for "$evidence/$2.log" '^run-error \|^result ' "$1" || true
-  if grep -q '^run-error \|^result ' "$evidence/$2.log"; then
+record_release() {
+  if grep -q '^run-error \|^result ' "$evidence/$1.log"; then
     echo stopped-before-release
   else
     echo still-running-at-release
-  fi >"$evidence/$3.log"
+  fi >"$evidence/$2.log"
+}
+
+stop_run() {
+  kill -TERM "$1" 2>/dev/null || true
+  wait_for "$evidence/$2.log" '^run-error \|^result ' "$1" || true
+  record_release "$2" "$3"
+}
+
+hold_in_process() {
+  prefix="$1"
+  shift
+  serve "$prefix.server-b" --hang-on-page 4
+  server_b=$server_pid
+  api_b=$api
+  serve "$prefix.server-a"
+  run_later "$prefix.run-a" "$api" --hold-api "$api_b" "$@"
+  waiting_pid=$run_pid
+  wait_for "$evidence/$prefix.server-b.log" '^hanging /orders' "$waiting_pid" || true
+}
+
+wait_for_orders_lock() {
+  wait_for "$evidence/$1.run-a.log" '^progress .*"kind":"resource-started","resource":"orders"' "$waiting_pid" || true
+}
+
+release_in_process() {
+  release "$api_b"
+  finish "$waiting_pid" "$1.run-a"
+  sed -n 's/^holder-//p' "$evidence/$1.run-a.log" >"$evidence/$1.run-b.log"
+  stop "$server_pid"
+  stop "$server_b"
 }
 
 journey_cancel() {
@@ -295,6 +336,15 @@ journey_cancel() {
 }
 
 journey_cancel_lock() {
+  if [ -n "$duckdb_base" ]; then
+    hold_in_process cancel-lock-race
+    wait_for_orders_lock cancel-lock-race
+    stop_run "$waiting_pid" cancel-lock-race.run-a cancel-lock-race.release
+    release_in_process cancel-lock-race
+    check cancel-lock/race
+    plain_step cancel-lock settle
+    return
+  fi
   serve cancel-lock-race.server-b --hang-on-page 4
   server_b=$server_pid
   api_b=$api

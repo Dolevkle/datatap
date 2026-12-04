@@ -234,6 +234,21 @@ const lockedRace: Step = (check) => {
   check.loadIds("customers", [waiting.loadId]);
 };
 
+const otherTableRace: Step = (check) => {
+  const other = check.run("run-a");
+  const holder = check.run("run-b");
+
+  check.exit("holder-run", holder, 0);
+  check.equal("holder-outcomes", holder.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
+  check.exit("other-table-run", other, 0);
+  check.equal("other-table-outcomes", other.outcomes, ["customers:loaded:5"]);
+  check.stoppedBeforeRelease("other-table-run");
+  check.healthyOrders(FIRST_CURSOR);
+  check.loadIds("orders", [holder.loadId]);
+  check.rows("customers", 5);
+  check.loadIds("customers", [other.loadId]);
+};
+
 const concurrentRace: Step = (check) => {
   const runs = [check.run("run-a"), check.run("run-b")];
 
@@ -429,6 +444,7 @@ const STEPS = new Map<string, Step>([
   ["overlap-subset/settle", settle],
   ["overlap-locked/race", lockedRace],
   ["overlap-locked/settle", settle],
+  ["overlap-locked/other-table", otherTableRace],
   ["overlap-concurrent/race", concurrentRace],
   ["overlap-concurrent/settle", settle],
   ["cancel/abort", cancelAbort],
