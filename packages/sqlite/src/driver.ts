@@ -51,7 +51,14 @@ export const sqliteDriver = (source: SqliteSource, busyTimeoutMs: number) =>
           restore(retryBusy(exec("BEGIN IMMEDIATE"))).pipe(
             Effect.andThen(
               execute(createStateTable(sqliteDialect)).pipe(
-                Effect.onError(() => Effect.ignore(exec("ROLLBACK"))),
+                Effect.onError(() =>
+                  exec("ROLLBACK").pipe(
+                    Effect.ignore({
+                      log: "Warn",
+                      message: "Rolling back the transaction that failed to open failed",
+                    }),
+                  ),
+                ),
               ),
             ),
             Effect.as(transaction),

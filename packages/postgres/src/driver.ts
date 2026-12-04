@@ -79,8 +79,8 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
         ),
       };
 
-      const open = (table: string) =>
-        Effect.gen(function* () {
+      const open = Effect.fnUntraced(
+        function* (table: string) {
           yield* run("BEGIN");
 
           if (checksClosedConnections) {
@@ -90,13 +90,21 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
           }
 
           yield* run(LOCK, [JSON.stringify(["datatap-table", schema, table])]);
-        }).pipe(
-          Effect.onInterrupt(() => Effect.sync(() => release(client, true))),
-          Effect.onError(() =>
-            released === "destroyed" ? Effect.void : Effect.ignore(run("ROLLBACK")),
-          ),
-          Effect.as(transaction),
-        );
+
+          return transaction;
+        },
+        Effect.onInterrupt(() => Effect.sync(() => release(client, true))),
+        Effect.onError(() =>
+          released === "destroyed"
+            ? Effect.void
+            : run("ROLLBACK").pipe(
+                Effect.ignore({
+                  log: "Warn",
+                  message: "Rolling back the transaction that failed to open failed",
+                }),
+              ),
+        ),
+      );
 
       return SqlDriver.of({
         dialect,

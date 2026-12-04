@@ -182,15 +182,14 @@ describe("writing through a claimed transaction", () => {
   );
 });
 
-const claimed = (script?: DriverScript) =>
-  Effect.gen(function* () {
-    const { transaction, log } = connect(script);
-    const open = yield* transaction;
+const claimed = Effect.fnUntraced(function* (script?: DriverScript) {
+  const { transaction, log } = connect(script);
+  const open = yield* transaction;
 
-    yield* open.claim("rows");
+  yield* open.claim("rows");
 
-    return { open, log };
-  });
+  return { open, log };
+});
 
 describe("ending a transaction", () => {
   it.effect("commits once and then does nothing more, not even a rollback", () =>
