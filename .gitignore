@@ -2,6 +2,8 @@ node_modules
 dist
 coverage
 *.db
+*.duckdb
+*.duckdb.wal
 *.log
 *.tsbuildinfo
 .DS_Store

@@ -7,6 +7,7 @@ export default defineConfig({
       "src/rest.ts",
       "src/sqlite.ts",
       "src/postgres.ts",
+      "src/duckdb.ts",
       "src/filesystem.ts",
       "src/filesystem/s3.ts",
     ],

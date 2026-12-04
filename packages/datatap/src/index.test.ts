@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { duckdb } from "./duckdb.ts";
 import { filesystem, localDirectory } from "./filesystem.ts";
 import { s3 } from "./filesystem/s3.ts";
 import { datatap, memory, resource } from "./index.ts";
@@ -24,6 +25,7 @@ describe("datatap", () => {
     expect(api.resource("items", { table: "Items" }).table).toBe("items");
     expect(sqlite({ path: ":memory:" }).name).toBe("sqlite");
     expect(postgres({ connectionString: "postgres://localhost/db" }).name).toBe("postgres");
+    expect(duckdb({ path: ":memory:" }).name).toBe("duckdb");
     expect(filesystem({ storage: localDirectory("lake"), format: "jsonl" }).name).toBe(
       "filesystem",
     );
