@@ -1,0 +1,10 @@
+description: DuckDB failures are never classified, so every kind is unknown.
+--- a/packages/duckdb/src/failures.ts
++++ b/packages/duckdb/src/failures.ts
+@@ -34,5 +34,5 @@ const BY_MESSAGE: ReadonlyArray<readonly [RegExp, FailureClassification]> = [
+ 
+ export const classifyDuckdbError = (error: unknown): FailureClassification | undefined =>
+   Predicate.isError(error)
+-    ? BY_MESSAGE.find(([pattern]) => pattern.test(error.message))?.[1]
++    ? BY_MESSAGE.find(([pattern]) => pattern.test(error.message)) && undefined
+     : undefined;

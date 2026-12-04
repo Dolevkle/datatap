@@ -1,0 +1,13 @@
+description: The DuckDB destination locks the whole database file instead of one table, so a run of another table waits for the holder.
+--- a/packages/duckdb/src/locks.ts
++++ b/packages/duckdb/src/locks.ts
+@@ -11,7 +11,8 @@ const makeLocks = (): DatabaseLocks => {
+ 
+   return {
+     setup: Semaphore.makeUnsafe(1),
+-    table: (name) => {
++    table: (_name) => {
++      const name = "";
+       const existing = tables.get(name);
+ 
+       if (existing !== undefined) {
