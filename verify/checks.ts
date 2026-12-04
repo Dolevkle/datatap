@@ -196,22 +196,26 @@ const subsetRace: Step = (check) => {
   check.healthyOrders(FIRST_CURSOR);
 };
 
-const settle: Step = (check) => {
-  const run = check.run("run");
-  const ordersLoadedInRace = ["race.run-a", "race.run-b"].some(
-    (name) => (check.run(name).rowCounts["orders"] ?? 0) > 0,
-  );
+const settleAfter =
+  (race: string): Step =>
+  (check) => {
+    const run = check.run("run");
+    const ordersLoadedInRace = [`${race}.run-a`, `${race}.run-b`].some(
+      (name) => (check.run(name).rowCounts["orders"] ?? 0) > 0,
+    );
 
-  check.exit("run", run, 0);
-  check.equal("outcomes", run.outcomes, [
-    "customers:loaded:5",
-    `orders:loaded:${ordersLoadedInRace ? 0 : 250}`,
-  ]);
-  check.healthyOrders(FIRST_CURSOR);
-  check.loadCount("orders", 1);
-  check.rows("customers", 5);
-  check.loadIds("customers", [run.loadId]);
-};
+    check.exit("run", run, 0);
+    check.equal("outcomes", run.outcomes, [
+      "customers:loaded:5",
+      `orders:loaded:${ordersLoadedInRace ? 0 : 250}`,
+    ]);
+    check.healthyOrders(FIRST_CURSOR);
+    check.loadCount("orders", 1);
+    check.rows("customers", 5);
+    check.loadIds("customers", [run.loadId]);
+  };
+
+const settle = settleAfter("race");
 
 const lockedRace: Step = (check) => {
   const waiting = check.run("run-a");
@@ -342,6 +346,30 @@ const lockTimeoutRace: Step = (check) => {
   check.loadIds("customers", [holder.loadId]);
 };
 
+const heldFile: Step = (check) => {
+  const refused = check.run("run-a");
+  const holder = check.run("run-b");
+
+  check.exit("holder-run", holder, 0);
+  check.equal("holder-outcomes", holder.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
+  check.failed("refused-run", refused, {
+    kind: "transient",
+    retryable: true,
+    hintIncludes: "Another process holds the DuckDB file",
+    outcomes: ["customers:skipped", "orders:skipped"],
+  });
+  check.holds(
+    "refused-run-message-names-the-lock",
+    (refused.message ?? "").includes("Could not set lock on file"),
+    "a message containing: Could not set lock on file",
+    refused.message,
+  );
+  check.healthyOrders(FIRST_CURSOR);
+  check.loadIds("orders", [holder.loadId]);
+  check.rows("customers", 5);
+  check.loadIds("customers", [holder.loadId]);
+};
+
 const badPassword: Step = (check) => {
   check.failed("run", check.run("run"), {
     kind: "auth",
@@ -411,7 +439,13 @@ const STEPS = new Map<string, Step>([
   ["cancel-commit/race", cancelCommitRace],
   ["cancel-commit/settle", cancelCommitSettle],
   ["destination-failure/race", lockTimeoutRace],
-  ["destination-failure/settle", settle],
+  ["destination-failure/held", heldFile],
+  [
+    "destination-failure/settle",
+    (check) => {
+      (check.evidence.destination === "duckdb" ? settleAfter("held") : settle)(check);
+    },
+  ],
   ["destination-failure/auth", badPassword],
   ["destination-failure/refused", refusedConnection],
   ["destination-failure/dropped", droppedConnection],

@@ -11,8 +11,8 @@ usage() {
 
 ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
 FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure"
-DUCKDB_JOURNEYS="crash incremental failure schema cancel dependent dependent-drop dependent-concurrent search"
-DUCKDB_SKIP_REASON="DuckDB lets one process open a database file for writing, so a journey that runs two processes against one file cannot run"
+DUCKDB_JOURNEYS="crash incremental failure schema cancel destination-failure dependent dependent-drop dependent-concurrent search"
+DUCKDB_SKIP_REASON="DuckDB lets one process open a database file for writing, so a journey that needs two processes to write one file at once cannot run"
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
@@ -368,6 +368,21 @@ journey_destination_failure() {
     failing_destination_run no-bucket "--s3 $s3_endpoint --bucket $bucket-missing"
     failing_destination_run unreachable "--s3 http://127.0.0.1:1 --bucket $bucket"
     plain_step destination-failure recover
+  elif [ -n "$duckdb_base" ]; then
+    serve destination-failure-held.server-b --hang-on-page 4
+    server_b=$server_pid
+    api_b=$api
+    run_later destination-failure-held.run-b "$api_b"
+    holder_pid=$run_pid
+    wait_for "$evidence/destination-failure-held.server-b.log" '^hanging /orders' "$holder_pid" || true
+    serve destination-failure-held.server-a
+    run_now destination-failure-held.run-a "$api"
+    release "$api_b"
+    finish "$holder_pid" destination-failure-held.run-b
+    stop "$server_pid"
+    stop "$server_b"
+    check destination-failure/held
+    plain_step destination-failure settle
   elif [ -n "$sqlite_base" ]; then
     serve destination-failure-race.server-b --hang-on-page 4
     server_b=$server_pid
