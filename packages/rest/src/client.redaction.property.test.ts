@@ -10,7 +10,10 @@ import { rest } from "./rest.ts";
 
 listenDuringTests();
 
-const Token = Schema.String.check(Schema.isPattern(/^Z[\w"\\%+/=.~-]{11,40}$/));
+const Token = Schema.Union([
+  Schema.String.check(Schema.isPattern(/^Z[\w"\\%+/=.~-]{11,40}$/)),
+  Schema.String.check(Schema.isPattern(/^Z\w{10,30}\\$/)),
+]);
 
 const Secret = Schema.String.check(Schema.isPattern(/^Q[\w"\\%+/=:. ~-]{6,29}\w$/));
 

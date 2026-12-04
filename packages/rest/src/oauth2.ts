@@ -41,6 +41,7 @@ const spellingsOf = (secret: string) => [
 export const redact = (text: string, secrets: ReadonlyArray<string>) =>
   secrets
     .flatMap(spellingsOf)
+    .toSorted((left, right) => right.length - left.length)
     .reduce((shown, spelling) => shown.replaceAll(spelling, REDACTED), text);
 
 export const tokenRequestOf = (auth: ClientCredentials) => {
