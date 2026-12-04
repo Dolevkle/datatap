@@ -6,6 +6,7 @@ This directory is the maintained source for proving datatap's user-facing behavi
 
 - Run from the repo root after `vp install`. `node verify/pipeline.ts nope` prints usage with exit code 2.
 - SQLite: a database path that does not exist yet, in the scratchpad or `.verify-evidence/`.
+- DuckDB: the same, a path that does not exist yet. `journeys.sh --duckdb` skips the journeys that run two processes on one file, because DuckDB lets one process write a file, and prints why.
 - Postgres: `.agents/skills/verify/scripts/postgres.sh up` printed a URL, and each run uses a fresh `--schema`.
 - The fixture API is started by this run (`serve`) and killed by this run. Never point the harness at an API or database the user owns.
 
@@ -14,7 +15,7 @@ This directory is the maintained source for proving datatap's user-facing behavi
 - Start each recipe from an empty database unless its preconditions say otherwise.
 - Wait for server log lines (`listening`, `hanging`, `failing`) instead of sleeping. `GET /release` on the fixture server answers every hanging request.
 - Run the harness with `node`, not `vpx`, so the PID you `kill -9` is the process that runs datatap.
-- Run each recipe on both SQLite and Postgres when the change touches a destination or the engine. A result on one destination does not prove the other.
+- Run each recipe on SQLite and Postgres, and on DuckDB for the journeys it runs, when the change touches a destination or the engine. A result on one destination does not prove the other.
 
 ## Proof and skip reporting
 

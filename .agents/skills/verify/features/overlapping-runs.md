@@ -27,6 +27,7 @@ Preconditions:
 
 ## Gotchas
 
+- DuckDB cannot run the overlap journeys: a second process fails at connect with a `transient` error because the first holds the file. Its overlap, runs of one table in one process, is covered by `packages/duckdb/src/overlap.property.test.ts`, which compares the stored rows and state with the same runs one after another on the memory destination.
 - State is one row per table, so no run rebuilds another table's state and state is never merged across tables. A claim that filters with the pre-lock hint instead of the state read under the lock is still possible; mutation `claim-reads-run-start-state` plants it and `overlap-locked` (`waiting-run-saw-holder-cursor`) catches it. `overlap-subset` still catches a destination that touches other tables' rows when it writes one, which mutation `sqlite-state-write-clears-other-tables` plants. B runs `--only customers` so that it never writes the `orders` row itself.
 - `overlap-concurrent` depends on timing: the two runs may or may not collide. A pass does not prove the absence of a race. `overlap-locked` forces the collision deterministically.
 - `wait-blocked` counts every session in the database that waits on a lock. Do not run two journeys against one database at the same time.

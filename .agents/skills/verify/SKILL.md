@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Drive datatap the way an app developer does and prove behavior with real runs. Runs real REST-to-SQLite, REST-to-Postgres or REST-to-files (local directory or S3 on Floci) loads against a local fixture API, can SIGKILL a run mid-resource, inject a 503 or overlap two runs, and checks the stored rows, cursors and state itself (one PASS or FAIL line per check, non-zero exit on any FAIL). Use to prove a change to the engine, a destination or datatap/rest works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
+description: Drive datatap the way an app developer does and prove behavior with real runs. Runs real REST-to-SQLite, REST-to-Postgres, REST-to-DuckDB or REST-to-files (local directory or S3 on Floci) loads against a local fixture API, can SIGKILL a run mid-resource, inject a 503 or overlap two runs, and checks the stored rows, cursors and state itself (one PASS or FAIL line per check, non-zero exit on any FAIL). Use to prove a change to the engine, a destination or datatap/rest works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
 ---
 
 # Verify datatap
@@ -40,7 +40,7 @@ The run uses `batchSize: 50` (override with `run --batch-size N`), so the crash 
 
 ## Launch
 
-SQLite needs nothing: pass a file path that does not exist yet. Use the scratchpad or `.verify-evidence/`, never a file the user owns.
+SQLite and DuckDB need nothing: pass a file path that does not exist yet. Use the scratchpad or `.verify-evidence/`, never a file the user owns.
 
 Postgres needs Docker running:
 
@@ -69,6 +69,7 @@ All journeys, one command per destination:
 ```sh
 .agents/skills/verify/scripts/journeys.sh --sqlite "$SCRATCH/verify/verify.db"
 .agents/skills/verify/scripts/journeys.sh --postgres "$(.agents/skills/verify/scripts/postgres.sh url)"
+.agents/skills/verify/scripts/journeys.sh --duckdb "$SCRATCH/verify/verify.duckdb"
 .agents/skills/verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files"
 .agents/skills/verify/scripts/journeys.sh --s3 "$(.agents/skills/verify/scripts/floci.sh up)"
 AWS_PROFILE=<profile> .agents/skills/verify/scripts/journeys.sh --s3 aws   # real S3: default credential chain and region
@@ -78,7 +79,9 @@ AWS_PROFILE=<profile> .agents/skills/verify/scripts/journeys.sh --s3 aws   # rea
 
 The files destinations run `crash`, `incremental`, `failure`, `schema`, `overlap-concurrent`, `cancel` and `destination-failure`; the other journeys need a database lock or `merge`. Each journey gets its own folder (`--filesystem`) or its own bucket (`--s3`, made with `node verify/pipeline.ts create-bucket --s3 URL --bucket NAME`). In `overlap-concurrent`, the losing run exits 1 as `transient` (a state conflict or a held local lock) after it removed its files. `destination-failure` holds the local lock file of `customers`' state object (`locked`), or points at a missing bucket (`no-bucket`) and a closed port (`unreachable`) on S3. The files destination has no connect step, so its first storage call is the state read of `customers`: each of these fails `customers` and skips `orders`.
 
-Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `.verify-evidence/journeys-<timestamp>/`). With `--sqlite`, each journey gets its own file next to the one you name (`verify-crash.db`, `verify-incremental.db`, ...), and the script refuses a path that already exists.
+DuckDB lets one process open a database file for writing, so `--duckdb` runs `crash`, `incremental`, `failure`, `schema`, `cancel`, `dependent`, `dependent-drop`, `dependent-concurrent` and `search`, and prints `skipped` with that reason for every journey that runs two processes against one file (`overlap-subset`, `overlap-locked`, `overlap-concurrent`, `cancel-lock`, `cancel-commit` and `destination-failure`). The overlap between runs of one table in one process is covered by the DuckDB package's own tests.
+
+Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `.verify-evidence/journeys-<timestamp>/`). With `--sqlite` or `--duckdb`, each journey gets its own file next to the one you name (`verify-crash.db`, `verify-incremental.db`, ...), and the script refuses a path that already exists.
 
 | Journey              | Steps                  | What it drives                                                                                                                         |
 | -------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -116,12 +119,12 @@ node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang
 # prints: listening http://127.0.0.1:<port>; then one line per request: served|hanging|failing /orders page=N since=...
 # (POST /orders/search logs served|rejected|unauthorized POST /orders/search ...; /oauth/token logs issued tok-N, refused token ... or hanging token)
 # GET /release answers every hanging request and stops hanging.
-node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME]) [--batch-size 50] [--full-refresh] [--only RESOURCE] [--notes [--drop-customer N] [--concurrency N]] [--search] [--oauth2 [--client-secret S]]
+node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME] | --duckdb FILE) [--batch-size 50] [--full-refresh] [--only RESOURCE] [--notes [--drop-customer N] [--concurrency N]] [--search] [--oauth2 [--client-secret S]]
 # prints: progress {...} per event, then result {...} or run-error {...} with message, kind, retryable and hint (exit code 1)
 # SIGTERM prints cancel-requested and aborts the run's signal, as an app would; SIGKILL is a crash
-node verify/pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME])
+node verify/pipeline.ts dump (--sqlite FILE | --postgres URL [--schema NAME] | --duckdb FILE)
 # prints the snapshot as JSON: tables (rows, distinctIds, loadIds, maxCursor), refunded ids, sample, parsed state
-node verify/pipeline.ts check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL [--schema NAME])
+node verify/pipeline.ts check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL [--schema NAME] | --duckdb FILE)
 # reads DIR/<journey>-<step>.run.log (with an appended "exit-status N" line) and .server.log, writes .dump.json, prints PASS/FAIL lines
 node verify/pipeline.ts wait-blocked --postgres URL
 # returns once some session in the database waits on a lock (30s limit)
