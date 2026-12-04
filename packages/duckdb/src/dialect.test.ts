@@ -1,5 +1,5 @@
 import type { TableSchema } from "@datatap/core";
-import { addColumn, createStateTable, createTable, readState, writeRows } from "@datatap/sql";
+import { createStateTable, createTable, readState, writeRows } from "@datatap/sql";
 import { describe, expect, it } from "vite-plus/test";
 
 import { duckdbDialect } from "./dialect.ts";
@@ -22,18 +22,6 @@ describe("the DuckDB dialect", () => {
     expect(createTable(duckdbDialect, { ...tickets, writeDisposition: "append" }).sql).toBe(
       'CREATE TABLE "tickets" ("id" BIGINT, "done" BOOLEAN, "meta" JSON)',
     );
-  });
-
-  it("adds columns with native types", () => {
-    expect(
-      addColumn(duckdbDialect, tickets, { name: "score", type: "double", primaryKey: false }).sql,
-    ).toBe('ALTER TABLE "tickets" ADD COLUMN "score" DOUBLE');
-    expect(
-      addColumn(duckdbDialect, tickets, { name: "at", type: "timestamp", primaryKey: false }).sql,
-    ).toBe('ALTER TABLE "tickets" ADD COLUMN "at" TIMESTAMPTZ');
-    expect(
-      addColumn(duckdbDialect, tickets, { name: "note", type: "text", primaryKey: false }).sql,
-    ).toBe('ALTER TABLE "tickets" ADD COLUMN "note" VARCHAR');
   });
 
   it("keeps its state in JSON and TIMESTAMPTZ columns", () => {

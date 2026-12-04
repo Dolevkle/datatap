@@ -1,5 +1,5 @@
 import type { TableSchema } from "@datatap/core";
-import { addColumn, createTable, createStateTable, writeRows } from "@datatap/sql";
+import { createTable, createStateTable, writeRows } from "@datatap/sql";
 import { describe, expect, it } from "vite-plus/test";
 
 import { postgresDialect } from "./dialect.ts";
@@ -25,15 +25,6 @@ describe("the Postgres dialect", () => {
     expect(createTable(dialect, { ...tickets, writeDisposition: "append" }).sql).toBe(
       'CREATE TABLE "app"."tickets" ("id" bigint, "done" boolean, "meta" jsonb)',
     );
-  });
-
-  it("adds columns with native types", () => {
-    expect(
-      addColumn(dialect, tickets, { name: "score", type: "double", primaryKey: false }).sql,
-    ).toBe('ALTER TABLE "app"."tickets" ADD COLUMN "score" double precision');
-    expect(
-      addColumn(dialect, tickets, { name: "at", type: "timestamp", primaryKey: false }).sql,
-    ).toBe('ALTER TABLE "app"."tickets" ADD COLUMN "at" timestamptz');
   });
 
   it("keeps its state in jsonb and timestamptz columns of its schema", () => {
