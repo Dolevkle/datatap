@@ -9,7 +9,7 @@ import {
   Int64,
   MergeScenario,
   toInt64,
-} from "./arbitraries.ts";
+} from "./arbitraries.test-utils.ts";
 import { runDifferential } from "./differential.ts";
 import { readDecodedState } from "./state.ts";
 import { describeEdgeMoment, describeValidMoment, EdgeMoment, ValidMoment } from "./timestamps.ts";
@@ -67,19 +67,18 @@ const sortByBigIntKey = (rows: ReadonlyArray<Row>, key: string) =>
     return 0;
   });
 
-const withHarness = <A>(
+const withHarness = Effect.fnUntraced(function* <A>(
   create: () => Promise<DestinationHarness>,
   work: (harness: DestinationHarness) => Promise<A>,
-) =>
-  Effect.promise(async () => {
-    const harness = await create();
+) {
+  const harness = yield* Effect.acquireRelease(Effect.promise(create), (opened) =>
+    Effect.promise(async () => {
+      await opened.close?.();
+    }),
+  );
 
-    try {
-      return await work(harness);
-    } finally {
-      await harness.close?.();
-    }
-  });
+  return yield* Effect.promise(() => work(harness));
+}, Effect.scoped);
 
 const checkMergeInt64 = async (harness: DestinationHarness, ids: ReadonlyArray<bigint>) => {
   const tap = datatap({ destination: harness.destination });
