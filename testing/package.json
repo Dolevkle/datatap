@@ -1,0 +1,19 @@
+{
+  "name": "@datatap/testing",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared destination conformance test suite for datatap destinations.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@datatap/core": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  }
+}

@@ -1,4 +1,6 @@
 import { datatap, resource } from "@datatap/core";
+import type { Row } from "@datatap/core";
+import { describeDestinationContract } from "@datatap/testing";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -11,73 +13,143 @@ import { sqlite } from "./sqlite.ts";
 const intBetween = (minimum: number, maximum: number) =>
   Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 
-const MAX_INT64 = 2n ** 63n - 1n;
-
-const MIN_INT64 = -(2n ** 63n);
-
-const Int64 = Schema.Struct({
-  power: intBetween(0, 63),
-  offset: intBetween(-2, 2),
-  negative: Schema.Boolean,
+const StoredColumn = Schema.Struct({
+  name: Schema.String,
+  type: Schema.String,
 });
 
-const toInt64 = ({ power, offset, negative }: typeof Int64.Type) => {
-  const magnitude = 2n ** BigInt(power) + BigInt(offset);
-  const value = negative ? -magnitude : magnitude;
+const StoredTableState = Schema.fromJsonString(
+  Schema.Struct({
+    schema: Schema.optional(
+      Schema.Struct({
+        columns: Schema.Array(StoredColumn),
+      }),
+    ),
+  }),
+);
 
-  if (value > MAX_INT64) {
-    return MAX_INT64;
+const CellValue = Schema.Union([
+  Schema.String,
+  Schema.Finite,
+  Schema.BigInt,
+  Schema.Boolean,
+  Schema.Null,
+]);
+
+const RawRow = Schema.Record(Schema.String, CellValue);
+
+const CANONICAL_UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{6})Z$/;
+
+const canonicalUtcToMicros = (value: string) => {
+  const match = CANONICAL_UTC.exec(value);
+
+  if (match === null) {
+    return value;
   }
 
-  return value < MIN_INT64 ? MIN_INT64 : value;
+  const instant = new Date(0);
+  instant.setUTCFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  instant.setUTCHours(Number(match[4]), Number(match[5]), Number(match[6]), 0);
+
+  return String(BigInt(instant.getTime()) * 1000n + BigInt(match[7] ?? "0"));
 };
 
-const readBigInts = (database: DatabaseSync, sql: string) => {
-  const statement = database.prepare(sql);
+const readSchemaColumns = (database: DatabaseSync, table: string) => {
+  const hasState = database
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_datatap_state'")
+    .get();
 
+  if (hasState === undefined) {
+    return [];
+  }
+
+  const row = database.prepare("SELECT state FROM _datatap_state WHERE table_name = ?").get(table);
+  const raw = row?.["state"];
+
+  if (typeof raw !== "string") {
+    return [];
+  }
+
+  return Schema.decodeSync(StoredTableState)(raw).schema?.columns ?? [];
+};
+
+const readSqliteRows = (database: DatabaseSync, table: string): ReadonlyArray<Row> => {
+  const exists = database
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(table);
+
+  if (exists === undefined) {
+    return [];
+  }
+
+  const boolColumns = new Set(
+    readSchemaColumns(database, table)
+      .filter(({ type }) => type === "bool")
+      .map(({ name }) => name),
+  );
+  const statement = database.prepare(`SELECT * FROM "${table}"`);
   statement.setReadBigInts(true);
 
-  return statement.all().map((row) => ({ ...row }));
+  return statement.all().map((raw): Row => {
+    const decoded = Schema.decodeUnknownSync(RawRow)({ ...raw });
+
+    return Object.fromEntries(
+      Object.entries(decoded).map(([name, value]) => [
+        name,
+        boolColumns.has(name) && typeof value === "bigint" ? value !== 0n : value,
+      ]),
+    );
+  });
 };
 
-describe("sqlite merge tables keyed by 64-bit integers", () => {
-  it.effect.prop(
-    "store every key exactly once with its last version, then write state and rerun, whatever the rowids",
-    [Schema.Array(Int64).check(Schema.isMinLength(1), Schema.isMaxLength(5))],
-    ([keys]) =>
-      Effect.promise(async () => {
-        const database = new DatabaseSync(":memory:");
-        const ids = keys.map(toInt64);
-        const tap = datatap({ destination: sqlite({ database }) });
-        const accounts = resource("accounts", {
-          write: "merge",
-          primaryKey: "id",
-          load: () => ids.map((id, version) => ({ id, version })),
-        });
-        const marker = resource("marker", { load: () => [{ id: 1 }] });
+const decodeNullableString = Schema.decodeUnknownSync(Schema.NullOr(Schema.String));
 
-        await tap.run([accounts, marker]);
-        await tap.run(accounts);
+const readSqliteTimestampColumn = (database: DatabaseSync, table: string, column: string) => {
+  const columnType = readSchemaColumns(database, table).find(({ name }) => name === column)?.type;
+  const isTimestamp = columnType === "timestamp";
+  const format = (value: unknown) => {
+    const text = decodeNullableString(value ?? null);
 
-        const stored = readBigInts(database, "SELECT id, version FROM accounts ORDER BY id");
-        const states = readBigInts(
-          database,
-          "SELECT table_name FROM _datatap_state ORDER BY table_name",
-        );
+    if (text === null) {
+      return null;
+    }
 
+    return isTimestamp ? canonicalUtcToMicros(text) : text;
+  };
+  const values = database
+    .prepare(`SELECT "${column}" AS value FROM "${table}" ORDER BY id`)
+    .all()
+    .map((row) => format(row["value"]));
+  const orderedValues = database
+    .prepare(`SELECT "${column}" AS value FROM "${table}" ORDER BY "${column}" NULLS LAST`)
+    .all()
+    .map((row) => format(row["value"]));
+
+  return { isTimestamp, values, orderedValues };
+};
+
+describeDestinationContract({
+  name: "sqlite",
+  supportsMerge: true,
+  runs: { differential: 40, text: 60, int64: 100, timestamp: 150 },
+  create: async () => {
+    const database = new DatabaseSync(":memory:");
+
+    return {
+      destination: sqlite({ database }),
+      readRows: async (table) => readSqliteRows(database, table),
+      readStateTables: async () =>
+        database
+          .prepare("SELECT table_name FROM _datatap_state ORDER BY table_name")
+          .all()
+          .map((row) => String(row["table_name"])),
+      readTimestampColumn: async (table, column) =>
+        readSqliteTimestampColumn(database, table, column),
+      close: async () => {
         database.close();
-
-        const lastVersion = new Map(ids.map((id, version) => [id, BigInt(version)]));
-
-        expect({ stored, states }).toStrictEqual({
-          stored: [...lastVersion]
-            .toSorted(([left], [right]) => (left < right ? -1 : 1))
-            .map(([id, version]) => ({ id, version })),
-          states: [{ table_name: "accounts" }, { table_name: "marker" }],
-        });
-      }),
-    { arbitrary: { runs: 200, size: 30 } },
-  );
+      },
+    };
+  },
 });
 
 const Moment = Schema.Struct({
@@ -148,67 +220,6 @@ describe("sqlite timestamps", () => {
         );
       }),
     { arbitrary: { runs: 200, size: 30 } },
-  );
-});
-
-const FIRST_SECOND_OF_YEAR_0 = -62_167_219_200;
-
-const FIRST_SECOND_OF_YEAR_1 = -62_135_596_800;
-
-const FIRST_SECOND_OF_YEAR_10000 = 253_402_300_800;
-
-const DAY_SECONDS = 86_400;
-
-const LARGEST_OFFSET_MINUTES = 15 * 60 + 59;
-
-const EdgeMoment = Schema.Struct({
-  localSeconds: Schema.Union([
-    intBetween(FIRST_SECOND_OF_YEAR_0, FIRST_SECOND_OF_YEAR_10000 - 1),
-    intBetween(FIRST_SECOND_OF_YEAR_0, FIRST_SECOND_OF_YEAR_0 + DAY_SECONDS),
-    intBetween(FIRST_SECOND_OF_YEAR_1 - DAY_SECONDS, FIRST_SECOND_OF_YEAR_1 + DAY_SECONDS),
-    intBetween(FIRST_SECOND_OF_YEAR_10000 - DAY_SECONDS, FIRST_SECOND_OF_YEAR_10000 - 1),
-  ]),
-  micros: intBetween(0, 999_999),
-  digits: intBetween(0, 9),
-  offsetMinutes: Schema.Union([intBetween(-1439, 1439), Schema.Literals([959, -959, 960, -960])]),
-  separator: Schema.Literals(["T", " "]),
-});
-
-const fromLocal = ({ localSeconds, ...spelling }: typeof EdgeMoment.Type): Spelling => ({
-  ...spelling,
-  seconds: localSeconds - spelling.offsetMinutes * 60,
-});
-
-const readsAsTimestamp = (moment: Spelling) =>
-  moment.seconds + moment.offsetMinutes * 60 >= FIRST_SECOND_OF_YEAR_1 &&
-  Math.abs(moment.offsetMinutes) <= LARGEST_OFFSET_MINUTES &&
-  moment.seconds < FIRST_SECOND_OF_YEAR_10000;
-
-describe("sqlite timestamp-shaped text near the ends of the calendar", () => {
-  it.effect.prop(
-    "is stored as canonical UTC text when datatap reads it as a timestamp, and unchanged otherwise",
-    [EdgeMoment],
-    ([edge]) =>
-      Effect.promise(async () => {
-        const moment = fromLocal(edge);
-        const database = new DatabaseSync(":memory:");
-
-        await datatap({ destination: sqlite({ database }) }).run(
-          resource("events", { load: () => [{ at: spell(moment) }] }),
-        );
-
-        const stored = database
-          .prepare("SELECT at FROM events")
-          .all()
-          .map((row) => row["at"]);
-
-        database.close();
-
-        expect(stored).toStrictEqual([
-          readsAsTimestamp(moment) ? canonical(moment) : spell(moment),
-        ]);
-      }),
-    { arbitrary: { runs: 300 } },
   );
 });
 

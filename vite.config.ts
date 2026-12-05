@@ -168,7 +168,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["**/*.test.ts"],
+        files: ["**/*.test.ts", "testing/src/**"],
         rules: {
           "effecttsgo/unstable-api-usage": "off",
           "no-restricted-globals": [
