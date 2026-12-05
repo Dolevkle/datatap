@@ -1,7 +1,7 @@
 description: A cancel interrupts a commit that is in flight, so a commit that completes is reported failed.
 --- a/packages/core/src/engine/client.ts
 +++ b/packages/core/src/engine/client.ts
-@@ -156,8 +156,8 @@ export class DestinationClient extends Context.Service<
+@@ -135,8 +135,8 @@ export class DestinationClient extends Context.Service<
              callDestination(destination, "begin a transaction", () => connection.begin()),
              (open) =>
                work(wrap(open)).pipe(

@@ -48,7 +48,7 @@ const destination = () => {
   }
 
   console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint>",
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
   );
   return process.exit(2);
 };
@@ -224,7 +224,9 @@ const snapshot = async () => {
     return { destination: "duckdb" as const, snapshot: await snapshotDuckdb(options.duckdb) };
   }
 
-  console.error("Pass --sqlite <file>, --postgres <url> or --duckdb <file>");
+  console.error(
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
+  );
   return process.exit(2);
 };
 
@@ -237,7 +239,7 @@ const check = async (step: string | undefined) => {
 
   if (step === undefined || evidence === undefined) {
     console.error(
-      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE)",
+      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 URL --bucket NAME)",
     );
     process.exit(2);
   }

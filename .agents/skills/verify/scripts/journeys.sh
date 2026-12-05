@@ -4,7 +4,7 @@ set -eu
 usage() {
   echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--format jsonl|parquet] [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
-  echo "filesystem and s3 journeys: $FILE_JOURNEYS" >&2
+  echo "filesystem and s3 runs these and skips the rest with a reason: $FILE_JOURNEYS" >&2
   echo "duckdb runs these and skips the rest with a reason: $DUCKDB_JOURNEYS" >&2
   exit 2
 }
@@ -16,6 +16,16 @@ duckdb_skip_reason() {
   case "$1" in
     cancel-commit) echo "a DuckDB COMMIT never waits for another transaction, so no commit can be held and cancelled" ;;
     *) echo "DuckDB lets one process open a database file for writing, so a journey that starts a second process on the same file cannot run" ;;
+  esac
+}
+files_skip_reason() {
+  case "$1" in
+    overlap-subset | overlap-locked | cancel-lock | cancel-commit)
+      echo "the filesystem destination uses optimistic concurrency with no database lock or held commit"
+      ;;
+    *)
+      echo "the filesystem destination does not support write: \"merge\""
+      ;;
   esac
 }
 root="$(cd "$(dirname "$0")/../../../.." && pwd)"
@@ -521,6 +531,15 @@ for journey in $journeys; do
       *" $journey "*) ;;
       *)
         echo "== $journey (skipped: $(duckdb_skip_reason "$journey"))"
+        continue
+        ;;
+    esac
+  fi
+  if [ -n "$files" ]; then
+    case " $FILE_JOURNEYS " in
+      *" $journey "*) ;;
+      *)
+        echo "== $journey (skipped: $(files_skip_reason "$journey"))"
         continue
         ;;
     esac
