@@ -1,11 +1,12 @@
 description: The Postgres destination's open takes no lock on the table.
 --- a/packages/postgres/src/driver.ts
 +++ b/packages/postgres/src/driver.ts
-@@ -89,7 +89,6 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
+@@ -89,8 +89,6 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
              );
            }
  
 -          yield* run(LOCK, [JSON.stringify(["datatap-table", schema, table])]);
-         }).pipe(
-           Effect.onInterrupt(() => Effect.sync(() => release(client, true))),
-           Effect.onError(() =>
+-
+           return transaction;
+         },
+         Effect.onInterrupt(() => Effect.sync(() => release(client, true))),

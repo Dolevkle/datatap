@@ -6,12 +6,14 @@ import {
 } from "@aws-sdk/client-s3";
 import type { CreateBucketCommandInput } from "@aws-sdk/client-s3";
 import { committedFiles, filesystem, localDirectory } from "datatap/filesystem";
-import type { Storage } from "datatap/filesystem";
+import type { FileFormat, Storage } from "datatap/filesystem";
 import { s3 } from "datatap/filesystem/s3";
+import { parquetReadObjects } from "hyparquet";
 import { existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { types } from "node:util";
 
-import { isNumber, isString, read } from "./read.ts";
+import { isString, read } from "./read.ts";
 import { parseState } from "./report.ts";
 import type { Snapshot, StoredState, TableStats } from "./report.ts";
 
@@ -63,8 +65,8 @@ const storageOf = (target: FilesystemTarget): Storage =>
     ? localDirectory(target.directory)
     : s3({ bucket: target.bucket, client: s3Client(target.endpoint) });
 
-export const filesystemDestination = (target: FilesystemTarget) =>
-  filesystem({ storage: storageOf(target), format: "jsonl" });
+export const filesystemDestination = (target: FilesystemTarget, format: FileFormat) =>
+  filesystem({ storage: storageOf(target), format });
 
 export const createBucket = async (options: TargetOptions) => {
   const target = filesystemTarget(options);
@@ -124,17 +126,41 @@ const manifestOf = async (storage: Storage, table: string, json: string): Promis
   files: ((await committedFiles(storage, table)) ?? []).map((file) => file.key),
 });
 
-const parseRow = (line: string): StoredRow => {
-  const parsed: unknown = JSON.parse(line);
+const isNumberOrBigInt = (candidate: unknown): candidate is number | bigint =>
+  typeof candidate === "number" || typeof candidate === "bigint";
 
-  return {
-    id: read(isNumber, parsed, "id"),
-    loadId: read(isString, parsed, "_datatap_load_id") ?? null,
-    status: read(isString, parsed, "status"),
-    updatedAt: read(isString, parsed, "updated_at"),
-    customersId: read(isNumber, parsed, "_customers_id"),
-  };
+const isTimestampValue = (candidate: unknown): candidate is string | Date | bigint =>
+  typeof candidate === "string" || types.isDate(candidate) || typeof candidate === "bigint";
+
+const readNumber = (record: unknown, key: string): number | undefined => {
+  const value = read(isNumberOrBigInt, record, key);
+
+  return typeof value === "bigint" ? Number(value) : value;
 };
+
+const readTimestamp = (record: unknown, key: string): string | undefined => {
+  const value = read(isTimestampValue, record, key);
+
+  if (types.isDate(value)) {
+    return value.toISOString();
+  }
+
+  if (typeof value === "bigint") {
+    return new Date(Number(value / 1000n)).toISOString();
+  }
+
+  return value;
+};
+
+const toStoredRow = (record: unknown): StoredRow => ({
+  id: readNumber(record, "id"),
+  loadId: read(isString, record, "_datatap_load_id") ?? null,
+  status: read(isString, record, "status"),
+  updatedAt: readTimestamp(record, "updated_at"),
+  customersId: readNumber(record, "_customers_id"),
+});
+
+const parseRow = (line: string): StoredRow => toStoredRow(JSON.parse(line));
 
 const latest = (values: ReadonlyArray<string | number | undefined>) =>
   values.reduce<string | number | null>((best, value) => {
@@ -172,11 +198,23 @@ export const snapshotFilesystem = async (target: FilesystemTarget): Promise<Snap
       throw new Error(`${key} is listed in a state object but does not exist`);
     }
 
-    return new TextDecoder()
-      .decode(object.body)
-      .split("\n")
-      .filter((line) => line !== "")
-      .map(parseRow);
+    if (key.endsWith(".parquet")) {
+      const buffer = new ArrayBuffer(object.body.length);
+      new Uint8Array(buffer).set(object.body);
+      const rows = await parquetReadObjects({ file: buffer, utf8: true });
+
+      return rows.map(toStoredRow);
+    }
+
+    if (key.endsWith(".jsonl")) {
+      return new TextDecoder()
+        .decode(object.body)
+        .split("\n")
+        .filter((line) => line !== "")
+        .map(parseRow);
+    }
+
+    throw new Error(`Unsupported file format for ${key}`);
   };
   const manifests = new Map(
     (

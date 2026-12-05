@@ -35,6 +35,7 @@ const slowDestination = (operation: Operation, settles: Settles) => {
   const inner = memory();
   const calls: Array<string> = [];
   const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   let inFlight = false;
   let slowed = false;
 
@@ -49,23 +50,15 @@ const slowDestination = (operation: Operation, settles: Settles) => {
     inFlight = true;
     started.resolve();
 
-    return new Promise<A>((resolve, reject) => {
-      cancel.signal.addEventListener(
-        "abort",
-        () => {
-          setTimeout(() => {
-            inFlight = false;
-            calls.push(`${name} ${settles}`);
+    return release.promise.then(() => {
+      inFlight = false;
+      calls.push(`${name} ${settles}`);
 
-            if (settles === "resolves") {
-              resolve(run());
-            } else {
-              reject(new Error(`${name} failed`));
-            }
-          }, 0);
-        },
-        { once: true },
-      );
+      if (settles === "resolves") {
+        return run();
+      }
+
+      throw new Error(`${name} failed`);
     });
   };
 
@@ -94,7 +87,14 @@ const slowDestination = (operation: Operation, settles: Settles) => {
     },
   };
 
-  return { destination, cancel, calls, started: started.promise, inFlight: () => inFlight };
+  return {
+    destination,
+    cancel,
+    calls,
+    started: started.promise,
+    release: () => release.resolve(),
+    inFlight: () => inFlight,
+  };
 };
 
 const committingDestination = () => {
@@ -143,6 +143,8 @@ describe("cancelling a run while a destination call is in flight", () => {
 
         yield* Effect.promise(() => slow.started);
         slow.cancel.abort();
+        yield* Effect.yieldNow;
+        slow.release();
 
         const error = yield* runErrorOf(run);
 

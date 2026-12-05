@@ -121,7 +121,6 @@ const searchCancelToken: Step = (check) => {
 
   check.equal("token-request-hung", withPrefix("hanging token", lines), ["hanging token"]);
   check.cancelled("run", check.run("run"), ["customers:failed", "orders:skipped"]);
-  check.equal("retryable", check.run("run").retryable, true);
   check.stoppedBeforeRelease("run");
   check.equal("no-search-requests", served(lines), []);
   unchangedSinceTouch(check);

@@ -24,6 +24,25 @@ const effectVitestBlocks = [
   "it.effect.prop",
 ];
 
+const testOnlyImports = [
+  "@datatap/testing",
+  "@effect/vitest",
+  "@testcontainers/postgresql",
+  "msw",
+  "testcontainers",
+  "vite-plus/test",
+].map((name) => ({
+  name,
+  message:
+    "Test helpers and test packages belong in *.test.ts, *.test-utils.ts, or *.fixture.ts files.",
+}));
+
+const nodeProtocolRestriction = {
+  regex: "^node:",
+  message:
+    "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
+};
+
 const ignorePatterns = [
   ...cloudflare.ignorePatterns,
   "**/dist/**",
@@ -122,26 +141,87 @@ export default defineConfig({
         },
       },
       {
-        files: ["**/*.test.ts"],
+        files: ["packages/*/src/**"],
         rules: {
-          "effecttsgo/unstable-api-usage": "off",
+          "no-restricted-imports": ["error", { paths: testOnlyImports }],
         },
       },
       {
-        files: ["packages/core/src/**", "packages/sql/src/**"],
+        files: ["packages/core/src/**", "packages/sql/src/**", "packages/rest/src/**"],
         rules: {
           "no-restricted-imports": [
             "error",
             {
-              patterns: [
-                {
-                  regex: "^node:",
-                  message:
-                    "@datatap/core and @datatap/sql must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
-                },
-              ],
+              paths: testOnlyImports,
+              patterns: [nodeProtocolRestriction],
             },
           ],
+          "no-restricted-globals": [
+            "error",
+            {
+              name: "Buffer",
+              message:
+                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+            },
+            {
+              name: "process",
+              message:
+                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+            },
+            {
+              name: "__dirname",
+              message:
+                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+            },
+            {
+              name: "__filename",
+              message:
+                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+            },
+          ],
+        },
+      },
+      {
+        files: ["**/*.test-utils.ts", "**/*.fixture.ts"],
+        rules: {
+          "no-restricted-globals": "off",
+          "no-restricted-imports": "off",
+        },
+      },
+      {
+        files: ["**/*.test.ts", "testing/src/**"],
+        rules: {
+          "effecttsgo/unstable-api-usage": "off",
+          "no-restricted-imports": "off",
+          "no-restricted-globals": [
+            "error",
+            {
+              name: "setTimeout",
+              message:
+                "Avoid timers in tests. Await a real signal or use Effect TestClock instead.",
+            },
+            {
+              name: "setInterval",
+              message:
+                "Avoid timers in tests. Await a real signal or use Effect TestClock instead.",
+            },
+          ],
+        },
+      },
+      {
+        files: [
+          "packages/core/src/**/*.test.ts",
+          "packages/core/src/**/*.test-utils.ts",
+          "packages/core/src/**/*.fixture.ts",
+          "packages/sql/src/**/*.test.ts",
+          "packages/sql/src/**/*.test-utils.ts",
+          "packages/sql/src/**/*.fixture.ts",
+          "packages/rest/src/**/*.test.ts",
+          "packages/rest/src/**/*.test-utils.ts",
+          "packages/rest/src/**/*.fixture.ts",
+        ],
+        rules: {
+          "no-restricted-imports": ["error", { patterns: [nodeProtocolRestriction] }],
         },
       },
     ],
@@ -169,6 +249,19 @@ export default defineConfig({
     tasks: {
       mutate: {
         command: "stryker run",
+        cache: false,
+      },
+      "mutate:diff": {
+        command: "sh scripts/mutate-diff.sh",
+        cache: false,
+      },
+      "verify:all": {
+        command: "sh scripts/verify-all.sh",
+        cache: false,
+      },
+      "verify:formal": {
+        command:
+          "node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs --verify-variants && node .agents/skills/rest-token-cache-protocol/scripts/model-check.mjs --verify-variants",
         cache: false,
       },
     },

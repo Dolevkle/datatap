@@ -49,7 +49,11 @@ const connection = await instance.connect();
 
 await connection.run("CREATE TABLE IF NOT EXISTS held (id BIGINT)");
 console.log("ready");
-setInterval(() => {}, 2 ** 30);
+setInterval(() => {
+  if (!instance || !connection) {
+    process.exit(1);
+  }
+}, 2 ** 30);
 `;
 
 const packageDirectory = fileURLToPath(new URL("..", import.meta.url));
