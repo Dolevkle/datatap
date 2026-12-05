@@ -33,3 +33,13 @@ export const toEpochMicros = (value: string): bigint | undefined => {
     BigInt(millis) * 1000n + BigInt(fraction.padEnd(MICROS_DIGITS, "0").slice(0, MICROS_DIGITS))
   );
 };
+
+const MICROS_PER_SECOND = 1_000_000n;
+
+export const fromEpochMicros = (micros: bigint) => {
+  const fraction = ((micros % MICROS_PER_SECOND) + MICROS_PER_SECOND) % MICROS_PER_SECOND;
+  const seconds = (micros - fraction) / MICROS_PER_SECOND;
+  const whole = new Date(Number(seconds) * 1000).toISOString().slice(0, 19);
+
+  return `${whole}.${fraction.toString().padStart(MICROS_DIGITS, "0")}Z`;
+};

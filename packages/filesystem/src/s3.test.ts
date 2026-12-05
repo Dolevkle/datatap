@@ -1,4 +1,8 @@
-import { ListMultipartUploadsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
+import {
+  ListMultipartUploadsCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+} from "@aws-sdk/client-s3";
 import { datatap, resource } from "@datatap/core";
 import { describe, expect, inject, it } from "vite-plus/test";
 
@@ -6,6 +10,7 @@ import { filesystem } from "./filesystem.ts";
 import { readTable } from "./filesystem.test-utils.ts";
 import { PART_SIZE, s3 } from "./s3.ts";
 import { freshBucket, testClient } from "./s3.test-utils.ts";
+import { listAll } from "./storage.ts";
 import { describeStorage } from "./storage.test-utils.ts";
 
 const client = testClient(inject("s3Endpoint"));
@@ -60,6 +65,27 @@ describe("s3 storage", () => {
     await upload.complete();
 
     expect(await keysIn(bucket)).toStrictEqual(keys);
+  });
+
+  it.each([
+    ["lake/raw", "s3://b/lake/raw/orders/a.parquet"],
+    [undefined, "s3://b/orders/a.parquet"],
+  ])("locates a key under the prefix %s", (prefix, location) => {
+    expect(s3({ bucket: "b", prefix, client }).locate("orders/a.parquet")).toBe(location);
+  });
+
+  it("lists every page of a prefix with more objects than one page holds", async () => {
+    const bucket = await freshBucket(client);
+    const keys = Array.from({ length: 1001 }, (_, index) => `t/${String(index).padStart(4, "0")}`);
+    await Promise.all(
+      keys.map((key) =>
+        client.send(new PutObjectCommand({ Bucket: bucket, Key: `lake/${key}`, Body: "x" })),
+      ),
+    );
+
+    const listed = await listAll(s3({ bucket, prefix: "lake", client }).list("t/"));
+
+    expect(listed.map((object) => object.key).toSorted()).toStrictEqual(keys);
   });
 
   it("starts a multipart upload once a part is full and aborts it", async () => {

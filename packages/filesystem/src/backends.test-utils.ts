@@ -1,0 +1,35 @@
+import { inject } from "@effect/vitest";
+import { Effect } from "effect";
+import type { Scope } from "effect";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { localDirectory } from "./local-directory.ts";
+import { s3 } from "./s3.ts";
+import { freshBucket, testClient } from "./s3.test-utils.ts";
+import type { Storage } from "./storage.ts";
+
+export interface Backend {
+  readonly name: string;
+  readonly runs: number;
+  readonly open: Effect.Effect<Storage, never, Scope.Scope>;
+}
+
+export const temporaryDirectory = Effect.acquireRelease(
+  Effect.sync(() => mkdtempSync(join(tmpdir(), "datatap-filesystem-"))),
+  (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
+);
+
+const client = testClient(inject("s3Endpoint"));
+
+export const BACKENDS: ReadonlyArray<Backend> = [
+  { name: "a local directory", runs: 40, open: Effect.map(temporaryDirectory, localDirectory) },
+  {
+    name: "S3",
+    runs: 10,
+    open: Effect.promise(() => freshBucket(client)).pipe(
+      Effect.map((bucket) => s3({ bucket, client })),
+    ),
+  },
+];

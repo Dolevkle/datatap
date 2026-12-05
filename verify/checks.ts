@@ -152,11 +152,7 @@ const schemaFirst: Step = (check) => {
   check.equal("customers-stored-columns", tables["customers"]?.columns, CUSTOMER_COLUMNS);
   check.equal("orders-stored-columns", tables["orders"]?.columns, ORDER_COLUMNS);
   check.equal("customers-write", tables["customers"]?.writeDisposition, "replace");
-  check.equal(
-    "orders-write",
-    tables["orders"]?.writeDisposition,
-    check.evidence.destination === "filesystem" ? "append" : "merge",
-  );
+  check.equal("orders-write", tables["orders"]?.writeDisposition, "merge");
 };
 
 const schemaReplace: Step = (check) => {

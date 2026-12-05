@@ -2,13 +2,13 @@ import { parquetReadObjects } from "hyparquet";
 import { Schema } from "effect";
 
 import type { FileFormat } from "./encoding.ts";
-import { stateKey } from "./filesystem.ts";
+import { stateKey } from "./state.ts";
 import type { Storage } from "./storage.ts";
 
 const StoredState = Schema.fromJsonString(
   Schema.Struct({
     state: Schema.String,
-    files: Schema.Array(Schema.String),
+    files: Schema.Array(Schema.Struct({ key: Schema.String, size: Schema.Int })),
   }),
 );
 
@@ -28,10 +28,18 @@ type StoredRow = typeof StoredRow.Type;
 
 const decodeText = (body: Uint8Array) => new TextDecoder().decode(body);
 
-export const manifestOf = async (storage: Storage, table: string) => {
+const storedManifestOf = async (storage: Storage, table: string) => {
   const stored = await storage.read(stateKey(table));
 
   return stored === undefined ? undefined : Schema.decodeSync(StoredState)(decodeText(stored.body));
+};
+
+export const manifestOf = async (storage: Storage, table: string) => {
+  const manifest = await storedManifestOf(storage, table);
+
+  return manifest === undefined
+    ? undefined
+    : { state: manifest.state, files: manifest.files.map((file) => file.key) };
 };
 
 const readRows = async (storage: Storage, key: string, format: FileFormat) => {

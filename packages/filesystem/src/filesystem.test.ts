@@ -1,6 +1,14 @@
 import { datatap, resource } from "@datatap/core";
 import type { TableSchema } from "@datatap/core";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parquetMetadataAsync, parquetReadObjects } from "hyparquet";
@@ -8,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { FileFormat } from "./encoding.ts";
 import { filesystem } from "./filesystem.ts";
+import { committedFiles } from "./state.ts";
 import { manifestOf, readFirstFile, readTable } from "./filesystem.test-utils.ts";
 import { localDirectory } from "./local-directory.ts";
 import type { Storage } from "./storage.ts";
@@ -44,22 +53,37 @@ const filesOnDisk = (table: string) =>
     .toSorted();
 
 const failingAfterStateWrite = (inner: Storage): Storage => ({
-  read: (key) => inner.read(key),
-  upload: (key) => inner.upload(key),
-  delete: (key) => inner.delete(key),
+  ...inner,
   write: async (key, body, condition) => {
     await inner.write(key, body, condition);
     throw new Error("connection reset after the state was written");
   },
 });
 
+const failingStateWrite = (inner: Storage, failRereads: boolean): Storage => {
+  let failed = false;
+
+  return {
+    ...inner,
+    read: async (key) => {
+      if (failed && failRereads) {
+        throw new Error("the state cannot be read again");
+      }
+
+      return inner.read(key);
+    },
+    write: async () => {
+      failed = true;
+      throw new Error("connection reset before the state was written");
+    },
+  };
+};
+
 const failingFirstDelete = (inner: Storage): Storage => {
   let deletes = 0;
 
   return {
-    read: (key) => inner.read(key),
-    write: (key, body, condition) => inner.write(key, body, condition),
-    upload: (key) => inner.upload(key),
+    ...inner,
     delete: async (key) => {
       deletes += 1;
 
@@ -76,9 +100,7 @@ const failingFirstAbort = (inner: Storage): Storage => {
   let aborts = 0;
 
   return {
-    read: (key) => inner.read(key),
-    write: (key, body, condition) => inner.write(key, body, condition),
-    delete: (key) => inner.delete(key),
+    ...inner,
     upload: async (key) => {
       const upload = await inner.upload(key);
 
@@ -104,9 +126,7 @@ const failingSecondCompletion = (inner: Storage): Storage => {
   let completions = 0;
 
   return {
-    read: (key) => inner.read(key),
-    write: (key, body, condition) => inner.write(key, body, condition),
-    delete: (key) => inner.delete(key),
+    ...inner,
     upload: async (key) => {
       const upload = await inner.upload(key);
 
@@ -126,6 +146,15 @@ const failingSecondCompletion = (inner: Storage): Storage => {
     },
   };
 };
+
+const plansResource = (rows: ReadonlyArray<object>) =>
+  resource("plans", { write: "replace", load: () => rows });
+
+const accountsResource = (rows: ReadonlyArray<object>) =>
+  resource("accounts", { write: "merge", primaryKey: ["region", "id"], load: () => rows });
+
+const itemsResource = (id: number) =>
+  resource("items", { write: "merge", primaryKey: "id", load: () => [{ id }] });
 
 describe.each(FORMATS)("filesystem destination writing %s", (format) => {
   const destination = () => filesystem({ storage: storage(), format });
@@ -260,23 +289,6 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     }).toStrictEqual({ tableFolder: false, manifest: undefined, tmp: [] });
   });
 
-  it("refuses merge resources with a hint", async () => {
-    const tickets = resource("tickets", {
-      write: "merge",
-      primaryKey: "id",
-      load: () => [{ id: 1 }],
-    });
-
-    await expect(datatap({ destination: destination() }).run(tickets)).rejects.toMatchObject({
-      cause: {
-        _tag: "DestinationError",
-        kind: "data",
-        hint: expect.stringContaining('write: "append"'),
-      },
-    });
-    expect(existsSync(join(directory, "tickets"))).toBe(false);
-  });
-
   it("removes its files and fails as transient when another run commits state first", async () => {
     const connection = await destination().connect();
     const slow = await connection.begin();
@@ -366,15 +378,110 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     expect(readdirSync(join(directory, "rows"))).toStrictEqual([]);
   });
 
-  it("keeps its files when the state write fails in a way that may have written it", async () => {
+  it("commits when the state write fails after the state was written", async () => {
+    const rows = resource("rows", { load: () => [{ id: 1 }] });
+
+    await datatap({
+      destination: filesystem({ storage: failingAfterStateWrite(storage()), format }),
+    }).run(rows);
+
+    expect(await readTable(storage(), "rows", format)).toStrictEqual([{ id: 1 }]);
+  });
+
+  it("removes its files when the state write fails before the state was written", async () => {
     const rows = resource("rows", { load: () => [{ id: 1 }] });
 
     await expect(
       datatap({
-        destination: filesystem({ storage: failingAfterStateWrite(storage()), format }),
+        destination: filesystem({ storage: failingStateWrite(storage(), false), format }),
       }).run(rows),
     ).rejects.toMatchObject({ _tag: "RunError" });
-    expect(await readTable(storage(), "rows", format)).toStrictEqual([{ id: 1 }]);
+    expect({
+      manifest: await manifestOf(storage(), "rows"),
+      onDisk: filesOnDisk("rows"),
+    }).toStrictEqual({ manifest: undefined, onDisk: [] });
+  });
+
+  it("keeps its files when the state cannot be read again after a failed state write", async () => {
+    const rows = resource("rows", { load: () => [{ id: 1 }] });
+
+    await expect(
+      datatap({
+        destination: filesystem({ storage: failingStateWrite(storage(), true), format }),
+      }).run(rows),
+    ).rejects.toMatchObject({ _tag: "RunError" });
+    expect(filesOnDisk("rows")).toHaveLength(1);
+  });
+
+  it("fails when the state write fails before the state was written and the run wrote no files", async () => {
+    await datatap({ destination: destination() }).run(plansResource([{ id: 1 }]));
+
+    await expect(
+      datatap({
+        destination: filesystem({ storage: failingStateWrite(storage(), false), format }),
+      }).run(plansResource([])),
+    ).rejects.toMatchObject({ _tag: "RunError" });
+    expect(await readTable(storage(), "plans", format)).toStrictEqual([{ id: 1 }]);
+  });
+
+  it("rewrites only the older files that hold a key the run loads again, and drops a file with no rows left", async () => {
+    const files = async () => ((await manifestOf(storage(), "accounts"))?.files ?? []).toSorted();
+    await datatap({ destination: destination() }).run(
+      accountsResource([
+        { region: "eu", id: 1, name: "a" },
+        { region: "us", id: 2, name: "a" },
+      ]),
+    );
+    const [first] = await files();
+    await datatap({ destination: destination() }).run(
+      accountsResource([
+        { region: "eu", id: 2, name: "b" },
+        { region: "us", id: 1, name: "b" },
+      ]),
+    );
+    const second = await files();
+    await datatap({ destination: destination() }).run(
+      accountsResource([
+        { region: "eu", id: 1, name: "c" },
+        { region: "us", id: 2, name: "c" },
+      ]),
+    );
+    const third = await files();
+
+    expect({
+      firstKept: second.includes(first ?? ""),
+      firstDropped: !third.includes(first ?? ""),
+      counts: [second.length, third.length],
+      rows: (await readTable(storage(), "accounts", format)).toSorted(
+        (left, right) =>
+          String(left["region"]).localeCompare(String(right["region"])) ||
+          Number(left["id"]) - Number(right["id"]),
+      ),
+    }).toStrictEqual({
+      firstKept: true,
+      firstDropped: true,
+      counts: [2, 2],
+      rows: [
+        { region: "eu", id: 1, name: "c" },
+        { region: "eu", id: 2, name: "b" },
+        { region: "us", id: 1, name: "b" },
+        { region: "us", id: 2, name: "c" },
+      ],
+    });
+  });
+
+  it("fails with the read error when an older file cannot be read and no other run committed", async () => {
+    await datatap({ destination: destination() }).run(itemsResource(1));
+    const unreadable: Storage = {
+      ...storage(),
+      readRange: async () => {
+        throw new Error("the disk is gone");
+      },
+    };
+
+    await expect(
+      datatap({ destination: filesystem({ storage: unreadable, format }) }).run(itemsResource(1)),
+    ).rejects.toMatchObject({ kind: "unknown" });
   });
 
   it("fails with a data error when the state object is not datatap state", async () => {
@@ -597,5 +704,159 @@ describe("filesystem destination writing parquet", () => {
     });
     await transaction.rollback();
     await connection.close();
+  });
+});
+
+const MINUTE_MS = 60_000;
+
+const placeFile = (key: string, ageMs: number) => {
+  const path = join(directory, key);
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, "{}\n");
+  const modified = new Date(Date.now() - ageMs);
+  utimesSync(path, modified, modified);
+};
+
+const filesUnder = (folder: string) =>
+  readdirSync(join(directory, folder))
+    .map((name) => `${folder}/${name}`)
+    .toSorted();
+
+const placeOrphans = () => {
+  placeFile("notes/old-aaaaaa.jsonl", 2 * 60 * MINUTE_MS);
+  placeFile("notes/young-bbbbbb.jsonl", 10 * MINUTE_MS);
+  placeFile("notes/readme.txt", 2 * 60 * MINUTE_MS);
+  placeFile("_datatap/tmp/stale-upload", 2 * 60 * MINUTE_MS);
+};
+
+const bloomColumns = async () => {
+  const keys = (await manifestOf(storage(), "accounts"))?.files ?? [];
+
+  return Promise.all(
+    keys.map(async (key) => {
+      const body = (await storage().read(key))?.body ?? new Uint8Array();
+      const buffer = new ArrayBuffer(body.length);
+      new Uint8Array(buffer).set(body);
+      const metadata = await parquetMetadataAsync(buffer);
+
+      return (metadata.row_groups[0]?.columns ?? []).flatMap((column) =>
+        column.meta_data?.bloom_filter_offset === undefined
+          ? []
+          : column.meta_data.path_in_schema.join("."),
+      );
+    }),
+  );
+};
+
+describe("filesystem destination cleaning up orphaned files", () => {
+  const notesResource = resource("notes", { load: () => [{ id: 1 }] });
+
+  it("removes datatap files older than an hour that the state does not list, and staged files", async () => {
+    placeOrphans();
+
+    await datatap({ destination: filesystem({ storage: storage(), format: "jsonl" }) }).run(
+      notesResource,
+    );
+
+    expect({ notes: filesUnder("notes"), staged: filesUnder("_datatap/tmp") }).toStrictEqual({
+      notes: [
+        ...((await manifestOf(storage(), "notes"))?.files ?? []),
+        "notes/readme.txt",
+        "notes/young-bbbbbb.jsonl",
+      ].toSorted(),
+      staged: [],
+    });
+  });
+
+  it("removes younger orphans when the minimum age is lower", async () => {
+    placeOrphans();
+
+    await datatap({
+      destination: filesystem({
+        storage: storage(),
+        format: "jsonl",
+        orphanCleanup: { minAgeMs: 5 * MINUTE_MS },
+      }),
+    }).run(notesResource);
+
+    expect(filesUnder("notes")).toStrictEqual(
+      [...((await manifestOf(storage(), "notes"))?.files ?? []), "notes/readme.txt"].toSorted(),
+    );
+  });
+
+  it("keeps every orphan when orphan cleanup is off", async () => {
+    placeOrphans();
+
+    await datatap({
+      destination: filesystem({ storage: storage(), format: "jsonl", orphanCleanup: false }),
+    }).run(notesResource);
+
+    expect({ notes: filesUnder("notes"), staged: filesUnder("_datatap/tmp") }).toStrictEqual({
+      notes: [
+        ...((await manifestOf(storage(), "notes"))?.files ?? []),
+        "notes/old-aaaaaa.jsonl",
+        "notes/readme.txt",
+        "notes/young-bbbbbb.jsonl",
+      ].toSorted(),
+      staged: ["_datatap/tmp/stale-upload"],
+    });
+  });
+});
+
+const loadTwice = async (bloomFilter: boolean) => {
+  const tap = datatap({
+    destination: filesystem({ storage: storage(), format: "parquet", bloomFilter }),
+  });
+  await tap.run(
+    accountsResource([
+      { region: "eu", id: 1, name: "Ada" },
+      { region: "eu", id: 2, name: "Lin" },
+    ]),
+  );
+  await tap.run(accountsResource([{ region: "eu", id: 2, name: "Grace" }]));
+};
+
+describe("filesystem destination writing bloom filters", () => {
+  it("writes them on the primary-key columns only, in new and rewritten files", async () => {
+    await loadTwice(true);
+
+    expect(await bloomColumns()).toStrictEqual([
+      ["region", "id"],
+      ["region", "id"],
+    ]);
+  });
+
+  it("writes none when bloom filters are off", async () => {
+    await loadTwice(false);
+
+    expect(await bloomColumns()).toStrictEqual([[], []]);
+  });
+});
+
+describe("committedFiles", () => {
+  it("rejects with the state object's error when it is not datatap state", async () => {
+    mkdirSync(join(directory, "_datatap"));
+    writeFileSync(join(directory, "_datatap", "notes.json"), "not json");
+
+    await expect(committedFiles(storage(), "notes")).rejects.toMatchObject({
+      _tag: "InvalidStateObject",
+    });
+  });
+
+  it("is undefined for a table that has no state", async () => {
+    expect(await committedFiles(storage(), "notes")).toBeUndefined();
+  });
+
+  it("lists the committed files of a table with the path a reader opens", async () => {
+    await datatap({ destination: filesystem({ storage: storage(), format: "jsonl" }) }).run(
+      resource("notes", { load: () => [{ id: 1 }] }),
+    );
+
+    expect(await committedFiles(storage(), "notes")).toStrictEqual(
+      ((await manifestOf(storage(), "notes"))?.files ?? []).map((key) => ({
+        key,
+        location: join(directory, key),
+      })),
+    );
   });
 });

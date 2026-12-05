@@ -4,6 +4,7 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -13,7 +14,7 @@ import type { FailureClassification } from "@datatap/core";
 import { Predicate } from "effect";
 
 import { StateConflict } from "./errors.ts";
-import type { Storage, Upload, WriteCondition } from "./storage.ts";
+import type { ListedObject, Storage, Upload, WriteCondition } from "./storage.ts";
 
 export interface S3Options {
   readonly bucket: string;
@@ -232,10 +233,52 @@ export const s3 = (options: S3Options): Storage => {
     };
   };
 
+  async function* list(listPrefix: string): AsyncIterable<ListedObject> {
+    const stripped = prefix === "" ? 0 : prefix.length + 1;
+    let ContinuationToken: string | undefined;
+
+    do {
+      const page = await client.send(
+        new ListObjectsV2Command({
+          Bucket: bucket,
+          Prefix: objectKey(listPrefix),
+          ContinuationToken,
+        }),
+      );
+
+      for (const object of page.Contents ?? []) {
+        if (object.Key !== undefined && object.LastModified !== undefined) {
+          yield { key: object.Key.slice(stripped), lastModified: object.LastModified };
+        }
+      }
+
+      ContinuationToken = page.NextContinuationToken;
+    } while (ContinuationToken !== undefined);
+  }
+
+  const readRange = async (key: string, start: number, end: number) => {
+    if (end <= start) {
+      return new Uint8Array();
+    }
+
+    const response = await client.send(
+      new GetObjectCommand({
+        Bucket: bucket,
+        Key: objectKey(key),
+        Range: `bytes=${start}-${end - 1}`,
+      }),
+    );
+
+    return (await response.Body?.transformToByteArray()) ?? new Uint8Array();
+  };
+
   return {
     read,
     write,
     upload,
+    list,
+    readRange,
+    locate: (key) => `s3://${bucket}/${objectKey(key)}`,
     delete: async (key) => {
       await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: objectKey(key) }));
     },

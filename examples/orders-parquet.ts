@@ -1,6 +1,6 @@
 import { S3Client } from "@aws-sdk/client-s3";
 import { datatap, resource } from "datatap";
-import { filesystem, localDirectory } from "datatap/filesystem";
+import { committedFiles, filesystem, localDirectory } from "datatap/filesystem";
 import { s3 } from "datatap/filesystem/s3";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
@@ -14,6 +14,8 @@ const storage =
     : s3({ bucket, prefix: "datatap-example", client: new S3Client({}) });
 
 const orders = resource("orders", {
+  write: "merge",
+  primaryKey: "order_id",
   cursor: { field: "created_at" },
   async *load() {
     const lines = createInterface({ input: createReadStream(file), crlfDelay: Infinity });
@@ -45,8 +47,9 @@ for (const attempt of ["first run", "second run"]) {
   console.log(`${attempt}: ${result.resources[0]?.rowCount ?? 0} new orders`);
 }
 
+const files = (await committedFiles(storage, "orders")) ?? [];
+const locations = files.map((committed) => `'${committed.location}'`).join(", ");
+
 console.log(
-  bucket === undefined
-    ? `Query it with DuckDB: SELECT status, count(*) FROM '${process.argv[2] ?? "lake"}/orders/*.parquet' GROUP BY status;`
-    : `Wrote s3://${bucket}/datatap-example/orders/ and the state object s3://${bucket}/datatap-example/_datatap/orders.json`,
+  `Query the committed files with DuckDB: SELECT status, count(*) FROM read_parquet([${locations}]) GROUP BY status;`,
 );

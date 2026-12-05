@@ -43,7 +43,7 @@ const engineRow = ({ tags, ...row }: GeneratedRow): Row =>
   tags === undefined || tags === null ? row : { ...row, tags: JSON.stringify(tags) };
 
 const encoded = async (format: FileFormat, rows: ReadonlyArray<Row>) => {
-  const encoder = createEncoder(format, table);
+  const encoder = createEncoder(format, table, false);
   const body = await encoder.encode(table, rows);
   const footer = await encoder.finish();
   const file = new Uint8Array(body.length + footer.length);

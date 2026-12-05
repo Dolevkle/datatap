@@ -1,14 +1,14 @@
-import { datatap, resource, RunError } from "@datatap/core";
+import { datatap, resource } from "@datatap/core";
 import type { Resource } from "@datatap/core";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { filesystem, stateKey } from "./filesystem.ts";
+import { filesystem } from "./filesystem.ts";
 import { readTable } from "./filesystem.test-utils.ts";
 import { localDirectory } from "./local-directory.ts";
-import type { Storage } from "./storage.ts";
+import { outcome, signalingClaim } from "./overlap.test-utils.ts";
 
 let directory: string;
 
@@ -20,33 +20,6 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-const signalingClaim = (
-  inner: Storage,
-  table: string,
-  claimed: PromiseWithResolvers<void>,
-): Storage => {
-  let reads = 0;
-
-  return {
-    read: async (key) => {
-      const stored = await inner.read(key);
-
-      if (key === stateKey(table)) {
-        reads += 1;
-      }
-
-      if (reads === 2) {
-        claimed.resolve();
-      }
-
-      return stored;
-    },
-    write: (key, body, condition) => inner.write(key, body, condition),
-    upload: (key) => inner.upload(key),
-    delete: (key) => inner.delete(key),
-  };
-};
-
 const heldResource = (name: string, id: number, release: Promise<void>) =>
   resource(name, {
     async *load() {
@@ -54,13 +27,6 @@ const heldResource = (name: string, id: number, release: Promise<void>) =>
       await release;
     },
   });
-
-const outcome = (run: Promise<unknown>) =>
-  run.then(
-    () => "committed",
-    (error: unknown) =>
-      error instanceof RunError ? `${error.kind}: ${error.message}` : String(error),
-  );
 
 const overlap = async (held: (release: Promise<void>) => Resource, other: Resource) => {
   const claimed = Promise.withResolvers<void>();

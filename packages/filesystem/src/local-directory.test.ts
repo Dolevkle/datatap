@@ -39,6 +39,14 @@ describe("localDirectory", () => {
     expect(readdirSync(join(directory, "t"))).toStrictEqual(["kept.jsonl"]);
   });
 
+  it("locates a key as its absolute path", () => {
+    const directory = freshDirectory();
+
+    expect(localDirectory(directory).locate("orders/a.parquet")).toBe(
+      join(directory, "orders", "a.parquet"),
+    );
+  });
+
   it("refuses to write state while another writer holds its lock", async () => {
     const directory = freshDirectory();
     const storage = localDirectory(directory);

@@ -77,7 +77,7 @@ const shopResources = (api: string) => {
     filter: dropped === undefined ? undefined : (row) => row["id"] !== dropped,
   });
   const orders = shop.resource("orders", {
-    write: target === undefined ? "merge" : "append",
+    write: "merge",
     primaryKey: "id",
     cursor,
   });

@@ -1,11 +1,11 @@
 import type { FailureClassification } from "@datatap/core";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { Predicate } from "effect";
 
 import { StateConflict, StateLocked } from "./errors.ts";
-import type { Storage, Upload, WriteCondition } from "./storage.ts";
+import type { ListedObject, Storage, Upload, WriteCondition } from "./storage.ts";
 
 const versionOf = (body: Uint8Array) => createHash("sha256").update(body).digest("hex");
 
@@ -35,9 +35,9 @@ const classifyLocalError = (error: unknown) => {
   return code === undefined ? undefined : BY_CODE.get(code);
 };
 
-const readOptional = async (path: string) => {
+const unlessMissing = async <A>(read: () => Promise<A>) => {
   try {
-    return await readFile(path);
+    return await read();
   } catch (error) {
     if (codeOf(error) === "ENOENT") {
       return undefined;
@@ -46,6 +46,8 @@ const readOptional = async (path: string) => {
     throw error;
   }
 };
+
+const readOptional = (path: string) => unlessMissing(() => readFile(path));
 
 export const localDirectory = (directory: string): Storage => {
   const root = resolve(directory);
@@ -119,6 +121,38 @@ export const localDirectory = (directory: string): Storage => {
     };
   };
 
+  async function* list(prefix: string): AsyncIterable<ListedObject> {
+    const folder = pathOf(prefix.slice(0, prefix.lastIndexOf("/") + 1));
+    const entries =
+      (await unlessMissing(() => readdir(folder, { recursive: true, withFileTypes: true }))) ?? [];
+
+    for (const entry of entries) {
+      const path = join(entry.parentPath, entry.name);
+      const key = relative(root, path).split(sep).join("/");
+      const stats =
+        entry.isFile() && key.startsWith(prefix)
+          ? await unlessMissing(() => stat(path))
+          : undefined;
+
+      if (stats !== undefined) {
+        yield { key, lastModified: stats.mtime };
+      }
+    }
+  }
+
+  const readRange = async (key: string, start: number, end: number) => {
+    const handle = await open(pathOf(key), "r");
+
+    try {
+      const bytes = new Uint8Array(Math.max(end - start, 0));
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, start);
+
+      return bytes.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+  };
+
   return {
     read: async (key) => {
       const body = await readOptional(pathOf(key));
@@ -128,6 +162,9 @@ export const localDirectory = (directory: string): Storage => {
     write,
     upload,
     delete: (key) => rm(pathOf(key), { force: true }),
+    list,
+    readRange,
+    locate: pathOf,
     classify: classifyLocalError,
   };
 };
