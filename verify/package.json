@@ -9,6 +9,7 @@
     "@aws-sdk/client-s3": "catalog:",
     "@duckdb/node-api": "catalog:",
     "datatap": "workspace:*",
+    "hyparquet": "catalog:",
     "pg": "catalog:"
   },
   "devDependencies": {

@@ -1,11 +1,11 @@
 description: The Postgres destination keeps waiting on a lock after the wait is interrupted, so a cancelled run keeps its connection until the other run commits.
 --- a/packages/postgres/src/driver.ts
 +++ b/packages/postgres/src/driver.ts
-@@ -91,7 +91,6 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
+@@ -93,7 +93,6 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
  
-           yield* run(LOCK, [JSON.stringify(["datatap-table", schema, table])]);
-         }).pipe(
--          Effect.onInterrupt(() => Effect.sync(() => release(client, true))),
-           Effect.onError(() =>
-             released === "destroyed" ? Effect.void : Effect.ignore(run("ROLLBACK")),
-           ),
+           return transaction;
+         },
+-        Effect.onInterrupt(() => Effect.sync(() => release(client, true))),
+         Effect.onError(() =>
+           released === "destroyed"
+             ? Effect.void

@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--evidence DIR] [--journey NAME]..." >&2
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--format jsonl|parquet] [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
   echo "filesystem and s3 journeys: $FILE_JOURNEYS" >&2
   echo "duckdb runs these and skips the rest with a reason: $DUCKDB_JOURNEYS" >&2
@@ -25,6 +25,7 @@ postgres_url=""
 duckdb_base=""
 filesystem_base=""
 s3_endpoint=""
+format="jsonl"
 evidence="$root/.verify-evidence/journeys-$(date +%Y%m%d-%H%M%S)"
 journeys=""
 
@@ -36,12 +37,20 @@ while [ $# -gt 0 ]; do
     --duckdb) duckdb_base="$2" ;;
     --filesystem) filesystem_base="$2" ;;
     --s3) s3_endpoint="$2" ;;
+    --format) format="$2" ;;
     --evidence) evidence="$2" ;;
     --journey) journeys="$journeys $2" ;;
     *) usage ;;
   esac
   shift 2
 done
+case "$format" in
+  jsonl | parquet) ;;
+  *)
+    echo "journeys.sh: --format must be jsonl or parquet, got '$format'" >&2
+    usage
+    ;;
+esac
 targets=0
 for value in "$sqlite_base" "$postgres_url" "$duckdb_base" "$filesystem_base" "$s3_endpoint"; do
   [ -z "$value" ] || targets=$((targets + 1))
@@ -49,6 +58,8 @@ done
 [ "$targets" -eq 1 ] || usage
 files=""
 [ -z "$filesystem_base$s3_endpoint" ] || files=1
+format_args=""
+[ -z "$files" ] || format_args="--format $format"
 if [ -z "$journeys" ]; then
   if [ -n "$files" ]; then journeys="$FILE_JOURNEYS"; else journeys="$ALL_JOURNEYS"; fi
 fi
@@ -141,7 +152,7 @@ run_now() {
   url="$2"
   shift 2
   # shellcheck disable=SC2086
-  node "$harness" run --api "$url" $target "$@" >"$log" 2>&1 && status=0 || status=$?
+  node "$harness" run --api "$url" $target $format_args "$@" >"$log" 2>&1 && status=0 || status=$?
   echo "exit-status $status" >>"$log"
 }
 
@@ -150,7 +161,7 @@ run_later() {
   url="$2"
   shift 2
   # shellcheck disable=SC2086
-  node "$harness" run --api "$url" $target "$@" >"$log" 2>&1 &
+  node "$harness" run --api "$url" $target $format_args "$@" >"$log" 2>&1 &
   run_pid=$!
   pids="$pids $run_pid"
 }
