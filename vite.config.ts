@@ -122,13 +122,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["**/*.test.ts"],
-        rules: {
-          "effecttsgo/unstable-api-usage": "off",
-        },
-      },
-      {
-        files: ["packages/core/src/**", "packages/sql/src/**"],
+        files: ["packages/core/src/**", "packages/sql/src/**", "packages/rest/src/**"],
         rules: {
           "no-restricted-imports": [
             "error",
@@ -137,9 +131,57 @@ export default defineConfig({
                 {
                   regex: "^node:",
                   message:
-                    "@datatap/core and @datatap/sql must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
+                    "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
                 },
               ],
+            },
+          ],
+          "no-restricted-globals": [
+            "error",
+            {
+              name: "Buffer",
+              message:
+                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+            },
+            {
+              name: "process",
+              message:
+                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+            },
+            {
+              name: "__dirname",
+              message:
+                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+            },
+            {
+              name: "__filename",
+              message:
+                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+            },
+          ],
+        },
+      },
+      {
+        files: ["**/*.test-utils.ts", "**/*.fixture.ts"],
+        rules: {
+          "no-restricted-globals": "off",
+        },
+      },
+      {
+        files: ["**/*.test.ts"],
+        rules: {
+          "effecttsgo/unstable-api-usage": "off",
+          "no-restricted-globals": [
+            "error",
+            {
+              name: "setTimeout",
+              message:
+                "Avoid timers in tests. Await a real signal or use Effect TestClock instead.",
+            },
+            {
+              name: "setInterval",
+              message:
+                "Avoid timers in tests. Await a real signal or use Effect TestClock instead.",
             },
           ],
         },
@@ -169,6 +211,14 @@ export default defineConfig({
     tasks: {
       mutate: {
         command: "stryker run",
+        cache: false,
+      },
+      "mutate:diff": {
+        command: "sh scripts/mutate-diff.sh",
+        cache: false,
+      },
+      "verify:all": {
+        command: "sh scripts/verify-all.sh",
         cache: false,
       },
     },
