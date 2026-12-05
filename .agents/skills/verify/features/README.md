@@ -8,6 +8,8 @@ This directory is the maintained source for proving datatap's user-facing behavi
 - SQLite: a database path that does not exist yet, in the scratchpad or `.verify-evidence/`.
 - DuckDB: the same, a path that does not exist yet. `journeys.sh --duckdb <base>.duckdb` gives each journey its own `<base>-<journey>.duckdb`. It skips `overlap-subset`, `overlap-concurrent` and `cancel-commit` and prints why: DuckDB lets one process write a file, and its `COMMIT` never waits. Its same-process overlap runs through `run --hold-api` in `overlap-locked` and `cancel-lock`.
 - Postgres: `.agents/skills/verify/scripts/postgres.sh up` printed a URL, and each run uses a fresh `--schema`.
+- Filesystem: a directory path that does not exist yet, passed to `--filesystem <dir>` with `--format jsonl` (default) or `--format parquet`. `journeys.sh` gives each journey `<dir>/<journey>`, runs `crash`, `incremental`, `failure`, `schema`, `overlap-concurrent`, `cancel` and `destination-failure`, and skips any other requested journey with a reason.
+- S3: `.agents/skills/verify/scripts/floci.sh up` printed a local Floci endpoint URL for `--s3 <url>` (or `--s3 aws` with AWS credentials for real S3), with `--format jsonl` or `--format parquet`. `journeys.sh` creates a fresh bucket per journey and runs the same journey set as `--filesystem`.
 - The fixture API is started by this run (`serve`) and killed by this run. Never point the harness at an API or database the user owns.
 
 ## Driving conventions
@@ -15,7 +17,7 @@ This directory is the maintained source for proving datatap's user-facing behavi
 - Start each recipe from an empty database unless its preconditions say otherwise.
 - Wait for server log lines (`listening`, `hanging`, `failing`) instead of sleeping. `GET /release` on the fixture server answers every hanging request.
 - Run the harness with `node`, not `vpx`, so the PID you `kill -9` is the process that runs datatap.
-- Run each recipe on SQLite, Postgres and DuckDB (for the journeys DuckDB runs), when the change touches a destination or the engine. A result on one destination does not prove the other.
+- Run each recipe on SQLite, Postgres, DuckDB and files (`--filesystem` in `jsonl` and `parquet`, plus `--s3`) for the journeys each destination runs, when the change touches a destination or the engine. A result on one destination does not prove the other.
 
 ## Proof and skip reporting
 
@@ -32,11 +34,11 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 ## Features
 
 - [Crash recovery](./crash-recovery.md): a run killed mid-resource commits nothing for that resource, and the rerun loads everything once.
-- [Incremental merge](./incremental-merge.md): the cursor and boundary skip loaded records, and updated records are upserted by key.
+- [Incremental merge](./incremental-merge.md): the cursor and boundary skip loaded records, upserting updated records by key on SQL destinations and appending them on filesystem and S3 destinations.
 - [Failure outcomes](./failure-outcomes.md): an API failure rejects with a `RunError` that lists per-resource outcomes and leaves the failed resource rolled back.
-- [Schema and write modes](./schema-and-write-modes.md): inferred column types, flattening, `replace` and `fullRefresh`.
-- [Overlapping runs](./overlapping-runs.md): two runs at once keep each other's cursors and never duplicate rows. On DuckDB the runs share one process and queue on a per-table semaphore.
+- [Schema and write modes](./schema-and-write-modes.md): inferred column types, flattening, `replace`, `merge`/`append`, JSONL/Parquet file encoding and `fullRefresh`.
+- [Overlapping runs](./overlapping-runs.md): two runs at once keep each other's cursors and never duplicate rows. On DuckDB the runs share one process and queue on a per-table semaphore; on filesystem and S3 they use optimistic concurrency and a losing run cleans up its files and exits as retryable `transient`.
 - [Cancellation](./cancellation.md): aborting the run's `signal` rejects with a retryable `RunError`, rolls back the resource in progress, stops a lock wait at once, and reports a resource whose commit completed as `loaded`.
-- [Destination failures](./destination-failures.md): a bad Postgres password, a refused connection, a SQLite lock timeout and a DuckDB file held by another process reject with a `kind`, `retryable` and `hint`, not `unknown`.
+- [Destination failures](./destination-failures.md): a bad Postgres password, a refused or dropped Postgres connection, a SQLite lock timeout, a DuckDB file held by another process, a locked local filesystem state file, and a missing or unreachable S3 bucket reject with a `kind`, `retryable` and `hint`, not `unknown`.
 - [Dependent resources](./dependent-resources.md): a REST resource with a `parent` loads each parent record's children in parent order, tags them with the parent's field, and keeps its own cursor.
 - [POST endpoints and OAuth2](./post-and-oauth2.md): a POST resource sends its cursor and paging params in the JSON body, and an OAuth2 client-credentials token is fetched once, refetched after a 401, and fails with an `auth` error on a bad secret.
