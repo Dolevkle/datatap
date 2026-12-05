@@ -36,6 +36,10 @@ if (unlistedPackages.length > 0) {
 }
 
 const workspaceSources = [
+  {
+    find: /^@datatap\/testing$/,
+    replacement: path.join(import.meta.dirname, "testing/src/index.ts"),
+  },
   { find: /^@datatap\/([^/]+)\/internal$/, replacement: `${packagesDir}/$1/src/internal.ts` },
   { find: /^@datatap\/([^/]+)$/, replacement: `${packagesDir}/$1/src/index.ts` },
 ];

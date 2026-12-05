@@ -36,6 +36,7 @@
   },
   "devDependencies": {
     "@datatap/core": "workspace:*",
+    "@datatap/testing": "workspace:*",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"

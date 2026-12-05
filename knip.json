@@ -10,6 +10,9 @@
     "examples": {
       "entry": ["*.ts"]
     },
+    "testing": {
+      "project": ["src/**/*.ts"]
+    },
     "verify": {
       "entry": ["pipeline.ts", "bench.ts"]
     }
