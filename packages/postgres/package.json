@@ -36,6 +36,7 @@
   },
   "devDependencies": {
     "@datatap/core": "workspace:*",
+    "@datatap/testing": "workspace:*",
     "@effect/vitest": "catalog:",
     "@testcontainers/postgresql": "catalog:",
     "@types/node": "catalog:",

@@ -1,5 +1,7 @@
 import { datatap, resource, RunError } from "@datatap/core";
-import { describe, expect, it } from "@effect/vitest";
+import type { Row } from "@datatap/core";
+import { describeDestinationContract } from "@datatap/testing";
+import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { Effect, Predicate, Schema } from "effect";
 import { Pool } from "pg";
 import { inject } from "vite-plus/test";
@@ -26,6 +28,122 @@ const withPool = async <A>(
     await pool.end();
   }
 };
+
+const CellValue = Schema.Union([
+  Schema.String,
+  Schema.Finite,
+  Schema.BigInt,
+  Schema.Boolean,
+  Schema.Null,
+]);
+
+const RawRow = Schema.Record(Schema.String, CellValue);
+
+const readPostgresRows = async (
+  pool: Pool,
+  schema: string,
+  table: string,
+): Promise<ReadonlyArray<Row>> => {
+  const { rows: columns } = await pool.query<{
+    readonly column_name: string;
+    readonly data_type: string;
+  }>(
+    "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2",
+    [schema, table],
+  );
+
+  if (columns.length === 0) {
+    return [];
+  }
+
+  const bigintColumns = new Set(
+    columns.filter(({ data_type }) => data_type === "bigint").map(({ column_name }) => column_name),
+  );
+  const { rows } = await pool.query(`SELECT * FROM "${schema}"."${table}"`);
+
+  return rows.map((raw): Row => {
+    const decoded = Schema.decodeUnknownSync(RawRow)(raw);
+
+    return Object.fromEntries(
+      Object.entries(decoded).map(([name, value]) => [
+        name,
+        bigintColumns.has(name) && typeof value === "string" ? BigInt(value) : value,
+      ]),
+    );
+  });
+};
+
+const readPostgresTimestampColumn = async (
+  pool: Pool,
+  schema: string,
+  table: string,
+  column: string,
+) => {
+  const { rows: columns } = await pool.query<{ readonly data_type: string }>(
+    "SELECT data_type FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = $3",
+    [schema, table, column],
+  );
+  const isTimestamp = columns[0]?.data_type === "timestamp with time zone";
+  const expr = isTimestamp
+    ? `(extract(epoch FROM "${column}") * 1000000)::bigint::text`
+    : `"${column}"`;
+  const { rows: byId } = await pool.query<{ readonly value: string | null }>(
+    `SELECT ${expr} AS value FROM "${schema}"."${table}" ORDER BY id`,
+  );
+  const { rows: ordered } = await pool.query<{ readonly value: string | null }>(
+    `SELECT ${expr} AS value FROM "${schema}"."${table}" ORDER BY "${column}" NULLS LAST`,
+  );
+
+  return {
+    isTimestamp,
+    values: byId.map(({ value }) => value),
+    orderedValues: ordered.map(({ value }) => value),
+  };
+};
+
+describe("postgres conformance", () => {
+  let pool: Pool | undefined;
+
+  beforeAll(() => {
+    pool = new Pool({ connectionString: databaseUrl });
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+  });
+
+  const requirePool = () => {
+    if (pool === undefined) {
+      throw new Error("Postgres test pool was not initialized.");
+    }
+
+    return pool;
+  };
+
+  describeDestinationContract({
+    name: "postgres",
+    supportsMerge: true,
+    runs: { differential: 15, text: 20, int64: 20, timestamp: 40 },
+    create: async () => {
+      const shared = requirePool();
+      const schema = freshName("contract");
+
+      return {
+        destination: postgres({ pool: shared, schema }),
+        readRows: (table) => readPostgresRows(shared, schema, table),
+        readStateTables: async () => {
+          const { rows } = await shared.query<{ readonly table_name: string }>(
+            `SELECT table_name FROM "${schema}"."_datatap_state" ORDER BY table_name`,
+          );
+
+          return rows.map(({ table_name }) => table_name);
+        },
+        readTimestampColumn: (table, column) =>
+          readPostgresTimestampColumn(shared, schema, table, column),
+      };
+    },
+  });
+});
 
 const Table = Schema.Literals(["a", "b", "c"]);
 
@@ -148,105 +266,5 @@ describe("a Postgres connection the server ends during a run", () => {
         );
       }),
     { arbitrary: { runs: 10 } },
-  );
-});
-
-const FIRST_SECOND_OF_YEAR_0 = -62_167_219_200;
-
-const FIRST_SECOND_OF_YEAR_1 = -62_135_596_800;
-
-const FIRST_SECOND_OF_YEAR_10000 = 253_402_300_800;
-
-const DAY_SECONDS = 86_400;
-
-const LARGEST_OFFSET_MINUTES = 15 * 60 + 59;
-
-const EdgeMoment = Schema.Struct({
-  localSeconds: Schema.Union([
-    intBetween(FIRST_SECOND_OF_YEAR_0, FIRST_SECOND_OF_YEAR_10000 - 1),
-    intBetween(FIRST_SECOND_OF_YEAR_0, FIRST_SECOND_OF_YEAR_0 + DAY_SECONDS),
-    intBetween(FIRST_SECOND_OF_YEAR_1 - DAY_SECONDS, FIRST_SECOND_OF_YEAR_1 + DAY_SECONDS),
-    intBetween(FIRST_SECOND_OF_YEAR_10000 - DAY_SECONDS, FIRST_SECOND_OF_YEAR_10000 - 1),
-  ]),
-  micros: intBetween(0, 999_999),
-  nanos: Schema.Literals([0, 499, 500, 999]),
-  digits: Schema.Union([intBetween(0, 9), Schema.Literal(9)]),
-  offsetMinutes: Schema.Union([intBetween(-1439, 1439), Schema.Literals([959, -959, 960, -960])]),
-  separator: Schema.Literals(["T", " "]),
-});
-
-type EdgeMoment = typeof EdgeMoment.Type;
-
-const twoDigits = (value: number) => String(value).padStart(2, "0");
-
-const spell = ({ localSeconds, micros, nanos, digits, offsetMinutes, separator }: EdgeMoment) => {
-  const local = new Date(localSeconds * 1000).toISOString().slice(0, 19).replace("T", separator);
-  const fraction = `${String(micros).padStart(6, "0")}${String(nanos).padStart(3, "0")}`.slice(
-    0,
-    digits,
-  );
-  const minutes = Math.abs(offsetMinutes);
-  const zone =
-    offsetMinutes === 0
-      ? "Z"
-      : `${offsetMinutes < 0 ? "-" : "+"}${twoDigits(Math.floor(minutes / 60))}:${twoDigits(minutes % 60)}`;
-
-  return `${local}${fraction === "" ? "" : `.${fraction}`}${zone}`;
-};
-
-const instantSeconds = ({ localSeconds, offsetMinutes }: EdgeMoment) =>
-  localSeconds - offsetMinutes * 60;
-
-const readsAsTimestamp = (moment: EdgeMoment) =>
-  moment.localSeconds >= FIRST_SECOND_OF_YEAR_1 &&
-  Math.abs(moment.offsetMinutes) <= LARGEST_OFFSET_MINUTES &&
-  instantSeconds(moment) < FIRST_SECOND_OF_YEAR_10000;
-
-const epochMicros = (moment: EdgeMoment) => {
-  const kept =
-    moment.digits >= 6
-      ? moment.micros
-      : moment.micros - (moment.micros % 10 ** (6 - moment.digits));
-
-  return String(BigInt(instantSeconds(moment)) * 1_000_000n + BigInt(kept));
-};
-
-const storedAt = async (schema: string, table: string) =>
-  withPool({ connectionString: databaseUrl }, async (pool) => {
-    const { rows: columns } = await pool.query<{ readonly data_type: string }>(
-      "SELECT data_type FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = 'at'",
-      [schema, table],
-    );
-    const type = columns[0]?.data_type;
-    const { rows } = await pool.query<{ readonly value: string | null }>(
-      type === "text"
-        ? `SELECT at AS value FROM "${schema}"."${table}" ORDER BY id`
-        : `SELECT (extract(epoch FROM at) * 1000000)::bigint::text AS value FROM "${schema}"."${table}" ORDER BY id`,
-    );
-
-    return { type, values: rows.map(({ value }) => value) };
-  });
-
-describe("Postgres timestamp-shaped text near the ends of the calendar", () => {
-  const schema = freshName("edges");
-
-  it.effect.prop(
-    "loads, and is stored as the instant datatap reads to the microsecond when it reads a timestamp, or unchanged as text, beside a record without it",
-    [EdgeMoment],
-    ([moment]) =>
-      Effect.promise(async () => {
-        const table = freshName("moment");
-
-        await datatap({ destination: postgres({ connectionString: databaseUrl, schema }) }).run(
-          resource(table, { load: () => [{ id: 1, at: spell(moment) }, { id: 2 }] }),
-        );
-
-        expect(await storedAt(schema, table)).toStrictEqual(
-          readsAsTimestamp(moment)
-            ? { type: "timestamp with time zone", values: [epochMicros(moment), null] }
-            : { type: "text", values: [spell(moment), null] },
-        );
-      }),
-    { arbitrary: { runs: 60 } },
   );
 });
