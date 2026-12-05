@@ -259,6 +259,11 @@ export default defineConfig({
         command: "sh scripts/verify-all.sh",
         cache: false,
       },
+      "verify:formal": {
+        command:
+          "node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs --verify-variants && node .agents/skills/rest-token-cache-protocol/scripts/model-check.mjs --verify-variants",
+        cache: false,
+      },
     },
   },
 });
