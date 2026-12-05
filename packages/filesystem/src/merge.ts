@@ -37,12 +37,17 @@ const asyncBuffer = (storage: Storage, file: StoredFile): AsyncBuffer => ({
     (await storage.readRange(file.key, start, end)).slice().buffer,
 });
 
+const INTEGER_TOKEN = /^-?\d+$/;
+
 const exactIntegers = (
   _name: string,
   value: StoredValue,
   context?: { readonly source?: string },
-): StoredValue =>
-  Number.isInteger(value) && context?.source !== undefined ? BigInt(context.source) : value;
+): StoredValue => {
+  const source = context?.source;
+
+  return source !== undefined && INTEGER_TOKEN.test(source) ? BigInt(source) : value;
+};
 
 const storedValue = (value: unknown): Row[string] =>
   Predicate.isString(value) ||

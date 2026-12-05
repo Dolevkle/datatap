@@ -101,18 +101,15 @@ const loadIdOf = (rows: ReadonlyArray<Row>) => {
   return typeof loadId === "string" ? loadId : undefined;
 };
 
-const removeOrphans = (
-  storage: Storage,
-  table: string,
-  kept: ReadonlySet<string>,
-  minAgeMs: number,
-) =>
-  Effect.gen(function* () {
+const removeOrphans = Effect.fnUntraced(
+  function* (storage: Storage, table: string, minAgeMs: number) {
     const cutoff = (yield* Clock.currentTimeMillis) - minAgeMs;
     const prefix = `${table}/`;
     const [tableObjects, temporaryObjects] = yield* attemptPromise(() =>
       Promise.all([listAll(storage.list(prefix)), listAll(storage.list(TEMPORARY_PREFIX))]),
     );
+    const current = yield* loadState(storage, table);
+    const kept = new Set(current.files.map((file) => file.key));
     const orphans = [
       ...tableObjects.filter(
         (object) => !kept.has(object.key) && DATA_FILE.test(object.key.slice(prefix.length)),
@@ -125,7 +122,9 @@ const removeOrphans = (
       orphans.map((object) => object.key),
       "Could not remove an orphaned file",
     );
-  }).pipe(Effect.ignore({ log: "Warn", message: "Could not look for orphaned files" }));
+  },
+  Effect.ignore({ log: "Warn", message: "Could not look for orphaned files" }),
+);
 
 const transaction = (storage: Storage, options: FilesystemOptions): EffectTransaction => {
   const { format } = options;
@@ -242,7 +241,13 @@ const transaction = (storage: Storage, options: FilesystemOptions): EffectTransa
     yield* attemptPromise(async () => {
       await upload.part(bytes);
       await upload.complete();
-    });
+    }).pipe(
+      Effect.tapError(() =>
+        attemptPromise(() => upload.abort()).pipe(
+          Effect.ignore({ log: "Warn", message: "Could not abort an upload" }),
+        ),
+      ),
+    );
     const stored: StoredFile = { key, size: bytes.length };
 
     return stored;
@@ -305,24 +310,33 @@ const transaction = (storage: Storage, options: FilesystemOptions): EffectTransa
 
   const confirmWritten = Effect.fnUntraced(function* (
     table: string,
+    state: string,
     manifest: Manifest,
     error: DriverError,
   ) {
-    const ours = new Set(runKeys());
-    const created = manifest.files.filter((file) => ours.has(file.key)).map((file) => file.key);
     const stored = yield* loadState(storage, table).pipe(Effect.option);
 
-    if (created.length > 0 && stored._tag === "Some") {
-      const committed = new Set(stored.value.files.map((file) => file.key));
-
-      if (created.every((key) => committed.has(key))) {
-        return;
-      }
-
-      yield* removeFiles(storage, runKeys(), "Could not remove the files of a failed state write");
+    if (stored._tag === "None") {
+      return yield* error;
     }
 
-    return yield* error;
+    const ours = runKeys();
+    const committed = new Set(stored.value.files.map((file) => file.key));
+    const landed =
+      manifest.files.some((file) => ours.includes(file.key) && committed.has(file.key)) ||
+      (stored.value.state === state &&
+        stored.value.files.length === manifest.files.length &&
+        manifest.files.every((file) => committed.has(file.key)));
+
+    yield* removeFiles(
+      storage,
+      ours.filter((key) => !committed.has(key)),
+      "Could not remove the files of a failed state write",
+    );
+
+    if (!landed) {
+      return yield* error;
+    }
   });
 
   const writeManifest = Effect.fnUntraced(function* (
@@ -343,18 +357,13 @@ const transaction = (storage: Storage, options: FilesystemOptions): EffectTransa
               runKeys(),
               "Could not remove the files of a run that lost a state conflict",
             ).pipe(Effect.andThen(Effect.fail(error)))
-          : confirmWritten(table, manifest, error),
+          : confirmWritten(table, state, manifest, error),
       ),
     );
     yield* removeFiles(storage, manifest.obsolete, "Could not remove files that a commit replaced");
 
     if (options.orphanCleanup !== false) {
-      yield* removeOrphans(
-        storage,
-        table,
-        new Set(manifest.files.map((file) => file.key)),
-        options.orphanCleanup?.minAgeMs ?? DEFAULT_MIN_AGE_MS,
-      );
+      yield* removeOrphans(storage, table, options.orphanCleanup?.minAgeMs ?? DEFAULT_MIN_AGE_MS);
     }
   });
 
