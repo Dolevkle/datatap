@@ -770,6 +770,13 @@ describe("filesystem destination when a batch adds a column", () => {
 
 const huge = resource("ledger", { load: () => [{ id: 9_007_199_254_740_993n }] });
 
+const hugeAccount = (name: string) =>
+  resource("accounts", {
+    write: "merge",
+    primaryKey: "id",
+    load: () => [{ id: 9_007_199_254_740_993n, name }],
+  });
+
 describe("filesystem destination writing timestamps to JSON Lines", () => {
   it("spells each instant in UTC with six fraction digits and keeps a null", async () => {
     await datatap({ destination: filesystem({ storage: storage(), format: "jsonl" }) }).run(
@@ -789,6 +796,17 @@ describe("filesystem destination writing timestamps to JSON Lines", () => {
 });
 
 describe("filesystem destination merging JSON Lines", () => {
+  it("merges rows by an integer key above 2^53 exactly", async () => {
+    const tap = datatap({ destination: filesystem({ storage: storage(), format: "jsonl" }) });
+
+    await tap.run(hugeAccount("Lin"));
+    await tap.run(hugeAccount("Grace"));
+
+    expect(await readTable(storage(), "accounts", "jsonl")).toStrictEqual([
+      { id: Number(9_007_199_254_740_993n), name: "Grace" },
+    ]);
+  });
+
   it("merges rows whose numbers JSON spells with an exponent", async () => {
     const tap = datatap({ destination: filesystem({ storage: storage(), format: "jsonl" }) });
     const amounts = resource("amounts", {
