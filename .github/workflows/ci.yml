@@ -26,6 +26,7 @@ jobs:
       - run: vp check
       - run: vp run knip
       - run: vp run sherif
+      - run: vp run verify:formal
 
   test:
     name: Test (Node ${{ matrix.node }})

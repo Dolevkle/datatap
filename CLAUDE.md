@@ -29,6 +29,7 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 | Show which code changes the tests miss  | `vp run mutate --mutate <file>` (Stryker)         |
 | Run Stryker on all changed source files | `vp run mutate:diff`                              |
 | Run all end-to-end verify journeys      | `vp run verify:all`                               |
+| Run formal protocol model checks        | `vp run verify:formal`                            |
 | Dead code and unused dependencies       | `vp run knip`                                     |
 | Monorepo `package.json` consistency     | `vp run sherif`                                   |
 | Build packages (runs publint and attw)  | `vp run -r build`                                 |
@@ -50,7 +51,7 @@ CI runs steps 1 to 3, tests on Node 22, 24 and 26, a package build, and `vp run 
 Tests, lint and knip check the code. They do not show what an app developer sees, so a change to `packages/core`, a destination or `datatap/rest` also needs a real run through the `verify` skill (`.agents/skills/verify`). It runs real pipelines against a local fixture API and real SQLite, Postgres, DuckDB, filesystem and S3 destinations, kills or fails them mid-run, and dumps the stored rows, cursors and state:
 
 1. Read `.agents/skills/verify/SKILL.md` and the feature map in `.agents/skills/verify/features/`.
-2. Run `vp run verify:all` (or narrow with `-- --destination sqlite|duckdb|filesystem|postgres|s3` or `-- --no-docker`). Each journey checks its own end state and prints `PASS` or `FAIL` per check; the command exits non-zero on any `FAIL`.
+2. Run `vp run verify:all` (or narrow with `-- --destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|s3` or `-- --no-docker`). Each journey checks its own end state and prints `PASS` or `FAIL` per check; the command exits non-zero on any `FAIL`.
 3. Quote the run output and the `dump` output in your report or PR. A green test suite alone is not a proof.
 4. If no journey covers the changed behavior, add one to the feature map in the same change, then run it.
 
@@ -60,11 +61,13 @@ When you add or change a test, prefer a property test (see Rules), and prove it 
 
 ## Project skills
 
-Four required skills live in `.agents/skills`, which Codex and other agents read. Each one is symlinked into `.claude/skills` for Claude Code. `systematic-debugging` and `verification-before-completion` are copied from [obra/superpowers](https://github.com/obra/superpowers) at commit `22f0b46` (MIT, see `.agents/skills/LICENSE-superpowers`). To add a shared skill, put its folder in `.agents/skills/<name>` and run `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A Claude-only skill can go directly in `.claude/skills`.
+Six project skills live in `.agents/skills`, which Codex and other agents read. Each one is symlinked into `.claude/skills` for Claude Code. `systematic-debugging` and `verification-before-completion` are copied from [obra/superpowers](https://github.com/obra/superpowers) at commit `22f0b46` (MIT, see `.agents/skills/LICENSE-superpowers`). To add a shared skill, put its folder in `.agents/skills/<name>` and run `ln -s ../../.agents/skills/<name> .claude/skills/<name>`. A Claude-only skill can go directly in `.claude/skills`.
 
 - `verification-before-completion`: before claiming anything is done, fixed or passing, run the command that proves it and read the output. Here that means `vp check`, `vp test`, `vp run knip`, Stryker on the changed source files, and the `verify` journeys the change touches.
 - `verify`: drives datatap the way an app developer does, with real runs against a local fixture API and real SQLite, Postgres and DuckDB databases. Written for this repo, not copied from superpowers. See the definition of done for when it is required.
 - `mutation-testing`: proves that a test can fail. Stryker breaks a source file in many small ways and lists each change no Vitest test noticed. Written for this repo. Use it whenever you write, change, delete or audit tests.
+- `filesystem-commit-protocol`: formally verifies the filesystem destination's commit, conflict, replace, and crash-cleanup protocol with an explicit-state BFS model checker (`vp run verify:formal`). Use whenever changing `packages/filesystem/src/filesystem.ts`, `local-directory.ts`, `s3.ts`, or `storage.ts`.
+- `rest-token-cache-protocol`: formally verifies the OAuth2 single-flight token cache and 401 retry protocol with an explicit-state BFS model checker (`vp run verify:formal`). Use whenever changing `packages/rest/src/token-cache.ts` or token caching/401 retry in `packages/rest/src/client.ts`.
 - `systematic-debugging`: for any bug or failing test, find the root cause before changing code. In this repo the lint rules win over its supporting docs: run tests with `vp test`, and await real signals or use `TestClock` instead of polling with timeouts.
 
 ## Rules
