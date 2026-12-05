@@ -1,7 +1,7 @@
 import { datatap, memory, resource, RunError } from "@datatap/core";
 import type { Destination, MemoryDestination, Row, TableSchema } from "@datatap/core";
 
-import type { DifferentialScenario } from "./arbitraries.ts";
+import type { DifferentialScenario } from "./arbitraries.test-utils.ts";
 import { readDecodedState } from "./state.ts";
 import type { DecodedTableState } from "./state.ts";
 
