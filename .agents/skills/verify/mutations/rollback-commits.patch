@@ -1,7 +1,7 @@
 description: The engine commits instead of rolling back when a resource fails.
 --- a/packages/core/src/engine/client.ts
 +++ b/packages/core/src/engine/client.ts
-@@ -99,7 +99,7 @@
+@@ -141,7 +141,7 @@
              (open, exit) =>
                Exit.isSuccess(exit)
                  ? Effect.void

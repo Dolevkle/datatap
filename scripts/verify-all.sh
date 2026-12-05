@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
 
-ALL_DESTINATIONS="sqlite duckdb filesystem postgres s3"
-NO_DOCKER_DESTINATIONS="sqlite duckdb filesystem"
+ALL_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet postgres s3"
+NO_DOCKER_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet"
 
 usage() {
-  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|postgres|s3]... [--no-docker]" >&2
+  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|s3]... [--no-docker]" >&2
   exit 2
 }
 
@@ -20,7 +20,7 @@ while [ $# -gt 0 ]; do
     --destination)
       [ $# -ge 2 ] || usage
       case "$2" in
-        sqlite|duckdb|filesystem|postgres|s3)
+        sqlite|duckdb|filesystem|filesystem-parquet|postgres|s3)
           destinations="$destinations $2"
           ;;
         *)
@@ -101,7 +101,10 @@ run_destination() {
       "$scripts_dir/journeys.sh" --duckdb "$tmpdir/duckdb.duckdb" --evidence "$dest_evidence"
       ;;
     filesystem)
-      "$scripts_dir/journeys.sh" --filesystem "$tmpdir/filesystem" --evidence "$dest_evidence"
+      "$scripts_dir/journeys.sh" --filesystem "$tmpdir/filesystem" --format jsonl --evidence "$dest_evidence"
+      ;;
+    filesystem-parquet)
+      "$scripts_dir/journeys.sh" --filesystem "$tmpdir/filesystem-parquet" --format parquet --evidence "$dest_evidence"
       ;;
     postgres)
       if [ -z "$postgres_url" ]; then

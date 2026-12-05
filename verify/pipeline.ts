@@ -15,17 +15,18 @@ import {
 } from "./filesystem.ts";
 import { holdCommits } from "./hold-commits.ts";
 import { CLIENT_ID } from "./oauth.server.ts";
-import { integer, options, positionals } from "./options.ts";
+import { fileFormat, integer, options, positionals } from "./options.ts";
 import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
 import { serve } from "./server.ts";
 import { START } from "./shop.fixture.ts";
 import { snapshotDuckdb, snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
 
 const target = filesystemTarget(options);
+const format = fileFormat(options.format);
 
 const destination = () => {
   if (target !== undefined) {
-    return filesystemDestination(target);
+    return filesystemDestination(target, format);
   }
 
   if (options.sqlite !== undefined) {
@@ -47,7 +48,7 @@ const destination = () => {
   }
 
   console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint>",
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
   );
   return process.exit(2);
 };
@@ -223,7 +224,9 @@ const snapshot = async () => {
     return { destination: "duckdb" as const, snapshot: await snapshotDuckdb(options.duckdb) };
   }
 
-  console.error("Pass --sqlite <file>, --postgres <url> or --duckdb <file>");
+  console.error(
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
+  );
   return process.exit(2);
 };
 
@@ -236,7 +239,7 @@ const check = async (step: string | undefined) => {
 
   if (step === undefined || evidence === undefined) {
     console.error(
-      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE)",
+      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 URL --bucket NAME)",
     );
     process.exit(2);
   }
