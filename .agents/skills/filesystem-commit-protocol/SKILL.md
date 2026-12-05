@@ -1,6 +1,6 @@
 ---
 name: filesystem-commit-protocol
-description: Formally verify the filesystem destination commit, conflict, replace, and crash-cleanup protocol in packages/filesystem/src/filesystem.ts with a deterministic explicit-state BFS model checker. Use whenever changing packages/filesystem/src/filesystem.ts, local-directory.ts, s3.ts, or storage.ts around commit ordering, conditional state writes, StateConflict/StateLocked cleanup, partial upload completion cleanup, replace file deletion, or rollback, or when investigating dangling manifests, stray files, or concurrent writer races.
+description: Formally verify the filesystem destination commit, conflict, replace, merge rewrite, ambiguous-write recovery, orphan cleanup, and crash-cleanup protocol in packages/filesystem/src/filesystem.ts with a deterministic explicit-state BFS model checker. Use whenever changing packages/filesystem/src/filesystem.ts, local-directory.ts, s3.ts, or storage.ts around commit ordering, conditional state writes, StateConflict/StateLocked cleanup, partial upload completion cleanup, replace or merge file deletion, the re-read after an ambiguous state write, orphan cleanup, or rollback, or when investigating dangling manifests, stray files, or concurrent writer races.
 ---
 
 # Filesystem Commit Protocol Verification
@@ -40,7 +40,7 @@ node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs
 
 Expected output for the baseline model:
 
-- Exits `0`, prints `PASS [baseline] configs=30 states=244400 transitions=504010` (~0.5s).
+- Exits `0`, prints `PASS [baseline] configs=42 states=1572976 transitions=3349351` (~5s).
 
 To prove the checker still catches protocol regressions across all four invariants:
 
@@ -48,11 +48,15 @@ To prove the checker still catches protocol regressions across all four invarian
 node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs --verify-variants
 ```
 
-This runs `baseline` (must pass) plus seven broken protocol variants (each must fail on its predicted invariant with a shortest counterexample trace):
+This runs `baseline` (must pass) plus eleven broken protocol variants (each must fail on its predicted invariant with a shortest counterexample trace):
 
 | Variant | Injected break | Predicted violation |
 | --- | --- | --- |
-| `delete-on-ambiguous-write` | `commitState` deletes `newKeys` on any `storage.write` error instead of only `StateConflict` and `StateLocked` | `NoDanglingManifest` |
+| `delete-on-ambiguous-write` | `writeManifest` deletes `runKeys()` on any `storage.write` error without reading the state object again | `NoDanglingManifest` |
+| `recover-deletes-all-run-keys` | `confirmWritten` counts a write as landed only when the re-read state lists every new file, and otherwise deletes all `runKeys()` (the code before d296e17) | `NoDanglingManifest` |
+| `cleanup-keeps-own-manifest` | `removeOrphans` keeps only this run's own manifest instead of the state object read again after the listing (the code before d296e17) | `NoDanglingManifest` |
+| `cleanup-ignores-age` | `removeOrphans` deletes unlisted files of writers that are still running, as with a `minAgeMs` shorter than a run | `NoDanglingManifest` |
+| `skip-rewrite-abort` | `storeRewrite` does not abort the upload of a rewritten copy when `part` or `complete` fails | `NoStrayAfterCleanAbortOrConflict` |
 | `delete-old-before-state-write` | `replace` deletes `base.files` before `storage.write` succeeds | `NoDanglingManifest` |
 | `write-state-before-complete` | `commit` writes `_datatap/<table>.json` before `completeFiles()` makes uploads visible | `NoInvisibleManifest` |
 | `unconditional-state-write` | `commitState` omits the `ifVersion` CAS check on `storage.write` | `NoLostCommittedWrite` |
@@ -73,16 +77,19 @@ Each atomic transition in `scripts/model-check.mjs` corresponds directly to code
 
 | Model state / step | Code location | What it models |
 | --- | --- | --- |
-| `claim(table) -> loadState()` | `packages/filesystem/src/filesystem.ts:200-205`, `:52-83` | Reads `_datatap/<table>.json` version and `files` into `claimed`. |
-| `truncate(table)` | `packages/filesystem/src/filesystem.ts:207-210`, `packages/core/src/engine/load.ts:88-90` | Marks `entry.truncated = true` for `replace` when prior state exists. |
-| `insert() -> openFile` / `closeFile` | `packages/filesystem/src/filesystem.ts:119-155` | Creates staged uploads (`storage.upload(key)`), writes parts, and rotates files on Parquet schema widening (`closeFile`). Failures enter `ROLLBACK`. |
-| `writeState` / `extract error / SIGTERM` | `packages/filesystem/src/filesystem.ts:221-224`, `packages/core/src/engine/client.ts:134-150` | Records `written` and enters `commit()`, or fails before `commit()` so the engine calls `rollback()`. |
-| `commit() -> completeFiles() -> closeFile` | `packages/filesystem/src/filesystem.ts:162-164`, `:119-130` | Moves open file to `pendingFiles` and writes footer before completing uploads. |
-| `completeFiles() -> upload.complete(key)` | `packages/filesystem/src/filesystem.ts:165-168`, `:226-236`; `local-directory.ts:108-114`; `s3.ts:203-224` | Moves `key` from `staged` to `visible` and sets `completed = true`; models clean failure (not visible) and ambiguous failure (became visible before error). On error, `tapError` queues `completed` files for `removeFiles`. |
+| `claim(table) -> loadState()` | `filesystem.ts` `claim`; `state.ts` `loadState` | Reads `_datatap/<table>.json` version and `files` into `claimed`. |
+| `truncate(table)` | `filesystem.ts` `truncate`; `packages/core/src/engine/load.ts` | Marks `entry.truncated = true` for `replace` when prior state exists. |
+| `insert() -> openFile` / `closeFile` | `filesystem.ts` `openFile`, `closeFile`, `write` | Creates staged uploads (`storage.upload(key)`), writes parts, and rotates files on Parquet schema widening (`closeFile`). Failures enter `ROLLBACK`. |
+| `writeState` / `extract error / SIGTERM` | `filesystem.ts` `writeState`; `packages/core/src/engine/client.ts` | Records `written` and enters `commit()`, or fails before `commit()` so the engine calls `rollback()`. |
+| `commit() -> completeFiles() -> closeFile` | `filesystem.ts` `completeFiles`, `closeFile` | Moves open file to `pendingFiles` and writes footer before completing uploads. |
+| `completeFiles() -> upload.complete(key)` | `filesystem.ts` `completeFiles`, `commit`; `local-directory.ts` `upload`; `s3.ts` `upload` | Moves `key` from `staged` to `visible` and sets `completed = true`; models clean failure (not visible) and ambiguous failure (became visible before error). On error, `tapError` queues `completed` files for `removeFiles`. |
 | `storage.write()` lock acquire / `StateLocked` / lock release | `packages/filesystem/src/local-directory.ts:71-97` | Exclusive `.lock` creation (`open(lock, "wx")`), `StateLocked` on contention or stale lock after `SIGKILL`, and `rm(lock)` in `finally`. S3's lock-free conditional `PutObject` (`s3.ts:134-157`) is the subset where acquire, CAS, and release run consecutively. |
-| `storage.write(ifVersion)` CAS / `StateConflict` / `AmbiguousError` | `packages/filesystem/src/filesystem.ts:171-191`; `local-directory.ts:82-92`; `s3.ts:136-156` | Atomic conditional manifest update. `StateConflict` and `StateLocked` trigger `removeFiles(newKeys)`. Any other error (`AmbiguousError`) nondeterministically persists or does not persist the manifest and leaves `newKeys` untouched. |
-| `removeFiles(base.files)` on `replace` | `packages/filesystem/src/filesystem.ts:192-196`, `:85-91` | Deletes each obsolete file from `base.files` one by one after `storage.write` succeeds; each delete may succeed or fail (logged and ignored, continuing to remaining files). |
-| `rollback() -> upload.abort(key)` | `packages/filesystem/src/filesystem.ts:242-253`; `packages/core/src/engine/client.ts:141-149` | Aborts each uncompleted file (`completed === false`) one by one; each abort may succeed or fail (logged and ignored). |
+| `manifestOf() -> mergeFile()` (`MERGE`) | `filesystem.ts` `manifestOf`, `mergeFile`, `storeRewrite`; `merge.ts` `losers`, `rewrite` | For a `merge` run, each previous file is kept, rewritten into a new completed key (`<w>_r<n>`), or dropped; a rewritten or dropped file becomes obsolete. A read of a file that is gone or fails, or a failed rewrite upload (aborted), fails the commit, and `tapError` removes the completed files and rewrites. |
+| `storage.write(ifVersion)` CAS / `StateConflict` / `AmbiguousError` | `filesystem.ts` `writeManifest`; `local-directory.ts` `write`; `s3.ts` `write` | Atomic conditional manifest update. `StateConflict` and `StateLocked` trigger `removeFiles(runKeys())`. Any other error (`AmbiguousError`) nondeterministically persists or does not persist the manifest and moves to `RECOVER_READ`. |
+| `confirmWritten()` (`RECOVER_READ`) | `filesystem.ts` `confirmWritten` | A separate step, so the other writer can commit between the write and the re-read. A failed re-read keeps every file and fails. Otherwise the write counts as landed when the state lists one of `runKeys()`, or holds exactly the intended files (with the same engine state, chosen nondeterministically). Either way the run deletes the `runKeys()` the state does not list, then continues like a commit (landed) or fails. |
+| `removeOrphans()` (`CLEAN_LIST`, `CLEAN_REREAD`) | `filesystem.ts` `removeOrphans` | After each commit: list `<table>/` and `_datatap/tmp/`, keeping only keys older than `minAgeMs`; then read the state object again and delete the listed keys it does not list. A failed list or read skips the cleanup. |
+| `removeFiles(manifest.obsolete)` | `filesystem.ts` `writeManifest`, `removeFiles` | Deletes each obsolete file (`base.files` for `replace`, the rewritten or dropped files for `merge`) one by one after `storage.write` succeeds; each delete may succeed or fail (logged and ignored, continuing to remaining files). |
+| `rollback() -> upload.abort(key)` | `filesystem.ts` `rollback`; `packages/core/src/engine/client.ts` | Aborts each uncompleted file (`completed === false`) one by one; each abort may succeed or fail (logged and ignored). |
 | `SIGKILL` | Any non-terminal step after `INIT` | Immediately terminates the writer without running `tapError`, `removeFiles`, `finally`, or `rollback()`, leaving any staged upload, completed file, or `.lock` file in storage. |
 
 ## Bounds and assumptions
@@ -90,14 +97,17 @@ Each atomic transition in `scripts/model-check.mjs` corresponds directly to code
 **Verified bound:**
 
 - 1 table, 2 concurrent writers (`w1`, `w2`).
-- Each writer runs one of 5 workloads: `append(1f)`, `append(2f)`, `replace(0f)`, `replace(1f)`, or `replace(2f)` (2 files captures Parquet schema widening; 0 files captures empty `replace`).
+- Each writer runs one of 6 workloads: `append(1f)`, `append(2f)`, `replace(0f)`, `replace(1f)`, `replace(2f)`, or `merge(1f)` (2 files captures Parquet schema widening; 0 files captures empty `replace`; `merge` keeps, rewrites or drops each previous file).
 - 2 initial storage states: fresh table (`manifest = null`) and pre-existing committed state (`v0: [old0]`).
-- Up to symmetry of `(w1, w2)`, this covers all 30 initial configurations (244,400 reachable states, 504,010 transitions).
+- Up to symmetry of `(w1, w2)`, this covers all 42 initial configurations (1,572,976 reachable states, 3,349,351 transitions).
 
 **Assumptions and what is NOT covered:**
 
+- **Orphan age contract:** A key counts as older than `minAgeMs` only when the writer that created it has terminated (committed, aborted or killed). This is the documented contract that `minAgeMs` is longer than any run takes from completing its first file to committing, and longer than any pause between batches of a local run. The `cleanup-ignores-age` variant shows the invariant breaks without it.
+- **Merge reads:** A rewrite reads a previous file atomically; in-run duplicate keys in the run's own new files are not modeled (they only rewrite the run's own uncommitted file).
+
 - **Unique file keys:** Assumes `fileName` (`<table>/<loadId>-<random36^6>.<format>`) never collides across uploads.
-- **One table per transaction:** Matches `packages/core/src/engine/load.ts` (`loadResource`). Direct low-level `EffectTransaction` callers that insert into multiple tables inside one transaction, or skip `claim()` or `writeState()`, are not modeled. Note that `filesystem.ts:172` falls back to `loadState` when `claim()` was skipped; if that fallback read fails after `completeFiles()` succeeded, the completed files are not cleaned up.
+- **One table per transaction:** Matches `packages/core/src/engine/load.ts` (`loadResource`). Direct low-level `EffectTransaction` callers that insert into multiple tables inside one transaction, or skip `claim()` or `writeState()`, are not modeled. Note that `commit` in `filesystem.ts` falls back to `loadState` when `claim()` was skipped; that read runs inside the same `tapError` as `completeFiles()`, so a failed fallback read removes the completed files.
 - **Monotonic versions vs content-hash ABA:** The model assigns strictly increasing manifest versions (`v0 -> v1 -> v2`). Both `localDirectory` (SHA-256 of JSON body) and S3 (`ETag` for single-part `PutObject`) use content hashes. Because new file keys are unique, any manifest with non-empty `files` can never hash-collide with an earlier version after changing; only an identical empty-`files` payload with identical engine `state` could produce the same hash, where `base.files` is empty so no files are lost or deleted.
 - **Single-key backend atomicity:** Assumes POSIX atomic `rename` + `O_EXCL` lock creation in `localDirectory`, and S3 conditional `PutObject` (`IfMatch` / `IfNoneMatch`) atomicity. Network filesystems without atomic `O_EXCL` or S3-compatible stores that ignore conditional headers violate these assumptions.
 - **Out of scope:** 3+ concurrent writers, Parquet/JSONL row encoding and schema evolution, `InvalidStateObject` JSON decoding, and S3 multipart part-size buffering (covered by Vitest unit/property tests and the `verify` skill).
@@ -106,7 +116,7 @@ Each atomic transition in `scripts/model-check.mjs` corresponds directly to code
 
 1. **Check whether your change touches covered files (committed or uncommitted):**
    ```sh
-   git diff e2a80355447195abd4cf2ea4f40d928ebd37764d -- \
+   git diff 1e2941f84ffc904d65c5e9ed0aeed2a7cce72620 -- \
      packages/filesystem/src/filesystem.ts \
      packages/filesystem/src/local-directory.ts \
      packages/filesystem/src/s3.ts \
@@ -126,9 +136,10 @@ Each atomic transition in `scripts/model-check.mjs` corresponds directly to code
 
 ## Coverage record
 
-- **Sync commit:** `e2a80355447195abd4cf2ea4f40d928ebd37764d`
+- **Sync commit:** `1e2941f84ffc904d65c5e9ed0aeed2a7cce72620`
 - **Covered files and functions:**
-  - `packages/filesystem/src/filesystem.ts`: `loadState` (`:52-83`), `removeFiles` (`:85-91`), `closeFile` (`:119-130`), `openFile` (`:132-138`), `insert` (`:140-155`), `completeFiles` (`:162-169`), `commitState` (`:171-197`), `claim` (`:200-205`), `truncate` (`:207-210`), `writeState` (`:221-224`), `commit` (`:225-241`), `rollback` (`:242-253`).
-  - `packages/filesystem/src/local-directory.ts`: `write` (`:71-97`), `upload` (`:99-120`), `read` (`:123-127`), `delete` (`:130`).
-  - `packages/filesystem/src/s3.ts`: `read` (`:115-132`), `write` (`:134-157`), `upload` (`:159-233`), `delete` (`:239-241`).
-  - `packages/filesystem/src/storage.ts`: `Storage`, `Upload`, `WriteCondition` (`:8-24`).
+  - `packages/filesystem/src/filesystem.ts`: `removeFiles`, `removeOrphans`, `conflictIfChanged`, `closeFile`, `openFile`, `write`, `upsert`, `completeFiles`, `storeRewrite`, `mergeFile`, `manifestOf`, `confirmWritten`, `writeManifest`, `claim`, `truncate`, `writeState`, `commit`, `rollback`.
+  - `packages/filesystem/src/state.ts`: `loadState`, `isConflict`.
+  - `packages/filesystem/src/local-directory.ts`: `write`, `upload`, `read`, `delete`, `list`.
+  - `packages/filesystem/src/s3.ts`: `read`, `write`, `upload`, `delete`, `list`.
+  - `packages/filesystem/src/storage.ts`: `Storage`, `Upload`, `WriteCondition`, `ListedObject`.
