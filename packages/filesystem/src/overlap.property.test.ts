@@ -109,3 +109,169 @@ describe.each(BACKENDS)("overlapping runs on $name", (backend) => {
     { arbitrary: { runs: backend.runs }, timeout: 120_000 },
   );
 });
+
+const Interleaving = Schema.Struct({
+  write: Schema.Literals(["append", "replace", "merge"]),
+  point: Schema.Literals(["before-write", "after-write", "ambiguous-write", "lost-write"]),
+  seed: Schema.Array(Item),
+  first: Schema.NonEmptyArray(Item),
+  other: Schema.NonEmptyArray(Item),
+});
+
+type Interleaving = typeof Interleaving.Type;
+
+const applied = (
+  write: Interleaving["write"],
+  rows: ReadonlyArray<Item>,
+  batch: ReadonlyArray<Item>,
+) => {
+  switch (write) {
+    case "append":
+      return [...rows, ...batch];
+    case "replace":
+      return [...batch];
+    case "merge":
+      return lastPerId([...rows, ...batch]);
+  }
+};
+
+const interleaved = (
+  inner: Storage,
+  point: Interleaving["point"],
+  other: () => Promise<void>,
+): Storage => {
+  let pending = true;
+  const once = async () => {
+    if (pending) {
+      pending = false;
+      await other();
+    }
+  };
+
+  switch (point) {
+    case "before-write":
+      return {
+        ...inner,
+        write: async (key, body, condition) => {
+          await once();
+          await inner.write(key, body, condition);
+        },
+      };
+    case "after-write":
+      return {
+        ...inner,
+        async *list(prefix) {
+          await once();
+          yield* inner.list(prefix);
+        },
+      };
+    case "ambiguous-write":
+      return {
+        ...inner,
+        write: async (key, body, condition) => {
+          await inner.write(key, body, condition);
+          await once();
+          throw new Error("connection reset after the state was written");
+        },
+      };
+    case "lost-write":
+      return {
+        ...inner,
+        write: async () => {
+          await once();
+          throw new Error("connection reset before the state was written");
+        },
+      };
+  }
+};
+
+const idsOf = (rows: ReadonlyArray<Item>) => new Set(rows.map((row) => row.id));
+
+const untouchedBy = (kept: ReadonlySet<number>, other: ReadonlySet<number>) =>
+  kept.size > 0 && [...kept].every((id) => !other.has(id));
+
+const firstFileSurvives = ({ write, seed, first, other }: Interleaving) => {
+  if (write !== "merge") {
+    return write === "append";
+  }
+
+  const firstIds = idsOf(first);
+  const otherIds = idsOf(other);
+  const seedIds = idsOf(seed);
+  const rewrittenSeed = new Set([...seedIds].filter((id) => !firstIds.has(id)));
+
+  return (
+    untouchedBy(firstIds, otherIds) ||
+    (rewrittenSeed.size < seedIds.size && untouchedBy(rewrittenSeed, otherIds))
+  );
+};
+
+const reportedFirst = (scenario: Interleaving) => {
+  switch (scenario.point) {
+    case "before-write":
+      return "transient";
+    case "after-write":
+      return "committed";
+    case "lost-write":
+      return "unknown";
+    case "ambiguous-write":
+      return firstFileSurvives(scenario) ? "committed" : "unknown";
+  }
+};
+
+const expectedInterleaving = (scenario: Interleaving) => {
+  const { write, point, seed, first, other } = scenario;
+  const firstCommits = point === "after-write" || point === "ambiguous-write";
+  const base = firstCommits ? applied(write, seed, first) : seed;
+
+  return {
+    first: reportedFirst(scenario),
+    second: "committed",
+    rows: sorted(applied(write, base, other).map(({ id, value }) => ({ id, value }))),
+  };
+};
+
+const cleaningTap = (target: Storage) =>
+  datatap({
+    destination: filesystem({ storage: target, format: "jsonl", orphanCleanup: { minAgeMs: 0 } }),
+  });
+
+const runInterleaving = async (storage: Storage, scenario: Interleaving) => {
+  const load = (rows: ReadonlyArray<Item>) =>
+    items(scenario.write, () => rows.map((row) => ({ ...row })));
+  await cleaningTap(storage).run(load(scenario.seed));
+
+  let second = "not run";
+  const first = await outcome(
+    cleaningTap(
+      interleaved(storage, scenario.point, async () => {
+        second = await outcome(cleaningTap(storage).run(load(scenario.other)));
+      }),
+    ).run(load(scenario.first)),
+  );
+
+  return {
+    first: first.split(":")[0],
+    second,
+    rows: sorted(await readTable(storage, "items", "jsonl")),
+    files: (await listAll(storage.list("items/"))).map((object) => object.key).toSorted(),
+    manifest: (await manifestOf(storage, "items"))?.files.toSorted() ?? [],
+  };
+};
+
+describe.each(BACKENDS)("a run that commits inside another run's commit on $name", (backend) => {
+  it.effect.prop(
+    "keeps every file the final state lists, and only those, with each run's rows",
+    [Interleaving],
+    ([scenario]) =>
+      Effect.gen(function* () {
+        const storage = yield* backend.open;
+        const { manifest, ...stored } = yield* Effect.promise(() =>
+          runInterleaving(storage, scenario),
+        );
+
+        expect(stored).toStrictEqual({ ...expectedInterleaving(scenario), files: manifest });
+      }).pipe(Effect.scoped),
+    { arbitrary: { runs: backend.runs }, timeout: 120_000 },
+  );
+});
