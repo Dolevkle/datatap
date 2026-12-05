@@ -20,17 +20,19 @@ An open-source TypeScript library for pulling data from any source (APIs, databa
 
 ## Commands
 
-| Task                                   | Command                                           |
-| -------------------------------------- | ------------------------------------------------- |
-| Install                                | `vp install`                                      |
-| Format, lint and type check            | `vp check` (`vp check --fix` to autofix)          |
-| Test                                   | `vp test` (`vp test --coverage` for the 80% gate) |
-| Test only what changed since last run  | `vp test --since-last-run`                        |
-| Show which code changes the tests miss | `vp run mutate --mutate <file>` (Stryker)         |
-| Dead code and unused dependencies      | `vp run knip`                                     |
-| Monorepo `package.json` consistency    | `vp run sherif`                                   |
-| Build packages (runs publint and attw) | `vp run -r build`                                 |
-| Record a user-facing change            | `vp run changeset`                                |
+| Task                                    | Command                                           |
+| --------------------------------------- | ------------------------------------------------- |
+| Install                                 | `vp install`                                      |
+| Format, lint and type check             | `vp check` (`vp check --fix` to autofix)          |
+| Test                                    | `vp test` (`vp test --coverage` for the 80% gate) |
+| Test only what changed since last run   | `vp test --since-last-run`                        |
+| Show which code changes the tests miss  | `vp run mutate --mutate <file>` (Stryker)         |
+| Run Stryker on all changed source files | `vp run mutate:diff`                              |
+| Run all end-to-end verify journeys      | `vp run verify:all`                               |
+| Dead code and unused dependencies       | `vp run knip`                                     |
+| Monorepo `package.json` consistency     | `vp run sherif`                                   |
+| Build packages (runs publint and attw)  | `vp run -r build`                                 |
+| Record a user-facing change             | `vp run changeset`                                |
 
 ## Definition of done
 
@@ -41,24 +43,14 @@ Run all of these and make them pass before saying a change is finished:
 1. `vp check`
 2. `vp test`. The full run is required here: `--since-last-run` is for the inner loop, not for sign-off.
 3. `vp run knip`
-4. Stryker on every source file the change touches, with the whole suite (no `STRYKER_TESTS`). The Postgres tests need one shared database, and the filesystem tests one shared S3 endpoint:
+4. `vp run mutate:diff` to run Stryker across every modified or untracked source file under `packages/*/src` against `origin/main` with the whole suite (no `STRYKER_TESTS`). It starts temporary Postgres and Floci containers automatically when needed and exits 0 if no source files changed. Read every `[Survived]` and `[NoCoverage]` mutant, close each one a caller could notice, and quote the score table in your report or PR. Skip this step when the change touches no file under `packages/*/src` other than tests, and say so.
 
-   ```sh
-   export DATATAP_TEST_DATABASE_URL="$(.agents/skills/verify/scripts/postgres.sh up)"
-   export DATATAP_TEST_S3_ENDPOINT="$(.agents/skills/verify/scripts/floci.sh up)"
-   vp run mutate --mutate "$(git diff --name-only origin/main -- 'packages/*/src/*.ts' ':!*.test.ts' ':!*.test-utils.ts' ':!*.fixture.ts' | paste -sd, -)"
-   .agents/skills/verify/scripts/postgres.sh down
-   .agents/skills/verify/scripts/floci.sh down
-   ```
+CI runs steps 1 to 3, tests on Node 22, 24 and 26, a package build, and `vp run verify:all`. It does not run Stryker, so step 4 happens only here.
 
-   The `git diff` lists committed and uncommitted changes against `origin/main`, but not untracked files, so `git add` a new source file first. Read every `[Survived]` and `[NoCoverage]` mutant. Close each one a caller could notice, and quote the score table in your report or PR. Skip this step when the change touches no file under `packages/*/src` other than tests, and say so.
-
-CI runs steps 1 to 3, plus tests on Node 22, 24 and 26 and a package build. It does not run Stryker, so step 4 happens only here.
-
-Tests, lint and knip check the code. They do not show what an app developer sees, so a change to `packages/core`, a destination or `datatap/rest` also needs a real run through the `verify` skill (`.agents/skills/verify`). It runs real pipelines against a local fixture API and real SQLite, Postgres and DuckDB databases, kills or fails them mid-run, and dumps the stored rows, cursors and state:
+Tests, lint and knip check the code. They do not show what an app developer sees, so a change to `packages/core`, a destination or `datatap/rest` also needs a real run through the `verify` skill (`.agents/skills/verify`). It runs real pipelines against a local fixture API and real SQLite, Postgres, DuckDB, filesystem and S3 destinations, kills or fails them mid-run, and dumps the stored rows, cursors and state:
 
 1. Read `.agents/skills/verify/SKILL.md` and the feature map in `.agents/skills/verify/features/`.
-2. Run every journey the change touches, or all of them with `.agents/skills/verify/scripts/journeys.sh --sqlite <new file>` and, when the change touches the engine or a destination, `--postgres "$(.agents/skills/verify/scripts/postgres.sh up)"` and `--duckdb <new file>`. Each journey checks its own end state and prints `PASS` or `FAIL` per check; the script exits non-zero on any `FAIL`.
+2. Run `vp run verify:all` (or narrow with `-- --destination sqlite|duckdb|filesystem|postgres|s3` or `-- --no-docker`). Each journey checks its own end state and prints `PASS` or `FAIL` per check; the command exits non-zero on any `FAIL`.
 3. Quote the run output and the `dump` output in your report or PR. A green test suite alone is not a proof.
 4. If no journey covers the changed behavior, add one to the feature map in the same change, then run it.
 
