@@ -15,17 +15,18 @@ import {
 } from "./filesystem.ts";
 import { holdCommits } from "./hold-commits.ts";
 import { CLIENT_ID } from "./oauth.server.ts";
-import { integer, options, positionals } from "./options.ts";
+import { fileFormat, integer, options, positionals } from "./options.ts";
 import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
 import { serve } from "./server.ts";
 import { START } from "./shop.fixture.ts";
 import { snapshotDuckdb, snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
 
 const target = filesystemTarget(options);
+const format = fileFormat(options.format);
 
 const destination = () => {
   if (target !== undefined) {
-    return filesystemDestination(target);
+    return filesystemDestination(target, format);
   }
 
   if (options.sqlite !== undefined) {

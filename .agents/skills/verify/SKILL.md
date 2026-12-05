@@ -22,7 +22,7 @@ Paths below are relative to the repo root. Run everything from the repo root.
 | `.agents/skills/verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
 | `.agents/skills/verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
 | `.agents/skills/verify/scripts/floci.sh`     | Starts, prints the URL of and removes a disposable `floci/floci:2.6.0` S3 emulator named `datatap-verify-floci` on a random localhost port.                                                                                                   |
-| `verify/filesystem.ts`, `verify/filesystem.checks.ts` | The files destination: `--filesystem DIR` (`localDirectory`) or `--s3 URL --bucket NAME` (`s3()` on Floci, or on real S3 with `--s3 aws`), both JSON Lines. The snapshot reads each table's state object (`_datatap/<table>.json`) and the files its manifest lists, and lists every data file that no manifest lists (`strays`). |
+| `verify/filesystem.ts`, `verify/filesystem.checks.ts` | The files destination: `--filesystem DIR` (`localDirectory`) or `--s3 URL --bucket NAME` (`s3()` on Floci, or on real S3 with `--s3 aws`), with `--format jsonl|parquet` (default `jsonl`). The snapshot reads each table's state object (`_datatap/<table>.json`) and decodes each file its manifest lists as JSON Lines or Parquet based on file extension, and lists every data file that no manifest lists (`strays`). |
 
 The harness builds two resources from one `rest()` source:
 
@@ -72,6 +72,7 @@ All journeys, one command per destination:
 .agents/skills/verify/scripts/journeys.sh --postgres "$(.agents/skills/verify/scripts/postgres.sh url)"
 .agents/skills/verify/scripts/journeys.sh --duckdb "$SCRATCH/verify/verify.duckdb"
 .agents/skills/verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files"
+.agents/skills/verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files-parquet" --format parquet
 .agents/skills/verify/scripts/journeys.sh --s3 "$(.agents/skills/verify/scripts/floci.sh up)"
 AWS_PROFILE=<profile> .agents/skills/verify/scripts/journeys.sh --s3 aws   # real S3: default credential chain and region
 ```
@@ -82,7 +83,7 @@ The files destinations run `crash`, `incremental`, `failure`, `schema`, `overlap
 
 DuckDB lets one process open a database file for writing, and takes a per-table in-process lock with no timeout, so `--duckdb` runs `crash`, `incremental`, `failure`, `schema`, `overlap-locked`, `cancel`, `cancel-lock`, `destination-failure`, `dependent`, `dependent-drop`, `dependent-concurrent` and `search`, and prints `skipped` with a reason for `overlap-subset`, `overlap-concurrent` (both start a second process on one file) and `cancel-commit` (a DuckDB `COMMIT` never waits). Its overlap between runs of one table lives in one process, so `overlap-locked` and `cancel-lock` start the holder run inside the waiting run's process with `run --hold-api <url>`. `destination-failure` runs the opposite case: a second process on a held file fails at connect.
 
-Options: `--journey NAME` (repeatable; default all), `--evidence DIR` (default `.verify-evidence/journeys-<timestamp>/`). With `--sqlite` or `--duckdb`, each journey gets its own file next to the one you name (`verify-crash.db`, `verify-incremental.db`, ... for SQLite, `verify-crash.duckdb`, ... for DuckDB), and the script refuses a path that already exists.
+Options: `--format jsonl|parquet` (default `jsonl`, forwarded to `run` for `--filesystem` and `--s3`), `--journey NAME` (repeatable; default all), `--evidence DIR` (default `.verify-evidence/journeys-<timestamp>/`). With `--sqlite` or `--duckdb`, each journey gets its own file next to the one you name (`verify-crash.db`, `verify-incremental.db`, ... for SQLite, `verify-crash.duckdb`, ... for DuckDB), and the script refuses a path that already exists.
 
 | Journey              | Steps                  | What it drives                                                                                                                         |
 | -------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -120,7 +121,7 @@ node verify/pipeline.ts serve [--port 0] [--orders 250] [--page-size 25] [--hang
 # prints: listening http://127.0.0.1:<port>; then one line per request: served|hanging|failing /orders page=N since=...
 # (POST /orders/search logs served|rejected|unauthorized POST /orders/search ...; /oauth/token logs issued tok-N, refused token ... or hanging token)
 # GET /release answers every hanging request and stops hanging.
-node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME] | --duckdb FILE) [--hold-api <url>] [--batch-size 50] [--full-refresh] [--only RESOURCE] [--notes [--drop-customer N] [--concurrency N]] [--search] [--oauth2 [--client-secret S]]
+node verify/pipeline.ts run --api <url> (--sqlite FILE [--busy-timeout-ms N] | --postgres URL [--schema NAME] | --duckdb FILE | --filesystem DIR [--format jsonl|parquet] | --s3 URL --bucket NAME [--format jsonl|parquet]) [--hold-api <url>] [--batch-size 50] [--full-refresh] [--only RESOURCE] [--notes [--drop-customer N] [--concurrency N]] [--search] [--oauth2 [--client-secret S]]
 # prints: progress {...} per event, then result {...} or run-error {...} with message, kind, retryable and hint (exit code 1)
 # SIGTERM prints cancel-requested and aborts the run's signal, as an app would; SIGKILL is a crash
 # --hold-api starts a second, full run against that API and the same destination in the same process, once it has written its first orders batch; its lines carry a holder- prefix (holder-progress, holder-result, holder-run-error, holder-exit-status) and SIGTERM aborts only the main run. DuckDB overlap needs it, because one process owns the file.
@@ -150,9 +151,11 @@ The [feature map](features/README.md) lists every journey and the end state that
 .agents/skills/verify/scripts/mutate.sh --out "$SCRATCH/verify-trust" [--postgres URL] [--mutation NAME]...
 ```
 
-Pass `--destination filesystem` or `--destination duckdb` (repeatable, with `sqlite` and `postgres`) to run a `filesystem-*` or `duckdb-*` patch against those journeys; by default only SQLite (and Postgres with `--postgres`) run. A patch in the shared SQL kit (`sql-*`) needs all three destinations to prove it hits each. It copies the repo (without `.git` and with `node_modules` linked) to a temporary directory, runs `journeys.sh` on the unmutated copy first and stops if that fails, then for each `mutations/<name>.patch` applies the patch with `git apply -p1`, runs `journeys.sh` on SQLite (and Postgres with `--postgres`), restores the copy's `packages/` from the repo and checks it matches again. Only `packages/` is restored, so a mutation patch must touch only files under `packages/`. It writes `matrix.json` (mutation, description, `file:line`, CAUGHT or MISSED, the first FAIL line per destination: sqlite, postgres, duckdb, filesystem), `runs/<mutation>.log`, and `baseline.log`, a final unmutated run. Your working tree is never patched. A patch that no longer applies is reported `STALE`: regenerate it against the current source.
+`mutations/` keeps only cross-process, real-database, crash, lock, and signal patches that single-process unit tests and Stryker cannot observe (transaction durability, process-level lock contention, lock-wait interruption, connection drops, and filesystem lock cleanup). Single-process logic belongs in Vitest property/unit tests guarded by Stryker (`vp run mutate`).
 
-When you change a check, rerun `mutate.sh`. When you fix a bug the journeys did not catch, add a journey step that fails without the fix, and add the bug as a patch in `mutations/`.
+Pass `--destination filesystem` or `--destination duckdb` (repeatable, with `sqlite` and `postgres`) to run a `filesystem-*` or `duckdb-*` patch against those journeys; by default only SQLite (and Postgres with `--postgres`) run. It copies the repo (without `.git` and with `node_modules` linked) to a temporary directory, runs `journeys.sh` on the unmutated copy first and stops if that fails, then for each `mutations/<name>.patch` applies the patch with `git apply -p1`, runs `journeys.sh` on SQLite (and Postgres with `--postgres`), restores the copy's `packages/` from the repo and checks it matches again. Only `packages/` is restored, so a mutation patch must touch only files under `packages/`. It writes `matrix.json` (mutation, description, `file:line`, CAUGHT or MISSED, the first FAIL line per destination: sqlite, postgres, duckdb, filesystem), `runs/<mutation>.log`, and `baseline.log`, a final unmutated run. Your working tree is never patched. A patch that no longer applies is reported `STALE`: regenerate it against the current source.
+
+When you change a check, rerun `mutate.sh`. When you fix a cross-process, crash, lock, or real-database bug that unit tests cannot observe and the journeys did not catch, add a journey step that fails without the fix, and add the bug as a patch in `mutations/`.
 
 ## Evidence
 

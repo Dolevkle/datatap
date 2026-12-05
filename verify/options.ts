@@ -1,3 +1,4 @@
+import type { FileFormat } from "datatap/filesystem";
 import { parseArgs } from "node:util";
 
 import { CLIENT_SECRET } from "./oauth.server.ts";
@@ -30,6 +31,7 @@ export const { positionals, values: options } = parseArgs({
     postgres: { type: "string" },
     duckdb: { type: "string" },
     filesystem: { type: "string" },
+    format: { type: "string", default: "jsonl" },
     s3: { type: "string" },
     bucket: { type: "string" },
     schema: { type: "string", default: "verify" },
@@ -49,4 +51,13 @@ export const integer = (name: string, value: string | undefined) => {
   }
 
   return parsed;
+};
+
+export const fileFormat = (value: string | undefined): FileFormat => {
+  if (value === "jsonl" || value === "parquet") {
+    return value;
+  }
+
+  console.error(`--format must be "jsonl" or "parquet", got ${String(value)}`);
+  return process.exit(2);
 };
