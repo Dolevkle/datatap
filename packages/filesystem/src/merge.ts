@@ -65,7 +65,7 @@ export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
   const columns = table.columns.filter((column) => column.primaryKey);
   const names = new Set(columns.map((column) => column.name));
   const latest = new Map<string, Occurrence>();
-  const values = columns.map(() => new Set<StoredValue>());
+  const seen = columns.map((column) => ({ column, values: new Set<StoredValue>() }));
   const lost = new Map<string, Set<number>>();
 
   const lostIn = (file: string) => {
@@ -87,9 +87,7 @@ export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
   const parquetLosers = async (file: AsyncBuffer) => {
     const metadata = await parquetMetadataAsync(file, { parsers });
     const filter: ParquetQueryFilter = {
-      $and: columns.map((column, position) => ({
-        [column.name]: { $in: [...(values[position] ?? [])] },
-      })),
+      $and: seen.map(({ column, values }) => ({ [column.name]: { $in: [...values] } })),
     };
     const matches = await parquetQuery({
       file,
@@ -154,8 +152,12 @@ export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
   return {
     add: (file: string, firstRow: number, rows: ReadonlyArray<Row>) => {
       rows.forEach((row, offset) => {
-        const parts = columns.map((column) => parquetValue(table, column, row[column.name]));
-        parts.forEach((part, position) => values[position]?.add(part));
+        const parts = seen.map(({ column, values }) => {
+          const part = parquetValue(table, column, row[column.name]);
+          values.add(part);
+
+          return part;
+        });
         const key = parts.map(keyPart).join(",");
         const previous = latest.get(key);
 

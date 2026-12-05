@@ -153,6 +153,9 @@ const plansResource = (rows: ReadonlyArray<object>) =>
 const accountsResource = (rows: ReadonlyArray<object>) =>
   resource("accounts", { write: "merge", primaryKey: ["region", "id"], load: () => rows });
 
+const eventsResource = (rows: ReadonlyArray<object>) =>
+  resource("events", { write: "merge", primaryKey: "at", load: () => rows });
+
 const itemsResource = (id: number) =>
   resource("items", { write: "merge", primaryKey: "id", load: () => [{ id }] });
 
@@ -470,6 +473,21 @@ describe.each(FORMATS)("filesystem destination writing %s", (format) => {
     });
   });
 
+  it("drops every older file of a merge table on a full refresh", async () => {
+    await datatap({ destination: destination() }).run(itemsResource(1));
+    await datatap({ destination: destination() }).run(itemsResource(2));
+
+    await datatap({ destination: destination() }).run(itemsResource(3), { fullRefresh: true });
+
+    expect({
+      rows: await readTable(storage(), "items", format),
+      onDisk: filesOnDisk("items"),
+    }).toStrictEqual({
+      rows: [{ id: 3 }],
+      onDisk: (await manifestOf(storage(), "items"))?.files ?? [],
+    });
+  });
+
   it("fails with the read error when an older file cannot be read and no other run committed", async () => {
     await datatap({ destination: destination() }).run(itemsResource(1));
     const unreadable: Storage = {
@@ -634,6 +652,24 @@ describe("filesystem destination when a batch adds a column", () => {
 
 const huge = resource("ledger", { load: () => [{ id: 9_007_199_254_740_993n }] });
 
+describe("filesystem destination writing timestamps to JSON Lines", () => {
+  it("spells each instant in UTC with six fraction digits and keeps a null", async () => {
+    await datatap({ destination: filesystem({ storage: storage(), format: "jsonl" }) }).run(
+      resource("events", {
+        load: () => [
+          { id: 1, at: "2026-01-02T05:04:05.5+02:00" },
+          { id: 2, at: null },
+        ],
+      }),
+    );
+
+    expect(await readTable(storage(), "events", "jsonl")).toStrictEqual([
+      { id: 1, at: "2026-01-02T03:04:05.500000Z" },
+      { id: 2, at: null },
+    ]);
+  });
+});
+
 describe("filesystem destination with integers above 2^53", () => {
   it("writes them as exact JSON numbers in JSON Lines", async () => {
     await datatap({
@@ -686,6 +722,27 @@ describe("filesystem destination writing parquet", () => {
       at: { type: "TIMESTAMP", isAdjustedToUTC: true, unit: "MICROS" },
       rows: [{ at: new Date("2026-01-02T01:04:05.123Z"), tags: ["infra"] }],
     });
+  });
+
+  it("merges by a timestamp key whatever offset spells the instant", async () => {
+    const tap = datatap({ destination: filesystem({ storage: storage(), format: "parquet" }) });
+    await tap.run(
+      eventsResource([
+        { at: "2026-01-01T00:00:00Z", version: 1 },
+        { at: "2026-01-02T00:00:00Z", version: 1 },
+      ]),
+    );
+
+    await tap.run(eventsResource([{ at: "2026-01-01T02:00:00+02:00", version: 2 }]));
+
+    expect(
+      (await readTable(storage(), "events", "parquet")).toSorted(
+        (left, right) => Number(left["version"]) - Number(right["version"]),
+      ),
+    ).toStrictEqual([
+      { at: "2026-01-02T00:00:00.000Z", version: 1 },
+      { at: "2026-01-01T00:00:00.000Z", version: 2 },
+    ]);
   });
 
   it("rejects a value that does not fit its column as a data error", async () => {

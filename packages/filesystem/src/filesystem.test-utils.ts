@@ -58,7 +58,12 @@ const readRows = async (storage: Storage, key: string, format: FileFormat) => {
 
   const buffer = new ArrayBuffer(stored.body.length);
   new Uint8Array(buffer).set(stored.body);
-  const rows = await parquetReadObjects({ file: buffer });
+  const rows = await parquetReadObjects({
+    file: buffer,
+    parsers: {
+      timestampFromMicroseconds: (micros) => new Date(Number(micros / 1000n)).toISOString(),
+    },
+  });
 
   return rows.map((row) => Schema.decodeSync(StoredRow)(row));
 };
