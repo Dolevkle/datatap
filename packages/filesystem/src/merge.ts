@@ -2,6 +2,10 @@ import type { ColumnSchema, Row, TableSchema } from "@datatap/core";
 import { Predicate, Schema } from "effect";
 import { parquetMetadataAsync, parquetQuery, parquetReadObjects, rowIndex } from "hyparquet";
 import type { AsyncBuffer, ParquetQueryFilter } from "hyparquet";
+import { ByteWriter, ParquetWriter } from "hyparquet-writer";
+
+import { parquetValue } from "./encoding.ts";
+import type { Storage } from "./storage.ts";
 
 type StoredValue = Schema.Json | bigint;
 
@@ -9,10 +13,6 @@ const decodeJson = Schema.decodeUnknownSync(Schema.Json);
 
 const parsedValue = (value: unknown): StoredValue =>
   Predicate.isBigInt(value) ? value : decodeJson(value ?? null);
-import { ByteWriter, ParquetWriter } from "hyparquet-writer";
-
-import { parquetValue } from "./encoding.ts";
-import type { Storage } from "./storage.ts";
 
 interface Occurrence {
   readonly file: string;
@@ -33,13 +33,8 @@ const text = new TextEncoder();
 
 const asyncBuffer = (storage: Storage, file: StoredFile): AsyncBuffer => ({
   byteLength: file.size,
-  slice: async (start, end = file.size) => {
-    const bytes = await storage.readRange(file.key, start, end);
-    const copy = new Uint8Array(bytes.length);
-    copy.set(bytes);
-
-    return copy.buffer;
-  },
+  slice: async (start, end = file.size) =>
+    (await storage.readRange(file.key, start, end)).slice().buffer,
 });
 
 const exactIntegers = (
@@ -48,6 +43,14 @@ const exactIntegers = (
   context?: { readonly source?: string },
 ): StoredValue =>
   Number.isInteger(value) && context?.source !== undefined ? BigInt(context.source) : value;
+
+const storedValue = (value: unknown): Row[string] =>
+  Predicate.isString(value) ||
+  Predicate.isNumber(value) ||
+  Predicate.isBigInt(value) ||
+  Predicate.isBoolean(value)
+    ? value
+    : null;
 
 const jsonLines = (body: Uint8Array) =>
   new TextDecoder()
@@ -179,13 +182,5 @@ export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
         : rewriteJsonLines(await storage.readRange(file.key, 0, file.size), losers),
   };
 };
-
-const storedValue = (value: unknown): Row[string] =>
-  Predicate.isString(value) ||
-  Predicate.isNumber(value) ||
-  Predicate.isBigInt(value) ||
-  Predicate.isBoolean(value)
-    ? value
-    : null;
 
 export type KeyIndex = ReturnType<typeof keyIndex>;

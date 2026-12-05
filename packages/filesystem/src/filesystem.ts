@@ -1,5 +1,5 @@
 import type { Destination, Row, TableSchema } from "@datatap/core";
-import { DriverError, attemptPromise, fromEffect } from "@datatap/core/internal";
+import { DriverError, attempt, attemptPromise, fromEffect } from "@datatap/core/internal";
 import type { EffectTransaction } from "@datatap/core/internal";
 import { Clock, Effect, Random } from "effect";
 
@@ -210,7 +210,7 @@ const transaction = (storage: Storage, options: FilesystemOptions): EffectTransa
     const { entry, file, firstRow } = yield* write(table, rows);
     entry.merge ??= keyIndex(table, bloomFilter);
     const merge = entry.merge;
-    yield* attemptPromise(async () => merge.add(file.key, firstRow, rows));
+    yield* attempt(() => merge.add(file.key, firstRow, rows));
   });
 
   const pendingFiles = () => [...tables.values()].flatMap((entry) => entry.files);
