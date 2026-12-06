@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw/http";
 
 import type { JsonObject } from "./json.ts";
 import { listenDuringTests, server } from "./msw.test-utils.ts";
+import { positionValueOf, withoutPositions } from "./position.test-utils.ts";
 import { rest } from "./rest.ts";
 
 listenDuringTests();
@@ -85,9 +86,21 @@ describe("rest load output", () => {
           signal: new AbortController().signal,
           setEstimatedTotal: () => undefined,
         };
-        const yielded = await Promise.all(
+        const raw = await Promise.all(
           [parentResource, itemResource].map(async (resource) => collect(resource.load(context))),
         );
+        const yielded = raw.map(withoutPositions);
+
+        const fetchedPages = Math.floor(parents.length / parentPageSize) + 1;
+        const expectedKinds = Array.from({ length: fetchedPages }, (_, index) => [
+          ...((chunks(parents, parentPageSize)[index] ?? []).some(kept) ? ["records"] : []),
+          ...(index < fetchedPages - 1 ? ["position"] : []),
+        ]).flat();
+
+        expect(
+          raw[0]?.map((item) => (positionValueOf(item) === undefined ? "records" : "position")),
+        ).toStrictEqual(expectedKinds);
+        expect(raw[1]?.filter((item) => positionValueOf(item) !== undefined)).toStrictEqual([]);
 
         expect(yielded).toStrictEqual([
           chunks(parents, parentPageSize)
