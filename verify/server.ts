@@ -17,6 +17,7 @@ export const serve = () => {
   const pageSize = integer("page-size", options["page-size"]);
   const touched = integer("touch", options.touch);
   const grown = integer("grow", options.grow);
+  const spreadHours = integer("spread-hours", options["spread-hours"]);
   const pageDelayMs = integer("page-delay-ms", options["page-delay-ms"]);
   const failNotesOf =
     options["fail-notes-of"] === undefined
@@ -42,7 +43,9 @@ export const serve = () => {
       gatedNotes = undefined;
     }
   };
-  const all = Array.from({ length: total }, (_, index) => order(index + 1, touched)).toSorted(
+  const all = Array.from({ length: total }, (_, index) =>
+    order(index + 1, touched, spreadHours),
+  ).toSorted(
     (left, right) => left.updated_at.localeCompare(right.updated_at) || left.id - right.id,
   );
 
@@ -55,13 +58,16 @@ export const serve = () => {
     rows: ReadonlyArray<unknown>,
     matching: number,
   ) => {
+    const gte = url.searchParams.get("updated_gte");
+    const lt = url.searchParams.get("updated_lt");
+    const window = gte === null ? "" : ` window=${gte}..${lt ?? ""}`;
     const next = new URL(url);
     next.host = host ?? next.host;
     next.searchParams.set("page", String(page + 1));
     const hasNext = page * pageSize < matching;
 
     const respond = () => {
-      console.log(`served /orders page=${page} since=${since ?? "-"} rows=${rows.length}`);
+      console.log(`served /orders page=${page} since=${since ?? "-"} rows=${rows.length}${window}`);
       sendJson(response, rows, hasNext ? { link: `<${next.href}>; rel="next"` } : {});
     };
 
@@ -188,7 +194,14 @@ export const serve = () => {
 
     const page = Number(url.searchParams.get("page") ?? "1");
     const since = url.searchParams.get("since");
-    const matching = since === null ? all : all.filter((row) => row.updated_at >= since);
+    const gte = url.searchParams.get("updated_gte");
+    const lt = url.searchParams.get("updated_lt");
+    const matching = all.filter(
+      (row) =>
+        (since === null || row.updated_at >= since) &&
+        (gte === null || row.updated_at >= gte) &&
+        (lt === null || row.updated_at < lt),
+    );
     const rows = matching.slice((page - 1) * pageSize, page * pageSize);
 
     if (hangOrders && page === hangOnPage) {

@@ -4,11 +4,15 @@ const TOUCHED_START = Date.parse("2026-06-01T00:00:00Z");
 
 const MINUTE = 60_000;
 
-export const order = (id: number, touched: number) => {
+const HOUR = 60 * MINUTE;
+
+export const order = (id: number, touched: number, spreadHours: number) => {
   const isTouched = id <= touched;
   const updatedAt = isTouched
     ? TOUCHED_START + id * MINUTE
-    : START + Math.floor((id - 1) / 2) * MINUTE;
+    : spreadHours > 0
+      ? START + (id - 1) * spreadHours * HOUR
+      : START + Math.floor((id - 1) / 2) * MINUTE;
 
   return {
     id,

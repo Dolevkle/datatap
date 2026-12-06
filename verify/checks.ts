@@ -5,6 +5,7 @@ import { dependentSteps } from "./dependent.checks.ts";
 import { resumeSteps, servedOrders } from "./resume.checks.ts";
 import { searchSteps } from "./search.checks.ts";
 import { filesystemSteps } from "./filesystem.checks.ts";
+import { windowSteps } from "./windows.checks.ts";
 
 const CUSTOMER_COLUMNS = [
   "_datatap_load_id:text",
@@ -390,6 +391,7 @@ const STEPS = new Map<string, Step>([
   ...resumeSteps,
   ...dependentSteps,
   ...searchSteps,
+  ...windowSteps,
 ]);
 
 const FILESYSTEM_STEPS = new Map<string, Step>(filesystemSteps);
@@ -414,5 +416,5 @@ export const checkStep = (step: string, evidence: Evidence) => {
     checker.equal("no-stray-files", evidence.snapshot.strays, []);
   }
 
-  return checker.results;
+  return { results: checker.results, notes: checker.notes };
 };

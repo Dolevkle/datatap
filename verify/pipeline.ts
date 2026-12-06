@@ -20,7 +20,7 @@ import { fileFormat, integer, options, positionals } from "./options.ts";
 import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
 import { serve } from "./server.ts";
 import { START } from "./shop.fixture.ts";
-import { isString, read } from "./read.ts";
+import { isNumber, isString, read } from "./read.ts";
 import { snapshotDuckdb, snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
 
 const target = filesystemTarget(options);
@@ -97,6 +97,19 @@ const shopResources = (api: string) => {
     primaryKey: "id",
     cursor,
   });
+  const backfill = shop.resource("orders", {
+    write: "merge",
+    primaryKey: "id",
+    cursor: { field: "updated_at", param: "since" },
+    window: options.windows
+      ? {
+          from: "updated_gte",
+          to: "updated_lt",
+          start: new Date(START),
+          size: { days: 30 },
+        }
+      : undefined,
+  });
   const search = shop.resource("orders", {
     path: "orders/search",
     method: "POST",
@@ -116,7 +129,12 @@ const shopResources = (api: string) => {
     cursor,
   });
 
-  return { customers, orders, search, notes };
+  return {
+    customers,
+    orders: options["no-start"] || options.windows ? backfill : orders,
+    search,
+    notes,
+  };
 };
 
 const mainResources = (api: string) => {
@@ -200,7 +218,11 @@ const run = async () => {
     });
 
   if (options["hold-api"] === undefined) {
-    process.exitCode = (await mainAttempt()) ? 1 : 0;
+    const startedAt = Date.now();
+    const failed = await mainAttempt();
+
+    console.log(`wall-clock-ms ${Date.now() - startedAt}`);
+    process.exitCode = failed ? 1 : 0;
     return;
   }
 
@@ -271,13 +293,19 @@ const check = async (step: string | undefined) => {
     `${JSON.stringify(taken.snapshot, null, 2)}\n`,
   );
 
-  const results = checkStep(step, {
+  const { results, notes } = checkStep(step, {
     ...taken,
     previousLoadIds: (previous, table) => {
       const path = join(evidence, `${previous.replace("/", "-")}.dump.json`);
       const stored: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
 
       return (read(Array.isArray, stored, "tables", table, "loadIds") ?? []).filter(isString);
+    },
+    previousRows: (previous, table) => {
+      const path = join(evidence, `${previous.replace("/", "-")}.dump.json`);
+      const stored: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+
+      return read(isNumber, stored, "tables", table, "rows");
     },
     log: (name) => {
       const path = join(evidence, `${name}.log`);
@@ -292,6 +320,10 @@ const check = async (step: string | undefined) => {
         ? `PASS ${result.name}`
         : `FAIL ${result.name}: expected ${result.expected}, got ${result.actual}`,
     );
+  }
+
+  for (const note of notes) {
+    console.log(note);
   }
 
   process.exitCode = results.every((result) => result.pass) ? 0 : 1;

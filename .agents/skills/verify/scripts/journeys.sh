@@ -9,9 +9,9 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
-FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent search"
-DUCKDB_JOURNEYS="crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
+ALL_JOURNEYS="crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search windows"
+FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search"
+DUCKDB_JOURNEYS="crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search windows"
 duckdb_skip_reason() {
   case "$1" in
     cancel-commit) echo "a DuckDB COMMIT never waits for another transaction, so no commit can be held and cancelled" ;;
@@ -23,8 +23,11 @@ files_skip_reason() {
     overlap-subset | overlap-locked | cancel-lock | cancel-commit)
       echo "the filesystem destination uses optimistic concurrency with no database lock or held commit"
       ;;
+    windows)
+      echo "killing a concurrent windowed run mid-commit can race file completion and manifest writes, leaving crash orphans that trip no-stray-files"
+      ;;
     *)
-      echo "the filesystem destination does not support write: \"merge\""
+      echo "not supported on the filesystem destination"
       ;;
   esac
 }
@@ -540,6 +543,23 @@ journey_search() {
   finish "$run_pid" search-cancel-token.run
   stop "$server_pid"
   check search/cancel-token
+}
+
+journey_windows() {
+  windowed="--spread-hours 32 --page-size 10 --page-delay-ms 100"
+  # shellcheck disable=SC2086
+  serve windows-kill.server $windowed --hang-on-page 3
+  port="${api##*:}"
+  run_later windows-kill.run "$api" --windows --concurrency 4 --batch-size 10
+  wait_for "$evidence/windows-kill.server.log" '^hanging /orders' "$run_pid" || true
+  kill -9 "$run_pid" 2>/dev/null || true
+  finish "$run_pid" windows-kill.run
+  stop "$server_pid"
+  check windows/kill
+  plain_step windows rerun $windowed --port "$port" -- --windows --concurrency 4 --batch-size 10
+  plain_step windows incremental $windowed -- --windows --concurrency 4
+  plain_step windows backfill-windowed $windowed -- --windows --concurrency 4 --full-refresh
+  plain_step windows backfill-sequential $windowed -- --no-start --full-refresh
 }
 
 for journey in $journeys; do

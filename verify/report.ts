@@ -17,6 +17,7 @@ export interface CursorState {
 interface ProgressState {
   readonly loadId: string | undefined;
   readonly page: number | undefined;
+  readonly windows: { readonly started: number; readonly done: number } | undefined;
 }
 
 interface TableState {
@@ -48,6 +49,7 @@ interface RunReport {
   readonly hint: string | undefined;
   readonly message: string | undefined;
   readonly progress: ReadonlyArray<string>;
+  readonly wallClockMs: number | undefined;
 }
 
 const objects = (value: unknown, ...path: ReadonlyArray<string>): ReadonlyArray<object> => {
@@ -85,6 +87,18 @@ const pageOf = (position: string | undefined) => {
   return page === null ? undefined : Number(page);
 };
 
+const windowsOf = (position: string | undefined) => {
+  const stored: unknown = position === undefined ? undefined : JSON.parse(position);
+  const windows = read(isObject, stored, "windows");
+
+  return windows === undefined
+    ? undefined
+    : {
+        started: Object.keys(windows).length,
+        done: Object.values(windows).filter((state) => state === "done").length,
+      };
+};
+
 const progressOf = (state: unknown): ProgressState | null => {
   const progress = read(isObject, state, "progress");
 
@@ -93,6 +107,7 @@ const progressOf = (state: unknown): ProgressState | null => {
     : {
         loadId: read(isString, progress, "loadId"),
         page: pageOf(read(isString, progress, "position")),
+        windows: windowsOf(read(isString, progress, "position")),
       };
 };
 
@@ -116,6 +131,12 @@ const lastJson = (lines: ReadonlyArray<string>, prefix: string) => {
 
 const joined = (...parts: ReadonlyArray<string | number | undefined>) =>
   parts.flatMap((part) => (part === undefined ? [] : [String(part)])).join(":");
+
+const wallClockOf = (lines: ReadonlyArray<string>) => {
+  const line = lines.findLast((candidate) => candidate.startsWith("wall-clock-ms "));
+
+  return line === undefined ? undefined : Number(line.slice("wall-clock-ms ".length));
+};
 
 export const parseRun = (lines: ReadonlyArray<string>): RunReport => {
   const status = lines.findLast((line) => line.startsWith("exit-status "));
@@ -156,6 +177,7 @@ export const parseRun = (lines: ReadonlyArray<string>): RunReport => {
     kind: read(isString, error, "kind"),
     hint: read(isString, error, "hint"),
     message: read(isString, error, "message"),
+    wallClockMs: wallClockOf(lines),
     progress: lines.flatMap((line) => {
       if (!line.startsWith("progress ")) {
         return [];
