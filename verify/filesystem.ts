@@ -181,6 +181,13 @@ const statsOf = (table: string, rows: ReadonlyArray<StoredRow>): TableStats => (
   loadIds: [...new Set(rows.map((row) => row.loadId))].toSorted((left, right) =>
     (left ?? "").localeCompare(right ?? ""),
   ),
+  loadRows: rows.reduce<Record<string, number>>((counts, { loadId }) => {
+    if (loadId !== null) {
+      counts[loadId] = (counts[loadId] ?? 0) + 1;
+    }
+
+    return counts;
+  }, {}),
   maxCursor: latest(rows.map((row) => (table === "customers" ? row.id : row.updatedAt))),
 });
 

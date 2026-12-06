@@ -33,12 +33,13 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Crash recovery](./crash-recovery.md): a run killed mid-resource commits nothing for that resource, and the rerun loads everything once.
+- [Crash recovery](./crash-recovery.md): a run killed mid-resource keeps the rows up to its last checkpoint and a `progress` position, and the rerun continues there and loads everything once.
+- [Resumable runs](./resumable-runs.md): a kill after two checkpoints and a run with `--deadline` resume from the stored next page and end in the state of one uninterrupted run.
 - [Incremental merge](./incremental-merge.md): the cursor and boundary skip loaded records, upserting updated records by key on SQL destinations and appending them on filesystem and S3 destinations.
-- [Failure outcomes](./failure-outcomes.md): an API failure rejects with a `RunError` that lists per-resource outcomes and leaves the failed resource rolled back.
+- [Failure outcomes](./failure-outcomes.md): an API failure rejects with a `RunError` that lists per-resource outcomes and keeps the failed resource's checkpoints.
 - [Schema and write modes](./schema-and-write-modes.md): inferred column types, flattening, `replace`, `merge`/`append`, JSONL/Parquet file encoding and `fullRefresh`.
 - [Overlapping runs](./overlapping-runs.md): two runs at once keep each other's cursors and never duplicate rows. On DuckDB the runs share one process and queue on a per-table semaphore; on filesystem and S3 they use optimistic concurrency and a losing run cleans up its files and exits as retryable `transient`.
-- [Cancellation](./cancellation.md): aborting the run's `signal` rejects with a retryable `RunError`, rolls back the resource in progress, stops a lock wait at once, and reports a resource whose commit completed as `loaded`.
+- [Cancellation](./cancellation.md): aborting the run's `signal` rejects with a retryable `RunError`, keeps the resource in progress's checkpoints, stops a lock wait at once, and reports a resource whose commit completed as `loaded`.
 - [Destination failures](./destination-failures.md): a bad Postgres password, a refused or dropped Postgres connection, a SQLite lock timeout, a DuckDB file held by another process, a locked local filesystem state file, and a missing or unreachable S3 bucket reject with a `kind`, `retryable` and `hint`, not `unknown`.
 - [Dependent resources](./dependent-resources.md): a REST resource with a `parent` loads each parent record's children in parent order, tags them with the parent's field, and keeps its own cursor.
 - [POST endpoints and OAuth2](./post-and-oauth2.md): a POST resource sends its cursor and paging params in the JSON body, and an OAuth2 client-credentials token is fetched once, refetched after a 401, and fails with an `auth` error on a bad secret.

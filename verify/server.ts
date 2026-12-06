@@ -17,6 +17,7 @@ export const serve = () => {
   const pageSize = integer("page-size", options["page-size"]);
   const touched = integer("touch", options.touch);
   const grown = integer("grow", options.grow);
+  const pageDelayMs = integer("page-delay-ms", options["page-delay-ms"]);
   const failNotesOf =
     options["fail-notes-of"] === undefined
       ? undefined
@@ -59,8 +60,16 @@ export const serve = () => {
     next.searchParams.set("page", String(page + 1));
     const hasNext = page * pageSize < matching;
 
-    console.log(`served /orders page=${page} since=${since ?? "-"} rows=${rows.length}`);
-    sendJson(response, rows, hasNext ? { link: `<${next.href}>; rel="next"` } : {});
+    const respond = () => {
+      console.log(`served /orders page=${page} since=${since ?? "-"} rows=${rows.length}`);
+      sendJson(response, rows, hasNext ? { link: `<${next.href}>; rel="next"` } : {});
+    };
+
+    if (pageDelayMs > 0) {
+      setTimeout(respond, pageDelayMs);
+    } else {
+      respond();
+    }
   };
 
   const hanging: Array<() => void> = [];

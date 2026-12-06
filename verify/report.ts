@@ -4,6 +4,7 @@ export interface TableStats {
   readonly rows: number;
   readonly distinctIds: number;
   readonly loadIds: ReadonlyArray<string | null>;
+  readonly loadRows: Readonly<Record<string, number>>;
   readonly maxCursor: string | number | null;
 }
 
@@ -13,10 +14,16 @@ export interface CursorState {
   readonly boundary: ReadonlyArray<string>;
 }
 
+interface ProgressState {
+  readonly loadId: string | undefined;
+  readonly page: number | undefined;
+}
+
 interface TableState {
   readonly writeDisposition: string | undefined;
   readonly columns: ReadonlyArray<string>;
   readonly cursor: CursorState | null;
+  readonly progress: ProgressState | null;
 }
 
 export type StoredState = Readonly<Record<string, TableState>>;
@@ -70,10 +77,30 @@ const cursorOf = (state: unknown): CursorState | null => {
       };
 };
 
+const pageOf = (position: string | undefined) => {
+  const stored: unknown = position === undefined ? undefined : JSON.parse(position);
+  const url = read(isString, stored, "url");
+  const page = url === undefined ? null : new URL(url).searchParams.get("page");
+
+  return page === null ? undefined : Number(page);
+};
+
+const progressOf = (state: unknown): ProgressState | null => {
+  const progress = read(isObject, state, "progress");
+
+  return progress === undefined
+    ? null
+    : {
+        loadId: read(isString, progress, "loadId"),
+        page: pageOf(read(isString, progress, "position")),
+      };
+};
+
 export const parseState = (json: string): TableState => {
   const state: unknown = JSON.parse(json);
 
   return {
+    progress: progressOf(state),
     writeDisposition: read(isString, state, "schema", "writeDisposition"),
     columns: columnsOf(read(isObject, state, "schema")),
     cursor: cursorOf(state),

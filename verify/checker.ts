@@ -5,6 +5,7 @@ export interface Evidence {
   readonly destination: "sqlite" | "postgres" | "duckdb" | "filesystem";
   readonly snapshot: Snapshot;
   readonly log: (name: string) => ReadonlyArray<string>;
+  readonly previousLoadIds: (step: string, table: string) => ReadonlyArray<string>;
 }
 
 interface CheckResult {
@@ -127,6 +128,24 @@ export class Checker {
     );
   }
 
+  loadRows(name: string, expected: Readonly<Record<string, number>>) {
+    const stats = this.table(name);
+
+    this.equal(`${name}-rows-per-load`, stats === "missing" ? "missing" : stats.loadRows, expected);
+  }
+
+  progress(name: string, expected: { readonly page: number; readonly loadId: string } | "none") {
+    const stored = this.state === "missing" ? undefined : this.state[name]?.progress;
+
+    this.equal(
+      `${name}-progress`,
+      stored === undefined || stored === null
+        ? "none"
+        : { page: stored.page, loadId: stored.loadId },
+      expected,
+    );
+  }
+
   loadCount(name: string, count: number) {
     const stats = this.table(name);
 
@@ -174,6 +193,7 @@ export class Checker {
     }
 
     this.rows("orders", 250);
+    this.progress("orders", "none");
     this.cursor(cursor);
     this.stateTables(["customers", "orders"]);
   }
