@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Clock, Effect, Layer } from "effect";
 
 import type { Destination } from "./destination.ts";
 import { DestinationClient } from "./engine/client.ts";
@@ -16,6 +16,8 @@ export interface DatatapOptions {
 export interface RunOptions {
   readonly signal?: AbortSignal | undefined;
   readonly fullRefresh?: boolean | undefined;
+  readonly restart?: boolean | undefined;
+  readonly deadline?: number | undefined;
   readonly onProgress?: ((event: ProgressEvent) => void) | undefined;
 }
 
@@ -39,14 +41,28 @@ export const datatap = (options: DatatapOptions): Datatap => {
 
   return {
     run: (target, runOptions) => {
+      const deadline = runOptions?.deadline;
+
+      if (deadline !== undefined && !(Number.isFinite(deadline) && deadline > 0)) {
+        return Promise.reject(
+          new TypeError(
+            `deadline must be a positive number of milliseconds, got ${String(deadline)}.`,
+          ),
+        );
+      }
+
       const resources = "load" in target ? [target] : target;
       const services = Layer.mergeAll(destination, Progress.layer(runOptions?.onProgress));
       const signal = runOptions?.signal ?? new AbortController().signal;
       const program = Effect.gen(function* () {
+        const loadId = yield* makeLoadId;
+        const startedAt = yield* Clock.currentTimeMillis;
         const context = {
-          loadId: yield* makeLoadId,
+          loadId,
           batchSize,
           fullRefresh: runOptions?.fullRefresh ?? false,
+          restart: runOptions?.restart ?? false,
+          deadlineAt: deadline === undefined ? undefined : startedAt + deadline,
           signal,
         };
 

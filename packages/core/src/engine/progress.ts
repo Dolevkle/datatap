@@ -12,7 +12,13 @@ export type ProgressEvent =
       readonly totalRows: number;
       readonly estimatedTotal: number | undefined;
     }
+  | {
+      readonly kind: "resource-checkpointed";
+      readonly resource: string;
+      readonly totalRows: number;
+    }
   | { readonly kind: "resource-finished"; readonly resource: string; readonly totalRows: number }
+  | { readonly kind: "resource-partial"; readonly resource: string; readonly totalRows: number }
   | { readonly kind: "resource-failed"; readonly resource: string; readonly error: ResourceError };
 
 export class Progress extends Context.Service<

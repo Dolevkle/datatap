@@ -67,3 +67,10 @@ export class StateError extends Schema.TaggedError<StateError, { readonly brand:
     return isRetryableKind(this.kind);
   }
 }
+
+export class TableTakenOver extends Schema.TaggedError<
+  TableTakenOver,
+  { readonly brand: unique symbol }
+>()("TableTakenOver", {
+  table: Schema.String,
+}) {}

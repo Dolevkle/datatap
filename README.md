@@ -246,6 +246,45 @@ const pages = notion.resource("pages", {
 - `resource()` throws a `TypeError` for a `method` other than `"GET"` and `"POST"`, for a `body` without `method: "POST"`, and for a `body` that is not a plain object of JSON values (an array, a `Map`, a `Date`, `undefined` or `NaN` anywhere inside it, a circular reference, a getter that throws). TypeScript rejects the same mistakes.
 - Error messages name the method of the request: `POST https://... returned 500 ...`.
 
+## Long runs: checkpoints and deadlines
+
+A `load` function can yield `position(value)` between records or pages. A position means "every record I yielded before this is delivered; if the run resumes from here, give me `value` and I continue with the records after it". At the first position after `batchSize` records, datatap commits the rows, the schema and the position together, and continues in a new transaction. If the run then fails, is cancelled or is killed, the next run hands `load` the last committed position as `resumeFrom`, and every record is stored exactly once:
+
+```ts
+import { datatap, position, resource } from "datatap";
+
+const events = resource("events", {
+  async *load({ resumeFrom, signal }) {
+    let page = resumeFrom === undefined ? 1 : Number(resumeFrom);
+
+    for (;;) {
+      const response = await fetch(`https://api.example.com/events?page=${page}`, { signal });
+      const records: ReadonlyArray<{ id: number }> = JSON.parse(await response.text());
+
+      if (records.length === 0) return;
+
+      page += 1;
+      yield records;
+      yield position(String(page));
+    }
+  },
+});
+
+const result = await tap.run(events, { deadline: 50_000 });
+
+if (result.resources.some(({ status }) => status !== "loaded")) {
+  scheduleAnotherRun();
+}
+```
+
+- `deadline` is a time budget in milliseconds from the start of the run. At the first position after it passes, datatap commits and stops the resource, which is then `partial`. Resources after it are `skipped`. Call `run` again to continue. A resource whose `load` yields no positions cannot stop early: it still loads in one transaction.
+- On a resumed run, `lastValue` is the value the interrupted run started from, so the source asks the API for the same records.
+- `restart: true` drops an unfinished run's position and starts again from the last completed cursor, for a position the API no longer accepts. It does not delete rows that earlier checkpoints already committed: on `write: "merge"` those rows upsert in place, while on `write: "append"` they are inserted again (use `fullRefresh: true` to truncate and reload cleanly).
+- `fullRefresh: true` and `write: "replace"` ignore positions and load the whole table in one transaction.
+- `onProgress` receives `{ kind: "resource-checkpointed", resource, totalRows }` after each checkpoint commits, and `{ kind: "resource-partial", resource, totalRows }` when a resource stops early.
+- Every entry of `result.resources` has a `status` (`loaded`, `partial` or `skipped`), a `rowCount` and the `schemaChanges` this run committed.
+- Before each transaction writes, it checks that the table's stored position is still the one this run expects. If another run took over, for example a second run that resumed the same position, the first run stops and reports `partial`, so the two runs never load the same records twice.
+
 ## When a run fails
 
 `run` rejects with a `RunError`. It says what went wrong, whether a later run can succeed, and what already loaded:
@@ -276,7 +315,7 @@ try {
 }
 ```
 
-`error.resources` lists every resource in the run, in order. `loaded` resources are committed and stay loaded, with their row counts and the run's `loadId`. The `failed` resource was rolled back. `skipped` resources did not start. `error.cause` is the underlying `ExtractError`, `DataError`, `DestinationError`, `StateError` or `CancelledError`, and each of those carries the same `kind`, `retryable` and `hint`. Aborting the run's `signal` also rejects with a `RunError`: the resource in progress is `failed` and rolled back, and the resources after it are `skipped`. A cancel does not interrupt a commit. If the destination was already committing the resource in progress and the commit completes, that resource is `loaded`, so the list always matches what your database holds. If every resource committed, `run` resolves instead.
+`error.resources` lists every resource in the run, in order. `loaded` resources are committed and stay loaded, with their row counts and the run's `loadId`. `partial` resources stopped at a checkpoint, and the next run continues them. The `failed` resource was rolled back to its last checkpoint, or to its start if it had none. `skipped` resources did not start. `error.cause` is the underlying `ExtractError`, `DataError`, `DestinationError`, `StateError` or `CancelledError`, and each of those carries the same `kind`, `retryable` and `hint`. Aborting the run's `signal` also rejects with a `RunError`: the resource in progress is `failed` and rolled back, and the resources after it are `skipped`. A cancel does not interrupt a commit. If the destination was already committing the resource in progress and the commit completes, that resource is `loaded`, so the list always matches what your database holds. If every resource committed, `run` resolves instead.
 
 | `kind`       | Meaning                                                                                                                                                                                                                                                              | `retryable` |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
@@ -293,10 +332,10 @@ try {
 
 ## Guarantees and limits
 
-- **All or nothing per resource.** A resource's rows, schema changes and cursor value commit in one transaction. If a run fails, or is cancelled before the resource's commit, that resource's changes are rolled back and the next run starts from the last committed value. Resources that finished earlier in the run stay committed.
-- **No duplicates, no gaps** for records whose cursor `field` only grows. Records that sit exactly on the last loaded value are remembered, so an API that resends them on the next run (an inclusive `since=`) does not create duplicates.
+- **All or nothing per checkpoint.** A resource whose `load` yields no positions commits its rows, schema changes and cursor value in one transaction. If a run fails, or is cancelled before the resource's commit, that resource's changes are rolled back and the next run starts from the last committed value. A resource that yields positions commits at checkpoints instead: a failure rolls back only the records after the last checkpoint, and the next run resumes there. The cursor value changes only when a resource completes, so a resumed run filters records exactly as the interrupted one did. Resources that finished earlier in the run stay committed.
+- **No duplicates, no gaps** for records whose cursor `field` only grows, across normal and resumed runs. Records that sit exactly on the last loaded value are remembered, so an API that resends them on the next run (an inclusive `since=`) does not create duplicates. Explicit `restart: true` on an `append` table re-inserts rows from checkpoints committed before the restart; use `write: "merge"` or `fullRefresh: true` when restarting must not leave duplicate rows.
 - **Bounded memory.** Records are pulled from `load` one batch at a time (`batchSize`, 1,000 by default), so a large source does not have to fit in memory.
-- **Long transactions.** A resource's transaction stays open while its data is extracted. On SQLite the transaction takes the file's write lock when the first batch is written, and holds it until the commit. A second run on the same file waits for the lock for up to `busyTimeoutMs` (5000 by default, set with `sqlite({ path, busyTimeoutMs })`), then fails with a `transient` error. `0` fails at once. The wait does not block your app's event loop. On Postgres it is one long transaction. On DuckDB a run takes an in-process lock for its table when the first batch is written and holds it until the commit, so another run of the same table in the process waits for it, and a run in another process cannot open the file.
+- **Long transactions.** A resource's transaction stays open while its data is extracted, up to its next checkpoint when its `load` yields positions. On SQLite the transaction takes the file's write lock when the first batch is written, and holds it until the commit. A second run on the same file waits for the lock for up to `busyTimeoutMs` (5000 by default, set with `sqlite({ path, busyTimeoutMs })`), then fails with a `transient` error. `0` fails at once. The wait does not block your app's event loop. On Postgres it is one long transaction. On DuckDB a run takes an in-process lock for its table when the first batch is written and holds it until the commit, so another run of the same table in the process waits for it, and a run in another process cannot open the file.
 - **State per table.** Each table keeps its own row in `_datatap_state`, and a run locks that row from its first write until its commit. Two runs that load different tables never touch each other's cursor. On Postgres and DuckDB they also never wait for each other. On SQLite the file's single write lock still makes the second writer wait.
 - **Deletes are not detected.** A record deleted at the source stays in your table with `append` and `merge`. Use `write: "replace"` or `fullRefresh` for sources where deletions matter.
 - **One resource at a time.** Resources in a run load one after another.

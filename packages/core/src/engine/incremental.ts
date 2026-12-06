@@ -133,20 +133,37 @@ const compare = (left: CursorValue, right: CursorValue): Order | undefined => {
   return undefined;
 };
 
+const boundaryOf = (
+  cursor: NonNullable<Resource["cursor"]>,
+  stored: StoredCursor | undefined,
+): Boundary | undefined =>
+  stored?.field === cursor.field
+    ? { value: stored.value, keys: new Set(stored.boundary) }
+    : undefined;
+
 const startingBoundary = (
   cursor: NonNullable<Resource["cursor"]>,
   stored: StoredCursor | undefined,
+  resumed?: { readonly startedFrom?: CursorValue | undefined },
 ): Boundary | undefined => {
-  if (stored?.field === cursor.field) {
-    return { value: stored.value, keys: new Set(stored.boundary) };
+  const saved = boundaryOf(cursor, stored);
+
+  if (saved !== undefined) {
+    return saved;
   }
 
-  return cursor.start === undefined ? undefined : { value: cursor.start, keys: new Set() };
+  const value = resumed === undefined ? cursor.start : resumed.startedFrom;
+
+  return value === undefined ? undefined : { value, keys: new Set() };
 };
 
 export const makeCursorTracker = (
   resource: Resource,
   stored: StoredCursor | undefined,
+  resumed?: {
+    readonly startedFrom?: CursorValue | undefined;
+    readonly high?: StoredCursor | undefined;
+  },
 ): CursorTracker | undefined => {
   const { cursor } = resource;
 
@@ -154,8 +171,10 @@ export const makeCursorTracker = (
     return undefined;
   }
 
-  const start = startingBoundary(cursor, stored);
-  let high = start === undefined ? undefined : { value: start.value, keys: new Set(start.keys) };
+  const start = startingBoundary(cursor, stored, resumed);
+  let high =
+    boundaryOf(cursor, resumed?.high) ??
+    (start === undefined ? undefined : { value: start.value, keys: new Set(start.keys) });
 
   const keyOf = (record: DataRecord) =>
     resource.primaryKey.length > 0

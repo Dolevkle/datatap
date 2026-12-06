@@ -81,6 +81,7 @@ describe("rest load output", () => {
         });
         const context = {
           lastValue: undefined,
+          resumeFrom: undefined,
           signal: new AbortController().signal,
           setEstimatedTotal: () => undefined,
         };

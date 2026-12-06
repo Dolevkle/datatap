@@ -180,6 +180,7 @@ describe("included parent fields", () => {
 
     for await (const page of items.load({
       lastValue: undefined,
+      resumeFrom: undefined,
       signal: new AbortController().signal,
       setEstimatedTotal: () => undefined,
     })) {
