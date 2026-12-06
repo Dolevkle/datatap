@@ -42,6 +42,7 @@ const StoredWindows = Schema.fromJsonString(
     start: Schema.String,
     stepMs: Schema.Finite,
     end: Schema.String,
+    doneBefore: Schema.String,
     windows: Schema.Record(Schema.String, Schema.Union([Schema.Literal(DONE), StoredRequest])),
   }),
 );
@@ -55,6 +56,7 @@ interface WindowSpec {
 
 interface ResumedWindows {
   readonly end: number;
+  readonly doneBefore: number;
   readonly states: ReadonlyMap<string, WindowState>;
 }
 
@@ -100,7 +102,7 @@ export const positionOfWindows = (
   resource: string,
   resourceMethod: PageRequest["method"],
   window: WindowSpec,
-  { end, states }: ResumedWindows,
+  { end, doneBefore, states }: ResumedWindows,
   credentialParam: string | undefined,
 ) =>
   position(
@@ -111,6 +113,7 @@ export const positionOfWindows = (
       start: new Date(window.start).toISOString(),
       stepMs: window.stepMs,
       end: new Date(end).toISOString(),
+      doneBefore: new Date(doneBefore).toISOString(),
       windows: Object.fromEntries(
         Array.from(states, ([key, state]) => [
           key,
@@ -235,9 +238,20 @@ export const windowsAt = Effect.fnUntraced(function* (
     return yield* refuse(`"${decoded.end}" is not a valid end time`);
   }
 
+  const doneBefore = canonicalInstant(decoded.doneBefore);
+
+  if (
+    doneBefore === undefined ||
+    doneBefore < window.start ||
+    doneBefore >= end ||
+    (doneBefore - window.start) % window.stepMs !== 0
+  ) {
+    return yield* refuse(`"${decoded.doneBefore}" is not a valid window watermark`);
+  }
+
   const entries = Object.entries(decoded.windows);
 
-  if (entries.length === 0) {
+  if (doneBefore === window.start && entries.length === 0) {
     return yield* refuse("it has no started windows");
   }
 
@@ -248,7 +262,7 @@ export const windowsAt = Effect.fnUntraced(function* (
 
     if (
       at === undefined ||
-      at < window.start ||
+      at < doneBefore ||
       at >= end ||
       (at - window.start) % window.stepMs !== 0
     ) {
@@ -260,7 +274,7 @@ export const windowsAt = Effect.fnUntraced(function* (
     states.set(key, state === DONE ? DONE : yield* checkedRequest(resource, refuse, method, state));
   }
 
-  const resumed: ResumedWindows = { end, states };
+  const resumed: ResumedWindows = { end, doneBefore, states };
 
   return resumed;
 });

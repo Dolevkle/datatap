@@ -6,6 +6,7 @@ import { http, HttpResponse } from "msw/http";
 
 import type { JsonObject } from "./json.ts";
 import { listenDuringTests, server } from "./msw.test-utils.ts";
+import { positionValueOf } from "./position.test-utils.ts";
 import { rest } from "./rest.ts";
 import type { WindowSize } from "./window.ts";
 
@@ -179,6 +180,7 @@ const STATE = Schema.fromJsonString(
 const Windows = Schema.fromJsonString(
   Schema.Struct({
     end: Schema.String,
+    doneBefore: Schema.String,
     windows: Schema.Record(
       Schema.String,
       Schema.Union([
@@ -352,26 +354,30 @@ describe("a windowed rest resource", () => {
         const observed = Array.from({ length: runs - 1 }, (_, index) => index + 1).flatMap(
           (run) => {
             const position = stored[run - 1];
-            const states = position === undefined ? [] : Object.entries(statesOf(position));
+            const decoded = position === undefined ? undefined : decodeWindows(position);
+            const doneBefore = decoded === undefined ? undefined : instant(decoded.doneBefore);
+            const states = decoded === undefined ? [] : Object.entries(decoded.windows);
             const byWindow = Map.groupBy(
               seen.filter((request) => request.run === run),
               ({ params }) => params["created_gte"],
             );
 
             return [...byWindow].map(([from, requests]) => {
-              const state = states.find(
-                ([key]) => from !== undefined && instant(key) === instant(from),
-              );
+              const fromMs = from === undefined ? undefined : instant(from);
+              const compacted =
+                doneBefore !== undefined && fromMs !== undefined && fromMs < doneBefore;
+              const state = states.find(([key]) => fromMs !== undefined && instant(key) === fromMs);
 
               return {
                 actual:
-                  state === undefined
+                  !compacted && state === undefined
                     ? requests[0]?.params["after"]
                     : requests[0] === undefined
                       ? undefined
                       : requestKey(requests[0].url, requests[0].body),
-                expected:
-                  state === undefined
+                expected: compacted
+                  ? "no request"
+                  : state === undefined
                     ? cleanFirst.get(from)
                     : state[1] === "done"
                       ? "no request"
@@ -382,15 +388,30 @@ describe("a windowed rest resource", () => {
         );
 
         const positions = stored.flatMap((position) =>
-          position === undefined ? [] : [statesOf(position)],
+          position === undefined ? [] : [decodeWindows(position)],
         );
-        const kept = positions.slice(1).flatMap((states, index) => {
-          const before = positions[index] ?? {};
+        const kept = positions.slice(1).flatMap((current, index) => {
+          const before = positions[index];
 
-          return Object.entries(before).map(
-            ([key, state]) =>
-              states[key] !== undefined && (state !== "done" || states[key] === "done"),
-          );
+          if (before === undefined) {
+            return [];
+          }
+
+          const currentDoneBefore = instant(current.doneBefore);
+          const beforeDoneBefore = instant(before.doneBefore);
+
+          return [
+            currentDoneBefore >= beforeDoneBefore,
+            ...Object.entries(before.windows).map(([key, state]) => {
+              const compacted = instant(key) < currentDoneBefore;
+
+              return (
+                compacted ||
+                (current.windows[key] !== undefined &&
+                  (state !== "done" || current.windows[key] === "done"))
+              );
+            }),
+          ];
         });
 
         expect(kept.every(Boolean)).toBe(true);
@@ -628,4 +649,56 @@ describe("a windowed rest resource", () => {
     expect(maxInFlightA).toBeLessThanOrEqual(2);
     expect(destination.rows("leaves")).toHaveLength(8);
   });
+
+  it.effect.prop(
+    "keeps stored window entries bounded by concurrency as completed prefix windows advance",
+    [
+      Schema.Struct({
+        windowCount: Range(10, 24),
+        concurrency: Range(1, 4),
+      }),
+    ],
+    ([{ windowCount, concurrency }]) =>
+      Effect.promise(async () => {
+        const start = new Date(Date.now() - (windowCount - 0.5) * HOUR_MS);
+        const positions: Array<string> = [];
+
+        server.resetHandlers(
+          http.get(CHARGES, ({ request }) => {
+            const from = new URL(request.url).searchParams.get("created_gte") ?? "";
+
+            return HttpResponse.json([{ id: from }]);
+          }),
+        );
+
+        const charges = rest({ baseUrl: API, concurrency, retry: { maxRetries: 0 } }).resource(
+          "charges",
+          {
+            window: { from: "created_gte", to: "created_lt", start, size: { hours: 1 } },
+          },
+        );
+
+        for await (const item of charges.load({
+          lastValue: undefined,
+          resumeFrom: undefined,
+          signal: new AbortController().signal,
+          setEstimatedTotal: () => undefined,
+        })) {
+          const encoded = positionValueOf(item);
+
+          if (encoded !== undefined) {
+            positions.push(encoded);
+          }
+        }
+
+        const largest = Math.max(
+          0,
+          ...positions.map((encoded) => Object.keys(statesOf(encoded)).length),
+        );
+
+        expect(positions.length).toBeGreaterThanOrEqual(windowCount - 1);
+        expect(largest).toBeLessThanOrEqual(concurrency);
+      }),
+    { arbitrary: { runs: 20 } },
+  );
 });

@@ -91,12 +91,22 @@ const windowsOf = (position: string | undefined) => {
   const stored: unknown = position === undefined ? undefined : JSON.parse(position);
   const windows = read(isObject, stored, "windows");
 
-  return windows === undefined
-    ? undefined
-    : {
-        started: Object.keys(windows).length,
-        done: Object.values(windows).filter((state) => state === "done").length,
-      };
+  if (windows === undefined) {
+    return undefined;
+  }
+
+  const start = read(isString, stored, "start");
+  const doneBefore = read(isString, stored, "doneBefore");
+  const stepMs = read(isNumber, stored, "stepMs");
+  const compacted =
+    start !== undefined && doneBefore !== undefined && stepMs !== undefined && stepMs > 0
+      ? Math.max(0, Math.floor((Date.parse(doneBefore) - Date.parse(start)) / stepMs))
+      : 0;
+
+  return {
+    started: compacted + Object.keys(windows).length,
+    done: compacted + Object.values(windows).filter((state) => state === "done").length,
+  };
 };
 
 const progressOf = (state: unknown): ProgressState | null => {

@@ -162,10 +162,15 @@ const Unusable = Schema.Literals([
   "unparseable-end",
   "non-canonical-end",
   "end-before-start",
+  "non-canonical-done-before",
+  "done-before-before-start",
+  "done-before-at-end",
+  "unaligned-done-before",
   "empty-windows",
   "unknown-window",
   "non-iso-window-key",
   "before-start-window-key",
+  "before-done-before-window-key",
   "at-end-window-key",
   "after-end-window-key",
   "other-method",
@@ -190,6 +195,7 @@ interface WindowPosition {
   readonly stepMs?: number;
   readonly version?: number;
   readonly end?: string;
+  readonly doneBefore?: string;
 }
 
 const windowPosition = ({
@@ -200,8 +206,9 @@ const windowPosition = ({
   stepMs = DAY_MS,
   version = 1,
   end = "2024-01-03T00:00:00.000Z",
+  doneBefore = start,
 }: WindowPosition) =>
-  JSON.stringify({ version, resource, resourceMethod, start, stepMs, end, windows });
+  JSON.stringify({ version, resource, resourceMethod, start, stepMs, end, doneBefore, windows });
 
 const reasonOf = (unusable: typeof Unusable.Type) => {
   switch (unusable) {
@@ -221,6 +228,7 @@ const reasonOf = (unusable: typeof Unusable.Type) => {
     case "unknown-window":
     case "non-iso-window-key":
     case "before-start-window-key":
+    case "before-done-before-window-key":
     case "at-end-window-key":
     case "after-end-window-key": {
       return "window option changed";
@@ -229,6 +237,12 @@ const reasonOf = (unusable: typeof Unusable.Type) => {
     case "non-canonical-end":
     case "end-before-start": {
       return "valid end time";
+    }
+    case "non-canonical-done-before":
+    case "done-before-before-start":
+    case "done-before-at-end":
+    case "unaligned-done-before": {
+      return "valid window watermark";
     }
     case "empty-windows": {
       return "no started windows";
@@ -284,6 +298,18 @@ const positionOf = (unusable: typeof Unusable.Type) => {
     case "end-before-start": {
       return windowPosition({ windows: doneFirst, end: "2024-01-01T00:00:00.000Z" });
     }
+    case "non-canonical-done-before": {
+      return windowPosition({ windows: {}, doneBefore: "foo 2025" });
+    }
+    case "done-before-before-start": {
+      return windowPosition({ windows: {}, doneBefore: "2023-12-31T00:00:00.000Z" });
+    }
+    case "done-before-at-end": {
+      return windowPosition({ windows: {}, doneBefore: "2024-01-03T00:00:00.000Z" });
+    }
+    case "unaligned-done-before": {
+      return windowPosition({ windows: {}, doneBefore: "2024-01-01T12:00:00.000Z" });
+    }
     case "empty-windows": {
       return windowPosition({ windows: {} });
     }
@@ -295,6 +321,12 @@ const positionOf = (unusable: typeof Unusable.Type) => {
     }
     case "before-start-window-key": {
       return windowPosition({ windows: { "2023-12-31T00:00:00.000Z": "done" } });
+    }
+    case "before-done-before-window-key": {
+      return windowPosition({
+        doneBefore: "2024-01-02T00:00:00.000Z",
+        windows: { "2024-01-01T00:00:00.000Z": "done" },
+      });
     }
     case "at-end-window-key": {
       return windowPosition({ windows: { "2024-01-03T00:00:00.000Z": "done" } });
@@ -353,7 +385,6 @@ describe("a windowed rest resource handed a position it cannot use", () => {
 
   it("skips done windows, resumes started ones, omits empty pages and emits no position after the last window finishes", async () => {
     const requests: Array<string> = [];
-    const start = "2024-01-01T00:00:00.000Z";
     const second = "2024-01-02T00:00:00.000Z";
     const third = "2024-01-03T00:00:00.000Z";
     const end = "2024-01-04T00:00:00.000Z";
@@ -382,8 +413,8 @@ describe("a windowed rest resource handed a position it cannot use", () => {
       }),
       windowPosition({
         end,
+        doneBefore: second,
         windows: {
-          [start]: "done",
           [second]: { method: "GET", url: `${API}/charges?page=7` },
         },
       }),
@@ -395,16 +426,13 @@ describe("a windowed rest resource handed a position it cannot use", () => {
       positions: [
         windowPosition({
           end,
-          windows: {
-            [start]: "done",
-            [second]: "done",
-          },
+          doneBefore: third,
+          windows: {},
         }),
         windowPosition({
           end,
+          doneBefore: third,
           windows: {
-            [start]: "done",
-            [second]: "done",
             [third]: { method: "GET", url: `${API}/charges?page=8` },
           },
         }),

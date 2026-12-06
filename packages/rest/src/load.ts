@@ -68,10 +68,13 @@ const windowedPages = (
       const resourceMethod = methodOf(plan);
       const resumed =
         resumeFrom === undefined
-          ? { end: yield* Clock.currentTimeMillis, states: new Map<string, WindowState>() }
+          ? {
+              end: yield* Clock.currentTimeMillis,
+              doneBefore: window.start,
+              states: new Map<string, WindowState>(),
+            }
           : yield* windowsAt(plan, resourceMethod, window, resumeFrom);
       const { end } = resumed;
-      const totalSpans = Math.max(0, Math.ceil((end - window.start) / window.stepMs));
       const endpoint = resolveEndpoint(plan, plan.path, undefined);
       const nextPending = (
         iterator: ReturnType<typeof spansOf>,
@@ -97,7 +100,7 @@ const windowedPages = (
 
         return undefined;
       };
-      const pending = Stream.unfold(spansOf(window.start, end, window.stepMs), (iterator) =>
+      const pending = Stream.unfold(spansOf(resumed.doneBefore, end, window.stepMs), (iterator) =>
         Effect.sync(() => nextPending(iterator)),
       );
 
@@ -114,12 +117,26 @@ const windowedPages = (
           { concurrency: plan.concurrency, bufferSize: 1 },
         ),
         Stream.mapAccum(
-          (): ReadonlyMap<string, WindowState> => resumed.states,
+          () => ({
+            doneBefore: resumed.doneBefore,
+            states: resumed.states,
+          }),
           (before, { key, page }) => {
-            const states = new Map(before).set(key, page.next ?? DONE);
-            const finished =
-              states.size === totalSpans &&
-              Array.from(states.values()).every((state) => state === DONE);
+            const states = new Map(before.states).set(key, page.next ?? DONE);
+            let { doneBefore } = before;
+
+            while (doneBefore < end) {
+              const head = new Date(doneBefore).toISOString();
+
+              if (states.get(head) !== DONE) {
+                break;
+              }
+
+              states.delete(head);
+              doneBefore += window.stepMs;
+            }
+
+            const finished = doneBefore >= end;
             const fetched: Fetched = {
               records: page.records,
               url: page.url,
@@ -130,12 +147,12 @@ const windowedPages = (
                     plan.name,
                     resourceMethod,
                     window,
-                    { end, states },
+                    { end, doneBefore, states },
                     plan.credentialParam,
                   ),
             };
 
-            return [states, [fetched]];
+            return [{ doneBefore, states }, [fetched]];
           },
         ),
       );
