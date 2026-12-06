@@ -1,4 +1,5 @@
 import { datatap, RunError } from "datatap";
+import type { Resource } from "datatap";
 import { duckdb } from "datatap/duckdb";
 import { postgres } from "datatap/postgres";
 import { oauth2ClientCredentials, rest } from "datatap/rest";
@@ -19,6 +20,7 @@ import { fileFormat, integer, options, positionals } from "./options.ts";
 import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
 import { serve } from "./server.ts";
 import { START } from "./shop.fixture.ts";
+import { isString, read } from "./read.ts";
 import { snapshotDuckdb, snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
 
 const target = filesystemTarget(options);
@@ -52,6 +54,19 @@ const destination = () => {
   );
   return process.exit(2);
 };
+
+const POSITION = Symbol.for("@datatap/core/position");
+
+const withoutCheckpoints = (source: Resource): Resource => ({
+  ...source,
+  async *load(context) {
+    for await (const item of source.load(context)) {
+      if (!(POSITION in item)) {
+        yield item;
+      }
+    }
+  },
+});
 
 const shopResources = (api: string) => {
   const dropped =
@@ -106,16 +121,19 @@ const shopResources = (api: string) => {
 
 const mainResources = (api: string) => {
   const { customers, orders, search, notes } = shopResources(api);
+  const loaded = options.search ? search : orders;
 
   return (
-    options.notes ? [customers, notes] : [customers, options.search ? search : orders]
+    options.notes
+      ? [customers, notes]
+      : [customers, options["no-checkpoints"] ? withoutCheckpoints(loaded) : loaded]
   ).filter((resource) => options.only === undefined || resource.name === options.only);
 };
 
 const holderResources = (api: string) => {
   const { customers, orders } = shopResources(api);
 
-  return [customers, orders];
+  return [customers, withoutCheckpoints(orders)];
 };
 
 interface Attempt {
@@ -135,6 +153,7 @@ const attempt = async ({ resources, signal, tag, onProgress }: Attempt) => {
     }).run(resources, {
       signal,
       fullRefresh: options["full-refresh"],
+      deadline: options.deadline === undefined ? undefined : integer("deadline", options.deadline),
       onProgress: (event) => {
         console.log(`${tag}progress ${JSON.stringify(event)}`);
         onProgress(event);
@@ -254,6 +273,12 @@ const check = async (step: string | undefined) => {
 
   const results = checkStep(step, {
     ...taken,
+    previousLoadIds: (previous, table) => {
+      const path = join(evidence, `${previous.replace("/", "-")}.dump.json`);
+      const stored: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+
+      return (read(Array.isArray, stored, "tables", table, "loadIds") ?? []).filter(isString);
+    },
     log: (name) => {
       const path = join(evidence, `${name}.log`);
 

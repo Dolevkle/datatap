@@ -1,7 +1,7 @@
 description: Each batch writes and commits the state in its own transaction before its rows are written.
 --- a/packages/core/src/engine/client.ts
 +++ b/packages/core/src/engine/client.ts
-@@ -115,7 +115,11 @@
+@@ -115,7 +115,11 @@ export class DestinationClient extends Context.Service<
            upsert: (table, rows) =>
              callDestination(destination, "upsert rows", () => transaction.upsert(table, rows)),
            writeState: (table, state) =>
@@ -16,14 +16,14 @@ description: Each batch writes and commits the state in its own transaction befo
          const transaction = <A, E, R>(
 --- a/packages/core/src/engine/load.ts
 +++ b/packages/core/src/engine/load.ts
-@@ -106,6 +106,10 @@
-   ) {
-     const totals = claimed ?? (yield* claimTable(transaction));
-     const records = yield* admitBatch(resource, totals.tracker, batch);
-+    yield* transaction.writeState(
-+      resource.table,
-+      yield* serializeState(resource.table, { version: 2, schema: totals.table, cursor: totals.tracker?.state() }),
-+    );
+@@ -200,6 +200,10 @@ export const loadResource = Effect.fn("loadResource")(function* (
  
-     if (records.length === 0) {
-       return totals;
+       const open = yield* claim;
+       const records = yield* admitBatch(resource, open.tracker, batch);
++      yield* transaction.writeState(
++        resource.table,
++        yield* serializeState(resource.table, { version: 2, schema: open.table, cursor: open.tracker?.state() }),
++      );
+ 
+       if (records.length === 0) {
+         return open;

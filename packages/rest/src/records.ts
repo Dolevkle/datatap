@@ -66,10 +66,12 @@ export const resolveEndpoint = (
 export interface RecordPage {
   readonly records: ReadonlyArray<JsonObject>;
   readonly url: URL;
+  readonly next: PageRequest | undefined;
 }
 
 export const streamPages = (
   endpoint: ResolvedEndpoint,
+  resumeAt: PageRequest | undefined,
   signal: AbortSignal,
   setEstimatedTotal: ((count: number) => void) | undefined,
 ) =>
@@ -123,7 +125,13 @@ export const streamPages = (
         });
       }
 
-      const pages: ReadonlyArray<RecordPage> = [{ records: selection.records, url }];
+      const pages: ReadonlyArray<RecordPage> = [
+        {
+          records: selection.records,
+          url,
+          next: next.kind === "next" ? next.request : undefined,
+        },
+      ];
       const result = [
         pages,
         next.kind === "next" ? Option.some(next.request) : Option.none<PageRequest>(),
@@ -132,5 +140,5 @@ export const streamPages = (
       return result;
     });
 
-    return Stream.paginate(firstPage(endpoint.paginator, endpoint.request), fetchPage);
+    return Stream.paginate(resumeAt ?? firstPage(endpoint.paginator, endpoint.request), fetchPage);
   });

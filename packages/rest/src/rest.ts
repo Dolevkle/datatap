@@ -279,6 +279,10 @@ export const rest = (options: RestOptions): RestSource => {
       validate: schema === undefined ? undefined : validatorFor(name, schema),
       keep: resourceOptions.filter,
       parent: parentLinkOf(name, path, resourceOptions),
+      credentialParam:
+        options.auth?.type === "api-key" && options.auth.location === "query"
+          ? options.auth.name
+          : undefined,
       concurrency: options.concurrency ?? 1,
       client,
     };

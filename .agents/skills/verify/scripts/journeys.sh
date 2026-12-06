@@ -9,9 +9,9 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
-FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure dependent search"
-DUCKDB_JOURNEYS="crash incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
+ALL_JOURNEYS="crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
+FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent search"
+DUCKDB_JOURNEYS="crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
 duckdb_skip_reason() {
   case "$1" in
     cancel-commit) echo "a DuckDB COMMIT never waits for another transaction, so no commit can be held and cancelled" ;;
@@ -216,15 +216,36 @@ plain_step() {
   check "$journey/$step"
 }
 
-journey_crash() {
-  serve crash-kill.server --hang-on-page 4
-  run_later crash-kill.run "$api"
-  wait_for "$evidence/crash-kill.server.log" '^hanging /orders' "$run_pid" || true
+kill_then_rerun() {
+  serve "$1-kill.server" --hang-on-page "$2"
+  port="${api##*:}"
+  run_later "$1-kill.run" "$api"
+  wait_for "$evidence/$1-kill.server.log" '^hanging /orders' "$run_pid" || true
   kill -9 "$run_pid" 2>/dev/null || true
-  finish "$run_pid" crash-kill.run
+  finish "$run_pid" "$1-kill.run"
   stop "$server_pid"
-  check crash/kill
-  plain_step crash rerun
+  check "$1/kill"
+  plain_step "$1" rerun --port "$port"
+}
+
+journey_crash() {
+  kill_then_rerun crash 4
+}
+
+journey_resume() {
+  kill_then_rerun resume 6
+}
+
+journey_deadline() {
+  serve deadline-finish.server --page-delay-ms 100
+  attempt=1
+  while [ "$attempt" -le 20 ]; do
+    run_now "deadline-$attempt.run" "$api" --deadline 350
+    grep -q '"status":"partial"' "$evidence/deadline-$attempt.run.log" || break
+    attempt=$((attempt + 1))
+  done
+  stop "$server_pid"
+  check deadline/finish
 }
 
 journey_incremental() {
@@ -235,7 +256,7 @@ journey_incremental() {
 
 journey_failure() {
   plain_step failure fail --fail-on-page 3
-  plain_step failure recover
+  plain_step failure recover --port "${api##*:}"
 }
 
 journey_schema() {
@@ -278,7 +299,7 @@ journey_overlap_locked() {
   serve overlap-locked-race.server-b --hang-on-page 4
   server_b=$server_pid
   api_b=$api
-  run_later overlap-locked-race.run-b "$api_b"
+  run_later overlap-locked-race.run-b "$api_b" --no-checkpoints
   holder_pid=$run_pid
   wait_for "$evidence/overlap-locked-race.server-b.log" '^hanging /orders' "$holder_pid" || true
   serve overlap-locked-race.server-a
@@ -358,7 +379,7 @@ journey_cancel() {
   finish "$run_pid" cancel-abort.run
   stop "$server_pid"
   check cancel/abort
-  plain_step cancel rerun
+  plain_step cancel rerun --port "${api##*:}"
 }
 
 journey_cancel_lock() {
@@ -374,7 +395,7 @@ journey_cancel_lock() {
   serve cancel-lock-race.server-b --hang-on-page 4
   server_b=$server_pid
   api_b=$api
-  run_later cancel-lock-race.run-b "$api_b"
+  run_later cancel-lock-race.run-b "$api_b" --no-checkpoints
   holder_pid=$run_pid
   wait_for "$evidence/cancel-lock-race.server-b.log" '^hanging /orders' "$holder_pid" || true
   serve cancel-lock-race.server-a
@@ -463,7 +484,7 @@ journey_destination_failure() {
     serve destination-failure-race.server-b --hang-on-page 4
     server_b=$server_pid
     api_b=$api
-    run_later destination-failure-race.run-b "$api_b"
+    run_later destination-failure-race.run-b "$api_b" --no-checkpoints
     holder_pid=$run_pid
     wait_for "$evidence/destination-failure-race.server-b.log" '^hanging /orders' "$holder_pid" || true
     serve destination-failure-race.server-a
@@ -481,7 +502,7 @@ journey_destination_failure() {
     failing_destination_run auth "--postgres $bad_password_url $pg_schema"
     failing_destination_run refused "--postgres $refused_url $pg_schema"
     serve destination-failure-dropped.server --hang-on-page 4
-    run_later destination-failure-dropped.run "$api"
+    run_later destination-failure-dropped.run "$api" --no-checkpoints
     wait_for "$evidence/destination-failure-dropped.server.log" '^hanging /orders' "$run_pid" || true
     node "$harness" drop-idle --postgres "$postgres_url" >"$evidence/destination-failure-dropped.drop.log" 2>&1 || true
     release "$api"

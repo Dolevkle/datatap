@@ -2,6 +2,7 @@ import { Checker } from "./checker.ts";
 import type { Evidence } from "./checker.ts";
 import { FIRST_CURSOR, START, TOUCHED_CURSOR } from "./cursors.ts";
 import { dependentSteps } from "./dependent.checks.ts";
+import { resumeSteps, servedOrders } from "./resume.checks.ts";
 import { searchSteps } from "./search.checks.ts";
 import { filesystemSteps } from "./filesystem.checks.ts";
 
@@ -21,43 +22,8 @@ const ORDER_COLUMNS = [
   "items:json",
   "updated_at:timestamp",
 ];
-const FAILING_URL = /GET http:\/\/127\.0\.0\.1:\d+\/orders\?\S*page=3 /;
-
-const servedOrders = (lines: ReadonlyArray<string>) =>
-  lines.flatMap((line) =>
-    line.startsWith("served /orders ") ? [line.slice("served /orders ".length)] : [],
-  );
 
 type Step = (check: Checker) => void;
-
-const crashKill: Step = (check) => {
-  const run = check.run("run");
-
-  check.exit("run", run, 137);
-  check.equal(
-    "killed-while-orders-page-4-hangs",
-    check
-      .server("server")
-      .findLast((line) => line.startsWith("hanging "))
-      ?.split(" since=")[0],
-    "hanging /orders page=4",
-  );
-  check.equal("batch-written-before-kill", run.progress.at(-1), "batch-loaded:orders:50");
-  check.rows("customers", 5);
-  check.missing("orders");
-  check.stateTables(["customers"]);
-};
-
-const crashRerun: Step = (check) => {
-  const run = check.run("run");
-
-  check.exit("run", run, 0);
-  check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
-  check.healthyOrders(FIRST_CURSOR);
-  check.loadIds("orders", [run.loadId]);
-  check.rows("customers", 5);
-  check.loadIds("customers", [run.loadId]);
-};
 
 const firstLoad: Step = (check) => {
   const run = check.run("run");
@@ -98,40 +64,6 @@ const incrementalRepeat: Step = (check) => {
   check.healthyOrders(TOUCHED_CURSOR);
   check.loadCount("orders", 2);
   check.equal("refunded-ids", check.evidence.snapshot.refunded, [1, 2, 3]);
-};
-
-const failureFail: Step = (check) => {
-  const run = check.run("run");
-
-  check.exit("run", run, 1);
-  check.equal(
-    "server-failed-page-3",
-    check.server("server").some((line) => line.startsWith("failing /orders page=3 ")),
-    true,
-  );
-  check.equal(
-    "batch-written-before-failure",
-    run.progress.includes("batch-loaded:orders:50"),
-    true,
-  );
-  check.equal("kind", run.kind, "transient");
-  check.equal("retryable", run.retryable, true);
-  check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:failed"]);
-  check.holds(
-    "message-names-503",
-    (run.message ?? "").includes("returned 503 Service Unavailable"),
-    "a message containing: returned 503 Service Unavailable",
-    run.message,
-  );
-  check.holds(
-    "message-names-url",
-    FAILING_URL.test(run.message ?? ""),
-    `a message matching ${String(FAILING_URL)}`,
-    run.message,
-  );
-  check.rows("customers", 5);
-  check.missing("orders");
-  check.stateTables(["customers"]);
 };
 
 const failureRecover: Step = (check) => {
@@ -197,9 +129,10 @@ const settleAfter =
   (race: string): Step =>
   (check) => {
     const run = check.run("run");
-    const ordersLoadedInRace = [`${race}.run-a`, `${race}.run-b`].some(
-      (name) => (check.run(name).rowCounts["orders"] ?? 0) > 0,
+    const writers = [check.run(`${race}.run-a`), check.run(`${race}.run-b`)].filter(
+      (each) => (each.rowCounts["orders"] ?? 0) > 0,
     );
+    const ordersLoadedInRace = writers.length > 0;
 
     check.exit("run", run, 0);
     check.equal("outcomes", run.outcomes, [
@@ -207,7 +140,7 @@ const settleAfter =
       `orders:loaded:${ordersLoadedInRace ? 0 : 250}`,
     ]);
     check.healthyOrders(FIRST_CURSOR);
-    check.loadCount("orders", 1);
+    check.loadIds("orders", ordersLoadedInRace ? writers.map((each) => each.loadId) : [run.loadId]);
     check.rows("customers", 5);
     check.loadIds("customers", [run.loadId]);
   };
@@ -248,6 +181,7 @@ const otherTableRace: Step = (check) => {
 
 const concurrentRace: Step = (check) => {
   const runs = [check.run("run-a"), check.run("run-b")];
+  const writers = runs.filter((run) => (run.rowCounts["orders"] ?? 0) > 0);
 
   runs.forEach((run, index) => {
     check.exit(`run-${index === 0 ? "a" : "b"}`, run, 0);
@@ -258,21 +192,18 @@ const concurrentRace: Step = (check) => {
     250,
   );
   check.healthyOrders(FIRST_CURSOR);
-  check.loadCount("orders", 1);
+  check.loadIds(
+    "orders",
+    writers.map((run) => run.loadId),
+  );
+  check.loadRows(
+    "orders",
+    Object.fromEntries(
+      writers.map((run) => [run.loadId ?? "missing", run.rowCounts["orders"] ?? 0]),
+    ),
+  );
   check.rows("customers", 5);
   check.loadCount("customers", 1);
-};
-
-const cancelAbort: Step = (check) => {
-  const run = check.run("run");
-
-  check.cancelled("run", run, ["customers:loaded:5", "orders:failed"]);
-  check.stoppedBeforeRelease("run");
-  check.equal("batch-written-before-cancel", run.progress.includes("batch-loaded:orders:50"), true);
-  check.rows("customers", 5);
-  check.loadIds("customers", [run.loadId]);
-  check.missing("orders");
-  check.stateTables(["customers"]);
 };
 
 const cancelLockRace: Step = (check) => {
@@ -426,13 +357,9 @@ const droppedConnection: Step = (check) => {
 };
 
 const STEPS = new Map<string, Step>([
-  ["crash/kill", crashKill],
-  ["crash/rerun", crashRerun],
   ["incremental/seed", firstLoad],
   ["incremental/touch", incrementalTouch],
   ["incremental/repeat", incrementalRepeat],
-  ["failure/fail", failureFail],
-  ["failure/recover", failureRecover],
   ["schema/first", schemaFirst],
   ["schema/replace", schemaReplace],
   ["schema/full-refresh", schemaFullRefresh],
@@ -443,8 +370,6 @@ const STEPS = new Map<string, Step>([
   ["overlap-locked/other-table", otherTableRace],
   ["overlap-concurrent/race", concurrentRace],
   ["overlap-concurrent/settle", settle],
-  ["cancel/abort", cancelAbort],
-  ["cancel/rerun", crashRerun],
   ["cancel-lock/race", cancelLockRace],
   ["cancel-lock/settle", settle],
   ["cancel-commit/seed", firstLoad],
@@ -462,6 +387,7 @@ const STEPS = new Map<string, Step>([
   ["destination-failure/refused", refusedConnection],
   ["destination-failure/dropped", droppedConnection],
   ["destination-failure/recover", failureRecover],
+  ...resumeSteps,
   ...dependentSteps,
   ...searchSteps,
 ]);

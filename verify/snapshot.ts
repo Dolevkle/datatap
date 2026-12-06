@@ -16,7 +16,7 @@ const statsSql = (table: string, cursor: string) =>
   `SELECT count(*) AS rows, count(DISTINCT id) AS distinct_ids, max(${cursor}) AS max_cursor FROM ${table}`;
 
 const loadIdsSql = (table: string) =>
-  `SELECT DISTINCT _datatap_load_id AS load_id FROM ${table} ORDER BY load_id`;
+  `SELECT _datatap_load_id AS load_id, count(*) AS load_rows FROM ${table} GROUP BY _datatap_load_id ORDER BY load_id`;
 
 const refundedSql = (table: string) =>
   `SELECT id FROM ${table} WHERE status = 'refunded' ORDER BY id`;
@@ -52,6 +52,13 @@ const toStats = (
 
       return typeof loadId === "string" ? loadId : null;
     }),
+    loadRows: Object.fromEntries(
+      loadIds.flatMap((row) => {
+        const loadId = row["load_id"];
+
+        return typeof loadId === "string" ? [[loadId, Number(row["load_rows"])]] : [];
+      }),
+    ),
     maxCursor:
       maxCursor === undefined || maxCursor === null
         ? null

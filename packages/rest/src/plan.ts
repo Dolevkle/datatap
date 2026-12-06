@@ -34,6 +34,7 @@ export interface ResourcePlan {
     | undefined;
   readonly keep: ((record: RestRecord) => boolean) | undefined;
   readonly parent: ParentLink | undefined;
+  readonly credentialParam: string | undefined;
   readonly concurrency: number;
   readonly client: Layer.Layer<RestClient>;
 }
