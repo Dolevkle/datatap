@@ -199,7 +199,7 @@ const readParquetTimestampColumn = async (storage: Storage, table: string, colum
 
 describeDestinationContract({
   name: "filesystem (jsonl)",
-  supportsMerge: false,
+  supportsMerge: true,
   runs: { differential: 25, text: 40, int64: 40, timestamp: 60 },
   create: async () => {
     const directory = mkdtempSync(join(tmpdir(), "datatap-fs-jsonl-contract-"));
@@ -218,7 +218,7 @@ describeDestinationContract({
 
 describeDestinationContract({
   name: "filesystem (parquet)",
-  supportsMerge: false,
+  supportsMerge: true,
   runs: { differential: 25, text: 40, int64: 40, timestamp: 60 },
   create: async () => {
     const directory = mkdtempSync(join(tmpdir(), "datatap-fs-parquet-contract-"));

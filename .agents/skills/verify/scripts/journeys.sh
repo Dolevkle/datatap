@@ -10,7 +10,7 @@ usage() {
 }
 
 ALL_JOURNEYS="crash incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
-FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure"
+FILE_JOURNEYS="crash incremental failure schema overlap-concurrent cancel destination-failure dependent search"
 DUCKDB_JOURNEYS="crash incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
 duckdb_skip_reason() {
   case "$1" in

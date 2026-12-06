@@ -5,7 +5,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import type { CreateBucketCommandInput } from "@aws-sdk/client-s3";
-import { filesystem, localDirectory } from "datatap/filesystem";
+import { committedFiles, filesystem, localDirectory } from "datatap/filesystem";
 import type { FileFormat, Storage } from "datatap/filesystem";
 import { s3 } from "datatap/filesystem/s3";
 import { parquetReadObjects } from "hyparquet";
@@ -121,14 +121,10 @@ interface Manifest {
   readonly files: ReadonlyArray<string>;
 }
 
-const parseManifest = (json: string): Manifest => {
-  const parsed: unknown = JSON.parse(json);
-
-  return {
-    state: read(isString, parsed, "state"),
-    files: (read(Array.isArray, parsed, "files") ?? []).filter(isString),
-  };
-};
+const manifestOf = async (storage: Storage, table: string, json: string): Promise<Manifest> => ({
+  state: read(isString, JSON.parse(json), "state"),
+  files: ((await committedFiles(storage, table)) ?? []).map((file) => file.key),
+});
 
 const isNumberOrBigInt = (candidate: unknown): candidate is number | bigint =>
   typeof candidate === "number" || typeof candidate === "bigint";
@@ -228,7 +224,12 @@ export const snapshotFilesystem = async (target: FilesystemTarget): Promise<Snap
 
           return stored === undefined
             ? []
-            : [[table, parseManifest(new TextDecoder().decode(stored.body))] as const];
+            : [
+                [
+                  table,
+                  await manifestOf(storage, table, new TextDecoder().decode(stored.body)),
+                ] as const,
+              ];
         }),
       )
     ).flat(),
@@ -266,7 +267,7 @@ export const snapshotFilesystem = async (target: FilesystemTarget): Promise<Snap
         return `${id} ${String(row?.status)} ${String(row?.updatedAt)}`;
       }),
     misparented: (rows.get("notes") ?? []).filter(
-      (row) => row.id === undefined || row.customersId !== row.id / 100,
+      (row) => row.id === undefined || row.customersId !== Math.trunc(row.id / 100),
     ).length,
     state: manifests.size === 0 ? "missing" : states,
     strays: (await dataKeys(target))

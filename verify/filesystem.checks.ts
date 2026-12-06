@@ -1,57 +1,10 @@
 import type { Checker } from "./checker.ts";
-import { FIRST_CURSOR, TOUCHED_CURSOR } from "./cursors.ts";
-import type { CursorState } from "./report.ts";
+import { FIRST_CURSOR } from "./cursors.ts";
 
 type Step = (check: Checker) => void;
 
 const ORDERS = 250;
-const TOUCHED = 3;
 const LOST_RACE_HINT = "The files this run wrote were removed";
-
-const servedOrders = (lines: ReadonlyArray<string>) =>
-  lines.flatMap((line) =>
-    line.startsWith("served /orders ") ? [line.slice("served /orders ".length)] : [],
-  );
-
-const appendedOrders = (check: Checker, rows: number, cursor: CursorState) => {
-  const stats = check.table("orders");
-
-  check.equal(
-    "orders-rows-and-distinct-ids",
-    stats === "missing" ? "missing" : [stats.rows, stats.distinctIds],
-    [rows, ORDERS],
-  );
-  check.cursor(cursor);
-  check.stateTables(["customers", "orders"]);
-};
-
-const incrementalTouch: Step = (check) => {
-  const run = check.run("run");
-
-  check.exit("run", run, 0);
-  check.equal("orders-requests", servedOrders(check.server("server")), [
-    `page=1 since=${String(FIRST_CURSOR.value)} rows=5`,
-  ]);
-  check.equal("outcomes", run.outcomes, ["customers:loaded:5", `orders:loaded:${TOUCHED}`]);
-  appendedOrders(check, ORDERS + TOUCHED, TOUCHED_CURSOR);
-  check.loadIds("orders", [check.run("seed.run").loadId, run.loadId]);
-  check.equal("refunded-ids", check.evidence.snapshot.refunded, [1, 2, 3]);
-  check.rows("customers", 5);
-  check.loadIds("customers", [run.loadId]);
-};
-
-const incrementalRepeat: Step = (check) => {
-  const run = check.run("run");
-
-  check.exit("run", run, 0);
-  check.equal("orders-requests", servedOrders(check.server("server")), [
-    `page=1 since=${String(TOUCHED_CURSOR.value)} rows=1`,
-  ]);
-  check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:loaded:0"]);
-  appendedOrders(check, ORDERS + TOUCHED, TOUCHED_CURSOR);
-  check.loadCount("orders", 2);
-  check.equal("refunded-ids", check.evidence.snapshot.refunded, [1, 2, 3]);
-};
 
 const concurrentRace: Step = (check) => {
   const runs = [check.run("run-a"), check.run("run-b")];
@@ -123,8 +76,6 @@ const unreachableEndpoint: Step = (check) => {
 };
 
 export const filesystemSteps: ReadonlyArray<readonly [string, Step]> = [
-  ["incremental/touch", incrementalTouch],
-  ["incremental/repeat", incrementalRepeat],
   ["overlap-concurrent/race", concurrentRace],
   ["destination-failure/locked", heldLock],
   ["destination-failure/no-bucket", missingBucket],

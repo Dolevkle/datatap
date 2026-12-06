@@ -4,7 +4,7 @@ import { ByteWriter, ParquetWriter, schemaFromColumnData } from "hyparquet-write
 import type { BasicType, SchemaElement } from "hyparquet-writer";
 
 import { UnwritableValue } from "./errors.ts";
-import { toEpochMicros } from "./timestamp.ts";
+import { fromEpochMicros, toEpochMicros } from "./timestamp.ts";
 
 export type FileFormat = "jsonl" | "parquet";
 
@@ -18,7 +18,7 @@ type Value = Row[string] | undefined;
 
 const text = new TextEncoder();
 
-const jsonValue = (column: ColumnSchema, value: Value) => {
+const jsonValue = (table: TableSchema, column: ColumnSchema, value: Value) => {
   if (value === undefined) {
     return "null";
   }
@@ -27,11 +27,17 @@ const jsonValue = (column: ColumnSchema, value: Value) => {
     return value.toString();
   }
 
+  if (column.type === "timestamp") {
+    const micros = parquetValue(table, column, value);
+
+    return typeof micros === "bigint" ? JSON.stringify(fromEpochMicros(micros)) : "null";
+  }
+
   return column.type === "json" && typeof value === "string" ? value : JSON.stringify(value);
 };
 
 const jsonLine = (table: TableSchema, row: Row) =>
-  `{${table.columns.map((column) => `${JSON.stringify(column.name)}:${jsonValue(column, row[column.name])}`).join(",")}}\n`;
+  `{${table.columns.map((column) => `${JSON.stringify(column.name)}:${jsonValue(table, column, row[column.name])}`).join(",")}}\n`;
 
 const jsonLines = (table: TableSchema): FileEncoder => ({
   columns: table.columns.length,
@@ -98,7 +104,7 @@ const decodeJson = (table: TableSchema, column: ColumnSchema, value: string) => 
   }
 };
 
-const parquetValue = (table: TableSchema, column: ColumnSchema, value: Value) => {
+export const parquetValue = (table: TableSchema, column: ColumnSchema, value: Value) => {
   if (value === undefined || value === null) {
     return null;
   }
@@ -146,7 +152,7 @@ const takeBytes = (writer: ByteWriter) => {
   return bytes;
 };
 
-const parquet = (table: TableSchema): FileEncoder => {
+const parquet = (table: TableSchema, bloomFilter: boolean): FileEncoder => {
   const writer = new ByteWriter();
   const parquetWriter = new ParquetWriter({
     writer,
@@ -160,6 +166,7 @@ const parquet = (table: TableSchema): FileEncoder => {
         columnData: table.columns.map((column) => ({
           name: column.name,
           data: rows.map((row) => parquetValue(current, column, row[column.name])),
+          bloomFilter: bloomFilter && column.primaryKey,
         })),
         rowGroupSize: rows.length,
       });
@@ -174,5 +181,8 @@ const parquet = (table: TableSchema): FileEncoder => {
   };
 };
 
-export const createEncoder = (format: FileFormat, table: TableSchema): FileEncoder =>
-  format === "parquet" ? parquet(table) : jsonLines(table);
+export const createEncoder = (
+  format: FileFormat,
+  table: TableSchema,
+  bloomFilter: boolean,
+): FileEncoder => (format === "parquet" ? parquet(table, bloomFilter) : jsonLines(table));

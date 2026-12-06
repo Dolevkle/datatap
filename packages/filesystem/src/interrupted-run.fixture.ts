@@ -16,9 +16,7 @@ const target =
 const progress = { partSizeWritten: false };
 
 const observed = (inner: Storage): Storage => ({
-  read: (key) => inner.read(key),
-  write: (key, body, condition) => inner.write(key, body, condition),
-  delete: (key) => inner.delete(key),
+  ...inner,
   upload: async (key) => {
     const upload = await inner.upload(key);
     let written = 0;

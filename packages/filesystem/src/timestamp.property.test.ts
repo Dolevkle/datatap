@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Schema } from "effect";
 
-import { toEpochMicros } from "./timestamp.ts";
+import { fromEpochMicros, toEpochMicros } from "./timestamp.ts";
 
 const intBetween = (minimum: number, maximum: number) =>
   Schema.Int.check(Schema.isBetween({ minimum, maximum }));
@@ -44,4 +44,20 @@ describe("toEpochMicros", () => {
   it("returns undefined for text that is not an ISO timestamp", () => {
     expect(toEpochMicros("yesterday")).toBeUndefined();
   });
+});
+
+describe("fromEpochMicros", () => {
+  it.prop(
+    "spells an instant in UTC with six fraction digits that toEpochMicros reads back",
+    [Instant],
+    ([instant]) => {
+      const micros = BigInt(instant.seconds) * 1_000_000n + BigInt(instant.micros);
+      const spelled = fromEpochMicros(micros);
+
+      expect({ spelled, micros: toEpochMicros(spelled) }).toStrictEqual({
+        spelled: spell({ ...instant, offsetMinutes: 0, separator: "T" }),
+        micros,
+      });
+    },
+  );
 });

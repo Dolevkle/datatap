@@ -1,6 +1,8 @@
+import { Predicate } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PART_SIZE } from "./s3.ts";
+import { listAll } from "./storage.ts";
 import type { Storage } from "./storage.ts";
 
 const bytes = (value: string) => new TextEncoder().encode(value);
@@ -9,6 +11,20 @@ const textOf = (stored: { readonly body: Uint8Array } | undefined) =>
   stored === undefined ? undefined : new TextDecoder().decode(stored.body);
 
 const conflict = { _tag: "StateConflict", kind: "transient" };
+
+const store = async (storage: Storage, key: string, value: string) => {
+  const upload = await storage.upload(key);
+  await upload.part(bytes(value));
+  await upload.complete();
+};
+
+const listed = async (storage: Storage, prefix: string) =>
+  (await listAll(storage.list(prefix)))
+    .map(({ key, lastModified }) => ({ key, dated: Predicate.isDate(lastModified) }))
+    .toSorted((left, right) => left.key.localeCompare(right.key));
+
+const rangeText = async (storage: Storage, key: string, start: number, end: number) =>
+  new TextDecoder().decode(await storage.readRange(key, start, end));
 
 export const describeStorage = (name: string, makeStorage: () => Promise<Storage>) => {
   describe(`${name} storage`, () => {
@@ -111,6 +127,43 @@ export const describeStorage = (name: string, makeStorage: () => Promise<Storage
         return offset + chunk.length;
       }, 0);
       expect(Buffer.compare(stored?.body ?? new Uint8Array(), expected)).toBe(0);
+    });
+
+    it("lists the objects whose keys start with a prefix, with their modification time", async () => {
+      const storage = await makeStorage();
+      await Promise.all(
+        ["a/1.jsonl", "a/deep/2.jsonl", "ab/3.jsonl", "b/4.jsonl"].map((key) =>
+          store(storage, key, key),
+        ),
+      );
+
+      expect({
+        folder: await listed(storage, "a/"),
+        partial: await listed(storage, "a"),
+        missing: await listed(storage, "c/"),
+      }).toStrictEqual({
+        folder: [
+          { key: "a/1.jsonl", dated: true },
+          { key: "a/deep/2.jsonl", dated: true },
+        ],
+        partial: [
+          { key: "a/1.jsonl", dated: true },
+          { key: "a/deep/2.jsonl", dated: true },
+          { key: "ab/3.jsonl", dated: true },
+        ],
+        missing: [],
+      });
+    });
+
+    it("reads a byte range of an object, cut at the end of the object", async () => {
+      const storage = await makeStorage();
+      await store(storage, "t/digits.txt", "0123456789");
+
+      expect({
+        middle: await rangeText(storage, "t/digits.txt", 2, 5),
+        empty: await rangeText(storage, "t/digits.txt", 5, 5),
+        tail: await rangeText(storage, "t/digits.txt", 8, 20),
+      }).toStrictEqual({ middle: "234", empty: "", tail: "89" });
     });
 
     it("deletes an object, and deleting a missing key succeeds", async () => {

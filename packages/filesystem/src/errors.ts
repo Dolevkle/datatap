@@ -27,19 +27,6 @@ export class StateLocked extends Schema.TaggedError<
   }
 }
 
-export class MergeNotSupported extends Schema.TaggedError<
-  MergeNotSupported,
-  { readonly brand: unique symbol }
->()("MergeNotSupported", { table: Schema.String, message: Schema.String }) {
-  get kind(): FailureKind {
-    return "data";
-  }
-
-  get hint() {
-    return 'The filesystem destination writes files and cannot update rows in place. Use write: "append" or write: "replace" for this resource, or a database destination such as datatap/postgres.';
-  }
-}
-
 export class UnwritableValue extends Schema.TaggedError<
   UnwritableValue,
   { readonly brand: unique symbol }

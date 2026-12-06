@@ -10,13 +10,33 @@ const INVARIANTS = [
 const VARIANTS = {
   baseline: {
     description:
-      "Faithful model of packages/filesystem/src/filesystem.ts (claim, truncate, insert/closeFile/openFile, completeFiles + partial-failure cleanup, conditional storage.write + conflict/lock cleanup, post-replace delete, rollback, SIGKILL).",
+      "Faithful model of packages/filesystem/src/filesystem.ts (claim, truncate, insert/closeFile/openFile, completeFiles + partial-failure cleanup, merge rewrites, conditional storage.write + conflict/lock cleanup, recovery re-read after an ambiguous write, post-commit obsolete delete, orphan cleanup, rollback, SIGKILL).",
     expectedFailure: null,
   },
   "delete-on-ambiguous-write": {
     description:
-      "Broken variant: commitState deletes newKeys on ANY storage.write error instead of only StateConflict and StateLocked.",
+      "Broken variant: writeManifest deletes runKeys on ANY storage.write error without reading the state object again.",
     expectedFailure: "NoDanglingManifest",
+  },
+  "recover-deletes-all-run-keys": {
+    description:
+      "Broken variant (pre-d296e17 confirmWritten): after an ambiguous write, the run counts as landed only when the state object lists every new file, and otherwise deletes all runKeys.",
+    expectedFailure: "NoDanglingManifest",
+  },
+  "cleanup-keeps-own-manifest": {
+    description:
+      "Broken variant (pre-d296e17 removeOrphans): orphan cleanup keeps only this run's own manifest instead of the state object read again after the listing.",
+    expectedFailure: "NoDanglingManifest",
+  },
+  "cleanup-ignores-age": {
+    description:
+      "Broken variant: orphan cleanup deletes unlisted files of writers that are still running (minAgeMs shorter than a run).",
+    expectedFailure: "NoDanglingManifest",
+  },
+  "skip-rewrite-abort": {
+    description:
+      "Broken variant: storeRewrite does not abort the upload of a rewritten copy when part or complete fails.",
+    expectedFailure: "NoStrayAfterCleanAbortOrConflict",
   },
   "delete-old-before-state-write": {
     description:
@@ -56,6 +76,7 @@ const WORKLOADS = [
   { mode: "replace", targetFiles: 0 },
   { mode: "replace", targetFiles: 1 },
   { mode: "replace", targetFiles: 2 },
+  { mode: "merge", targetFiles: 1 },
 ];
 
 const cloneWriter = (w) => ({
@@ -72,6 +93,11 @@ const cloneWriter = (w) => ({
   deleteQueue: w.deleteQueue.slice(),
   deleteContext: w.deleteContext,
   abortQueue: w.abortQueue.slice(),
+  mergeQueue: w.mergeQueue.slice(),
+  rewrites: w.rewrites.slice(),
+  obsolete: w.obsolete.slice(),
+  intended: w.intended === null ? null : w.intended.slice(),
+  listed: w.listed.slice(),
 });
 
 const cloneState = (s) => ({
@@ -110,7 +136,7 @@ const enterRollback = (nw) => {
 };
 
 const writerKey = (w) =>
-  `${w.pc}|${w.claimedVersion === undefined ? "u" : w.claimedVersion === null ? "n" : w.claimedVersion}|${w.claimedFiles.join(",")}|${w.truncated ? 1 : 0}|${w.openFile ?? ""}|${w.pendingFiles.join(",")}|${w.completedCount}|${w.deleteQueue.join(",")}|${w.deleteContext}|${w.abortQueue.join(",")}`;
+  `${w.pc}|${w.claimedVersion === undefined ? "u" : w.claimedVersion === null ? "n" : w.claimedVersion}|${w.claimedFiles.join(",")}|${w.truncated ? 1 : 0}|${w.openFile ?? ""}|${w.pendingFiles.join(",")}|${w.completedCount}|${w.deleteQueue.join(",")}|${w.deleteContext}|${w.abortQueue.join(",")}|${w.mergeQueue.join(",")}|${w.rewrites.join(",")}|${w.obsolete.join(",")}|${w.intended === null ? "-" : w.intended.join(",")}|${w.listed.join(",")}`;
 
 const stateKey = (s) => {
   const m =
@@ -192,9 +218,10 @@ const applyManifestWrite = (nextState, w, nextFiles) => {
     nextState.lostWriteViolation = `${w.id} overwrote manifest v${prevVersion ?? "null"} while claiming v${w.claimedVersion ?? "null"} (prev=[${prev === null ? "" : prev.files.join(", ")}], next=[${nextFiles.join(", ")}]).`;
   } else if (!w.truncated && prev !== null) {
     const nextSet = new Set(nextFiles);
-    const dropped = prev.files.filter((k) => !nextSet.has(k));
+    const replaced = new Set(w.obsolete);
+    const dropped = prev.files.filter((k) => !nextSet.has(k) && !replaced.has(k));
     if (dropped.length > 0) {
-      nextState.lostWriteViolation = `${w.id} (append) dropped previously committed file(s) [${dropped.join(", ")}].`;
+      nextState.lostWriteViolation = `${w.id} (${w.mode}) dropped previously committed file(s) [${dropped.join(", ")}] that it did not replace.`;
     }
   }
 
@@ -204,6 +231,51 @@ const applyManifestWrite = (nextState, w, nextFiles) => {
 };
 
 const isTerminal = (pc) => pc === "COMMITTED" || pc === "ABORTED" || pc === "KILLED";
+
+const runKeys = (w) => [...w.pendingFiles, ...w.rewrites];
+
+const obsoleteKeys = (w) =>
+  w.truncated ? w.claimedFiles.slice() : w.mode === "merge" ? w.obsolete.slice() : [];
+
+const sameFiles = (left, right) =>
+  left.length === right.length && left.every((key) => right.includes(key));
+
+const ownerOf = (state, key) => state.writers.find((w) => key.startsWith(`${w.id}_`));
+
+const oldEnough = (state, key, variant) => {
+  if (variant === "cleanup-ignores-age") return true;
+  const owner = ownerOf(state, key);
+  return owner === undefined || isTerminal(owner.pc);
+};
+
+const afterCommitDeletes = (nw) => {
+  const obsolete = obsoleteKeys(nw);
+  if (obsolete.length > 0) {
+    nw.deleteQueue = obsolete;
+    nw.deleteContext = "replace";
+    nw.pc = "CLEANUP_FILES";
+  } else {
+    nw.pc = "CLEAN_LIST";
+  }
+};
+
+const mergeFailed = (nw) => {
+  nw.deleteQueue = [...nw.pendingFiles.slice(0, nw.completedCount), ...nw.rewrites];
+  nw.deleteContext = "partialComplete";
+  nw.pc = "CLEANUP_FILES";
+};
+
+const ambiguousWrite = (ns, nw, variant) => {
+  ns.stateLock = null;
+  ns.ambiguousOccurred = true;
+  if (variant === "delete-on-ambiguous-write" && runKeys(nw).length > 0) {
+    nw.deleteQueue = runKeys(nw);
+    nw.deleteContext = "conflict";
+    nw.pc = "CLEANUP_FILES";
+  } else {
+    nw.pc = "RECOVER_READ";
+  }
+};
 
 const nextTransitions = (state, variant) => {
   const results = [];
@@ -235,6 +307,7 @@ const nextTransitions = (state, variant) => {
             nw.claimedVersion = ns.manifest.version;
             nw.claimedFiles = ns.manifest.files.slice();
           }
+          nw.mergeQueue = nw.mode === "merge" ? nw.claimedFiles.slice() : [];
           nw.pc = nw.mode === "replace" && nw.claimedVersion !== null ? "TRUNCATE" : "INSERTING";
         });
         break;
@@ -356,6 +429,10 @@ const nextTransitions = (state, variant) => {
               nw.pc = "CLEANUP_FILES";
             },
           );
+        } else if (w.mergeQueue.length > 0) {
+          pushNext("commit() -> manifestOf() -> mergeFile(previous files)", (_ns, nw) => {
+            nw.pc = "MERGE";
+          });
         } else {
           pushNext("commit() -> commitState()", (_ns, nw) => {
             nw.pc = "WRITE_LOCK";
@@ -364,13 +441,54 @@ const nextTransitions = (state, variant) => {
         break;
       }
 
+      case "MERGE": {
+        if (w.mergeQueue.length === 0) {
+          pushNext("manifestOf() done -> writeManifest()", (_ns, nw) => {
+            nw.pc = "WRITE_LOCK";
+          });
+          break;
+        }
+        const base = w.mergeQueue[0];
+        const rewrite = `${w.id}_r${w.rewrites.length}`;
+        if (!state.visible.includes(base)) {
+          pushNext(`merge.losers(${base}) read fails (file gone) -> conflictIfChanged -> commit fails`, (_ns, nw) => {
+            mergeFailed(nw);
+          });
+          break;
+        }
+        pushNext(`merge.losers(${base}) -> no key reloaded, keep`, (_ns, nw) => {
+          nw.mergeQueue = nw.mergeQueue.slice(1);
+        });
+        pushNext(`merge.rewrite(${base}) -> storeRewrite(${rewrite}) ok`, (ns, nw) => {
+          ns.visible = addUniqueSorted(ns.visible, rewrite);
+          nw.rewrites.push(rewrite);
+          nw.obsolete.push(base);
+          nw.mergeQueue = nw.mergeQueue.slice(1);
+        });
+        pushNext(`merge.rewrite(${base}) -> no rows left, drop`, (_ns, nw) => {
+          nw.obsolete.push(base);
+          nw.mergeQueue = nw.mergeQueue.slice(1);
+        });
+        pushNext(`merge.rewrite(${base}) -> storeRewrite(${rewrite}) fails -> upload.abort()`, (ns, nw) => {
+          if (variant === "skip-rewrite-abort") {
+            ns.staged = addUniqueSorted(ns.staged, rewrite);
+          }
+          nw.rewrites.push(rewrite);
+          mergeFailed(nw);
+        });
+        pushNext(`merge.losers(${base}) read fails (I/O) -> conflictIfChanged -> commit fails`, (_ns, nw) => {
+          mergeFailed(nw);
+        });
+        break;
+      }
+
       case "WRITE_LOCK": {
         if (state.stateLock !== null) {
           pushNext("commitState() -> storage.write() -> StateLocked", (_ns, nw) => {
-            if (variant === "skip-locked-cleanup" || nw.pendingFiles.length === 0) {
+            if (variant === "skip-locked-cleanup" || runKeys(nw).length === 0) {
               enterRollback(nw);
             } else {
-              nw.deleteQueue = nw.pendingFiles.slice();
+              nw.deleteQueue = runKeys(nw);
               nw.deleteContext = "conflict";
               nw.pc = "CLEANUP_FILES";
             }
@@ -390,13 +508,18 @@ const nextTransitions = (state, variant) => {
           variant === "unconditional-state-write" ? true : currentVersion === w.claimedVersion;
         const nextFiles = w.truncated
           ? w.pendingFiles.slice()
-          : [...w.claimedFiles, ...w.pendingFiles];
+          : [
+              ...w.claimedFiles.filter((key) => !w.obsolete.includes(key)),
+              ...w.rewrites,
+              ...w.pendingFiles,
+            ];
 
         if (casMatches) {
           pushNext(
             `storage.write(ifVersion=${w.claimedVersion ?? "null"}) ok -> manifest=[${nextFiles.join(", ")}]`,
             (ns, nw) => {
               applyManifestWrite(ns, nw, nextFiles);
+              nw.intended = nextFiles;
               nw.pc = "WRITE_UNLOCK";
             },
           );
@@ -404,29 +527,15 @@ const nextTransitions = (state, variant) => {
             `storage.write(ifVersion=${w.claimedVersion ?? "null"}) AmbiguousError (persisted!)`,
             (ns, nw) => {
               applyManifestWrite(ns, nw, nextFiles);
-              ns.stateLock = null;
-              ns.ambiguousOccurred = true;
-              if (variant === "delete-on-ambiguous-write" && nw.pendingFiles.length > 0) {
-                nw.deleteQueue = nw.pendingFiles.slice();
-                nw.deleteContext = "conflict";
-                nw.pc = "CLEANUP_FILES";
-              } else {
-                enterRollback(nw);
-              }
+              nw.intended = nextFiles;
+              ambiguousWrite(ns, nw, variant);
             },
           );
           pushNext(
             `storage.write(ifVersion=${w.claimedVersion ?? "null"}) AmbiguousError (not persisted)`,
             (ns, nw) => {
-              ns.stateLock = null;
-              ns.ambiguousOccurred = true;
-              if (variant === "delete-on-ambiguous-write" && nw.pendingFiles.length > 0) {
-                nw.deleteQueue = nw.pendingFiles.slice();
-                nw.deleteContext = "conflict";
-                nw.pc = "CLEANUP_FILES";
-              } else {
-                enterRollback(nw);
-              }
+              nw.intended = nextFiles;
+              ambiguousWrite(ns, nw, variant);
             },
           );
         } else {
@@ -434,10 +543,10 @@ const nextTransitions = (state, variant) => {
             `storage.write(ifVersion=${w.claimedVersion ?? "null"}) -> StateConflict (current=v${currentVersion ?? "null"})`,
             (ns, nw) => {
               ns.stateLock = null;
-              if (variant === "skip-conflict-cleanup" || nw.pendingFiles.length === 0) {
+              if (variant === "skip-conflict-cleanup" || runKeys(nw).length === 0) {
                 enterRollback(nw);
               } else {
-                nw.deleteQueue = nw.pendingFiles.slice();
+                nw.deleteQueue = runKeys(nw);
                 nw.deleteContext = "conflict";
                 nw.pc = "CLEANUP_FILES";
               }
@@ -446,15 +555,8 @@ const nextTransitions = (state, variant) => {
           pushNext(
             `storage.write(ifVersion=${w.claimedVersion ?? "null"}) AmbiguousError (not persisted)`,
             (ns, nw) => {
-              ns.stateLock = null;
-              ns.ambiguousOccurred = true;
-              if (variant === "delete-on-ambiguous-write" && nw.pendingFiles.length > 0) {
-                nw.deleteQueue = nw.pendingFiles.slice();
-                nw.deleteContext = "conflict";
-                nw.pc = "CLEANUP_FILES";
-              } else {
-                enterRollback(nw);
-              }
+              nw.intended = nextFiles;
+              ambiguousWrite(ns, nw, variant);
             },
           );
         }
@@ -469,16 +571,10 @@ const nextTransitions = (state, variant) => {
             nw.completedCount < nw.pendingFiles.length
           ) {
             nw.pc = "COMMIT_COMPLETE_AFTER_WRITE";
-          } else if (
-            nw.truncated &&
-            nw.claimedFiles.length > 0 &&
-            variant !== "delete-old-before-state-write"
-          ) {
-            nw.deleteQueue = nw.claimedFiles.slice();
-            nw.deleteContext = "replace";
-            nw.pc = "CLEANUP_FILES";
+          } else if (variant === "delete-old-before-state-write" && nw.truncated) {
+            nw.pc = "CLEAN_LIST";
           } else {
-            nw.pc = "COMMITTED";
+            afterCommitDeletes(nw);
           }
         });
         break;
@@ -506,11 +602,90 @@ const nextTransitions = (state, variant) => {
         break;
       }
 
+      case "RECOVER_READ": {
+        pushNext("confirmWritten() -> loadState() fails -> keep files, commit fails", (_ns, nw) => {
+          enterRollback(nw);
+        });
+        const committed = state.manifest === null ? [] : state.manifest.files;
+        const ours = runKeys(w);
+        const unlisted = ours.filter((key) => !committed.includes(key));
+        const recover = (label, landed) =>
+          pushNext(label, (_ns, nw) => {
+            nw.deleteQueue = unlisted;
+            nw.deleteContext = landed ? "recoverLanded" : "recoverFailed";
+            nw.pc = "CLEANUP_FILES";
+          });
+        if (variant === "recover-deletes-all-run-keys") {
+          const created = (w.intended ?? []).filter((key) => ours.includes(key));
+          if (created.length > 0 && created.every((key) => committed.includes(key))) {
+            recover("confirmWritten() [BROKEN] -> every new file listed, landed", true);
+          } else if (created.length > 0) {
+            pushNext("confirmWritten() [BROKEN] -> not every new file listed, delete all runKeys", (_ns, nw) => {
+              nw.deleteQueue = ours;
+              nw.deleteContext = "recoverFailed";
+              nw.pc = "CLEANUP_FILES";
+            });
+          } else {
+            pushNext("confirmWritten() [BROKEN] -> no new files, commit fails", (_ns, nw) => {
+              enterRollback(nw);
+            });
+          }
+          break;
+        }
+        if (ours.some((key) => committed.includes(key))) {
+          recover("confirmWritten() -> state lists a new file, landed", true);
+        } else if (state.manifest !== null && sameFiles(state.manifest.files, w.intended ?? [])) {
+          recover("confirmWritten() -> same files and same state, landed", true);
+          recover("confirmWritten() -> same files but another state, not landed", false);
+        } else {
+          recover("confirmWritten() -> state lists no new file, not landed", false);
+        }
+        break;
+      }
+
+      case "CLEAN_LIST": {
+        pushNext("removeOrphans() -> storage.list() fails (logged & ignored)", (_ns, nw) => {
+          nw.pc = "COMMITTED";
+        });
+        pushNext("removeOrphans() -> storage.list(table/, _datatap/tmp/) older than minAgeMs", (ns, nw) => {
+          const listed = [...ns.visible, ...ns.staged].filter((key) => oldEnough(ns, key, variant));
+          if (variant === "cleanup-keeps-own-manifest") {
+            const kept = nw.intended ?? [];
+            nw.deleteQueue = listed.filter((key) => !kept.includes(key));
+            nw.deleteContext = "orphan";
+            nw.pc = "CLEANUP_FILES";
+          } else {
+            nw.listed = listed;
+            nw.pc = "CLEAN_REREAD";
+          }
+        });
+        break;
+      }
+
+      case "CLEAN_REREAD": {
+        pushNext("removeOrphans() -> loadState() fails (logged & ignored)", (_ns, nw) => {
+          nw.listed = [];
+          nw.pc = "COMMITTED";
+        });
+        pushNext("removeOrphans() -> loadState() -> delete listed keys it does not list", (ns, nw) => {
+          const kept = ns.manifest === null ? [] : ns.manifest.files;
+          nw.deleteQueue = nw.listed.filter((key) => !kept.includes(key));
+          nw.deleteContext = "orphan";
+          nw.listed = [];
+          nw.pc = "CLEANUP_FILES";
+        });
+        break;
+      }
+
       case "CLEANUP_FILES": {
         if (w.deleteQueue.length > 0) {
           const key = w.deleteQueue[0];
           const reason =
-            w.deleteContext === "replace"
+            w.deleteContext === "orphan"
+              ? "orphaned file"
+              : w.deleteContext === "recoverLanded" || w.deleteContext === "recoverFailed"
+                ? "new file the re-read state does not list"
+                : w.deleteContext === "replace"
               ? "obsolete replace file"
               : w.deleteContext === "replaceBeforeWrite"
                 ? "obsolete replace file BEFORE state write"
@@ -519,6 +694,7 @@ const nextTransitions = (state, variant) => {
                   : "new file after StateConflict/StateLocked";
           pushNext(`removeFiles(${key}) [${reason}] ok`, (ns, nw) => {
             ns.visible = removeItem(ns.visible, key);
+            ns.staged = nw.deleteContext === "orphan" ? removeItem(ns.staged, key) : ns.staged;
             nw.deleteQueue = nw.deleteQueue.slice(1);
           });
           pushNext(`removeFiles(${key}) [${reason}] fails (logged & ignored)`, (ns, nw) => {
@@ -526,9 +702,19 @@ const nextTransitions = (state, variant) => {
             nw.deleteQueue = nw.deleteQueue.slice(1);
           });
         } else if (w.deleteContext === "replace") {
-          pushNext("commitState() finished", (_ns, nw) => {
+          pushNext("removeFiles(obsolete) finished -> removeOrphans()", (_ns, nw) => {
+            nw.deleteContext = "none";
+            nw.pc = "CLEAN_LIST";
+          });
+        } else if (w.deleteContext === "orphan") {
+          pushNext("removeOrphans() finished", (_ns, nw) => {
             nw.deleteContext = "none";
             nw.pc = "COMMITTED";
+          });
+        } else if (w.deleteContext === "recoverLanded") {
+          pushNext("confirmWritten() landed -> removeFiles(obsolete)", (_ns, nw) => {
+            nw.deleteContext = "none";
+            afterCommitDeletes(nw);
           });
         } else if (w.deleteContext === "replaceBeforeWrite") {
           pushNext("commitState() -> enter storage.write()", (_ns, nw) => {
@@ -615,6 +801,11 @@ const buildInitialConfigs = () => {
                 deleteQueue: [],
                 deleteContext: "none",
                 abortQueue: [],
+                mergeQueue: [],
+                rewrites: [],
+                obsolete: [],
+                intended: null,
+                listed: [],
               },
               {
                 id: "w2",
@@ -630,6 +821,11 @@ const buildInitialConfigs = () => {
                 deleteQueue: [],
                 deleteContext: "none",
                 abortQueue: [],
+                mergeQueue: [],
+                rewrites: [],
+                obsolete: [],
+                intended: null,
+                listed: [],
               },
             ],
           },

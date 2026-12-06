@@ -34,15 +34,16 @@
   },
   "dependencies": {
     "effect": "catalog:",
+    "hyparquet": "catalog:",
     "hyparquet-writer": "catalog:"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "catalog:",
     "@datatap/core": "workspace:*",
     "@datatap/testing": "workspace:*",
+    "@duckdb/node-api": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
-    "hyparquet": "catalog:",
     "testcontainers": "catalog:",
     "vite-plus": "catalog:"
   },

@@ -18,7 +18,7 @@ const mixed: TableSchema = {
 };
 
 const encodeParquet = async (rows: ReadonlyArray<Row>) => {
-  const encoder = createEncoder("parquet", mixed);
+  const encoder = createEncoder("parquet", mixed, false);
   const body = await encoder.encode(mixed, rows);
   const footer = await encoder.finish();
   const buffer = new ArrayBuffer(body.length + footer.length);
@@ -80,7 +80,7 @@ describe("parquet encoder", () => {
 
 describe("JSON Lines encoder", () => {
   it("writes one line per row in column order with json columns embedded", async () => {
-    const encoder = createEncoder("jsonl", mixed);
+    const encoder = createEncoder("jsonl", mixed, false);
     const body = await encoder.encode(mixed, [
       { label: "a", amount: 1.5, count: 9_007_199_254_740_993n, tags: '["infra"]' },
       { label: null },
