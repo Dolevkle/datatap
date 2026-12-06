@@ -250,7 +250,7 @@ const pages = notion.resource("pages", {
 
 A resource without a `parent` yields a position after each page, so a run that fails, is cancelled or is killed keeps the pages it committed, and the next run starts at the page after the last one (see [Long runs](#long-runs-checkpoints-and-deadlines)). It works with every `paginate` style and with POST resources. Nothing to configure: `batchSize` decides how often datatap commits.
 
-- The position holds the method, the URL and, for a POST, the body of the next request. It never holds your `auth` credentials or `headers`: an `api-key` in the query is removed from the stored URL, and the client adds it to the request again.
+- The position holds the method, the URL (including query parameters from `params`) and, for a POST, the request `body`. It strips `auth` credentials and never stores `headers` or OAuth tokens: an `api-key` in the query is removed from the stored URL, and the client adds it again on resume. Pass API secrets through `auth`, not in `params` or `body`, so they are not written to stored state.
 - A page whose records `filter` drops, or that is empty, still moves the position forward.
 - If the API no longer accepts a stored position, or it was written by another resource, the run fails with a `data` error that tells you to run with `restart: true`.
 - A dependent resource (one with a `parent`) yields no positions. It stays all or nothing: a failed run rolls it back and the next run loads it from its last completed cursor.

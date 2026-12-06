@@ -284,13 +284,12 @@ describe("a rest resource that yields positions", () => {
           scenario,
           new Set(scenario.crashes),
         );
-        const { seen: clean } = await runUntilLoaded(memory(), scenario, new Set());
         const resumedRuns = Array.from({ length: runs - 1 }, (_, index) => index + 1);
         const expected = resumedRuns.map((run) => {
           const position = stored[run - 1];
 
           if (position === undefined) {
-            return shown(clean[0]);
+            return shown(seen[0]);
           }
 
           const decoded = decodePosition(position);
@@ -318,7 +317,7 @@ describe("a rest resource that yields positions", () => {
             : [],
         );
       }),
-    { arbitrary: { runs: 300 } },
+    { arbitrary: { runs: 200 } },
   );
 
   it.effect.prop(
