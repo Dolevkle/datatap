@@ -12,3 +12,4 @@ export type {
   RestSource,
   RetryOptions,
 } from "./types.ts";
+export type { WindowOptions, WindowSize } from "./window.ts";

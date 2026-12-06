@@ -4,6 +4,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import type { Auth } from "./auth.ts";
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { Paginate } from "./pagination.ts";
+import type { WindowOptions } from "./window.ts";
 
 export interface RetryOptions {
   readonly maxRetries?: number | undefined;
@@ -64,6 +65,10 @@ type ParentPath<Parent> = [Parent] extends [undefined] ? unknown : { readonly pa
 
 type Row<Item, Parent, Include extends ReadonlyArray<string>> = Item & Included<Parent, Include>;
 
+type WindowShape<Parent> = [Parent] extends [undefined]
+  ? { readonly window?: WindowOptions | undefined }
+  : { readonly window?: undefined };
+
 interface RequestShape {
   readonly method?: "GET" | "POST" | undefined;
   readonly body?: JsonObject | undefined;
@@ -95,7 +100,8 @@ export type RestResourceOptions<
     | undefined;
 } & RequestShape &
   Writes<Row<NoInfer<Item>, NoInfer<Parent>, NoInfer<Include>>> &
-  ParentPath<NoInfer<Parent>>;
+  ParentPath<NoInfer<Parent>> &
+  WindowShape<NoInfer<Parent>>;
 
 export interface RestSource {
   readonly resource: <

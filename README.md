@@ -255,6 +255,40 @@ A resource without a `parent` yields a position after each page, so a run that f
 - If the API no longer accepts a stored position, or it was written by another resource, the run fails with a `data` error that tells you to run with `restart: true`.
 - A dependent resource (one with a `parent`) yields no positions. It stays all or nothing: a failed run rolls it back and the next run loads it from its last completed cursor.
 
+### Fast backfills: parallel time windows
+
+A backfill that pages one request after another is bound by response latency, not by the API's rate limit. Give a resource a `window` and a run without a stored cursor splits `[start, end)` into windows of `size`, fetches up to `concurrency` windows at once (each window pages sequentially with the resource's paginator), and feeds every record into one stream. `requestsPerSecond` still caps the total.
+
+```ts
+const stripe = rest({
+  baseUrl: "https://api.stripe.com",
+  auth: bearer(process.env.STRIPE_KEY),
+  paginate: { type: "cursor", path: "next", param: "starting_after" },
+  concurrency: 8,
+  requestsPerSecond: 90,
+});
+
+const charges = stripe.resource("charges", {
+  path: "/v1/charges",
+  dataPath: "data",
+  cursor: { field: "created", param: "created[gte]" },
+  window: {
+    from: "created[gte]",
+    to: "created[lt]",
+    start: "2015-01-01T00:00:00Z",
+    size: { days: 30 },
+    toParam: (instant) => String(Math.floor(instant.getTime() / 1000)),
+  },
+});
+```
+
+- `window.from` and `window.to` name the parameters that receive the start (inclusive) and the end (exclusive) of each window, as ISO timestamps unless `toParam` formats them. On a POST resource they go in the body, like the other parameters. `start` is the oldest data (a `Date` or an ISO timestamp) and `size` is `{ days, hours }`, at least one hour. Windows cover `[start, end)` with no gap and no overlap, and `end` is the time the run starts.
+- A window applies only to a run that has no cursor value: the first sync, `fullRefresh`, or a resource without a `cursor`. A run with a stored cursor, or a `cursor.start`, fetches as before: one sequential stream with the cursor parameter, because an incremental run is small. Records created after a run started are picked up by the next incremental run.
+- Records arrive from several windows interleaved, so a windowed resource should have a `primaryKey` and its `cursor` field, which datatap tracks as a high-water mark.
+- A windowed resource also yields positions, one after each page, storing a `doneBefore` watermark for every completed prefix window plus entries only for started windows at or after `doneBefore` (their next request or `"done"`). A crash resumes every unfinished window where it was and skips every finished one. The end time is stored too, so a resumed run uses the same windows. As with a single stream, `auth` credentials are stripped from the stored URLs (pass secrets through `auth`, not `params` or `body`). If you change `start` or `size` while a run is unfinished, it fails with a `data` error that says to run with `restart: true`.
+- Pages in flight when a run fails were not committed, so a resumed run fetches them again.
+- `window` with `parent` throws a `TypeError`, and TypeScript rejects it.
+
 ## Long runs: checkpoints and deadlines
 
 A `load` function can yield `position(value)` between records or pages. A position means "every record I yielded before this is delivered; if the run resumes from here, give me `value` and I continue with the records after it". At the first position after `batchSize` records, datatap commits the rows, the schema and the position together, and continues in a new transaction. If the run then fails, is cancelled or is killed, the next run hands `load` the last committed position as `resumeFrom`, and every record is stored exactly once:

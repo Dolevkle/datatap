@@ -6,6 +6,7 @@ export interface Evidence {
   readonly snapshot: Snapshot;
   readonly log: (name: string) => ReadonlyArray<string>;
   readonly previousLoadIds: (step: string, table: string) => ReadonlyArray<string>;
+  readonly previousRows: (step: string, table: string) => number | undefined;
 }
 
 interface CheckResult {
@@ -39,6 +40,7 @@ const exitAndMessage = (run: RunReport) =>
 
 export class Checker {
   readonly results: Array<CheckResult> = [];
+  readonly notes: Array<string> = [];
   readonly step: string;
   readonly evidence: Evidence;
 
@@ -54,6 +56,10 @@ export class Checker {
       expected: show(expected),
       actual: show(actual),
     });
+  }
+
+  note(name: string, value: unknown) {
+    this.notes.push(`INFO ${this.step}.${name}: ${show(value)}`);
   }
 
   holds(name: string, pass: boolean, expected: string, actual: unknown) {

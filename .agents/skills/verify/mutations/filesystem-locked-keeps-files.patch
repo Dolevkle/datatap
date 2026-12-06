@@ -1,12 +1,33 @@
 description: filesystem keeps the files of a run whose state write found the local state lock held.
 --- a/packages/filesystem/src/filesystem.ts
 +++ b/packages/filesystem/src/filesystem.ts
-@@ -180,7 +180,7 @@
+@@ -1,7 +1,7 @@
+ import type { Destination, Row, TableSchema } from "@datatap/core";
+ import { DriverError, attempt, attemptPromise, fromEffect } from "@datatap/core/internal";
+ import type { EffectTransaction } from "@datatap/core/internal";
+-import { Clock, Effect, Random } from "effect";
++import { Clock, Effect, Predicate, Random } from "effect";
+ 
+ import { createEncoder } from "./encoding.ts";
+ import type { FileEncoder, FileFormat } from "./encoding.ts";
+@@ -351,12 +351,14 @@
        storage.write(stateKey(table), body, { ifVersion: base.version }),
      ).pipe(
-       Effect.tapError(({ cause }) =>
--        Predicate.isTagged(cause, "StateConflict") || Predicate.isTagged(cause, "StateLocked")
-+        Predicate.isTagged(cause, "StateConflict")
-           ? removeFiles(
-               storage,
-               newKeys,
+       Effect.catch((error) =>
+-        isConflict(error)
+-          ? removeFiles(
+-              storage,
+-              runKeys(),
+-              "Could not remove the files of a run that lost a state conflict",
+-            ).pipe(Effect.andThen(Effect.fail(error)))
++        Predicate.isTagged(error.cause, "StateLocked")
++          ? Effect.fail(error)
++          : isConflict(error)
++            ? removeFiles(
++                storage,
++                runKeys(),
++                "Could not remove the files of a run that lost a state conflict",
++              ).pipe(Effect.andThen(Effect.fail(error)))
+           : confirmWritten(table, state, manifest, error),
+       ),
+     );

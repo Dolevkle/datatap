@@ -1,7 +1,7 @@
 import { resource as coreResource } from "@datatap/core";
 import type { CursorValue, FieldPath, Resource, Writes } from "@datatap/core";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import { Effect, Exit, Option, Predicate, Ref, Schema, Stream } from "effect";
+import { Effect, Exit, Layer, Option, Predicate, Ref, Schema, Semaphore, Stream } from "effect";
 
 import type { Auth } from "./auth.ts";
 import { fetchProblem, redacted, RestClient } from "./client.ts";
@@ -21,6 +21,7 @@ import type {
   RestResourceOptions,
   RestSource,
 } from "./types.ts";
+import type { WindowOptions, WindowPlan } from "./window.ts";
 
 interface AnyResourceOptions {
   readonly path?: string | undefined;
@@ -43,6 +44,7 @@ interface AnyResourceOptions {
         readonly toParam?: ((value: CursorValue) => string) | undefined;
       }
     | undefined;
+  readonly window?: WindowOptions | undefined;
   readonly write?: "append" | "replace" | "merge" | undefined;
   readonly primaryKey?: string | ReadonlyArray<string> | undefined;
 }
@@ -245,13 +247,106 @@ const postBodyOf = (name: string, { method, body }: AnyResourceOptions): JsonObj
   return snapshot.value;
 };
 
+const HOUR_MS = 3_600_000;
+
+const DAY_MS = 24 * HOUR_MS;
+
+const ISO_INSTANT =
+  /^((\d{4})-(\d{2})-(\d{2}))T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+
+const parseIsoInstant = (value: string) => {
+  const match = ISO_INSTANT.exec(value);
+
+  if (match === null) {
+    return undefined;
+  }
+
+  const calendar = new Date(0);
+
+  calendar.setUTCFullYear(Number(match[2]), Number(match[3]) - 1, Number(match[4]));
+
+  return calendar.toISOString().startsWith(`${match[1]}T`) ? Date.parse(value) : undefined;
+};
+
+const windowOf = (name: string, options: AnyResourceOptions): WindowPlan | undefined => {
+  const { window, parent } = options;
+
+  if (window === undefined) {
+    return undefined;
+  }
+
+  if (parent !== undefined) {
+    throw new TypeError(
+      `Resource "${name}" has a window and a parent. A dependent resource fetches per parent record, so it cannot also be split into windows.`,
+    );
+  }
+
+  requireNonEmpty(`Resource "${name}" window.from`, window.from);
+  requireNonEmpty(`Resource "${name}" window.to`, window.to);
+
+  if (window.from === window.to) {
+    throw new TypeError(
+      `Resource "${name}" window.from and window.to must name different parameters, got "${window.from}" for both.`,
+    );
+  }
+
+  const start = Predicate.isDate(window.start)
+    ? Number.isFinite(window.start.getTime())
+      ? window.start.getTime()
+      : undefined
+    : Predicate.isString(window.start)
+      ? parseIsoInstant(window.start)
+      : undefined;
+
+  if (start === undefined) {
+    throw new TypeError(
+      `Resource "${name}" window.start must be a valid date or ISO timestamp with a timezone, got ${String(window.start)}.`,
+    );
+  }
+
+  const { days = 0, hours = 0 } = window.size;
+
+  requireInteger(`Resource "${name}" window.size.days`, days, 0);
+  requireInteger(`Resource "${name}" window.size.hours`, hours, 0);
+
+  const stepMs = days * DAY_MS + hours * HOUR_MS;
+
+  if (!(Number.isSafeInteger(stepMs) && stepMs > 0)) {
+    throw new TypeError(`Resource "${name}" window.size must be at least one hour.`);
+  }
+
+  return {
+    from: window.from,
+    to: window.to,
+    start,
+    stepMs,
+    toParam: window.toParam ?? ((instant) => instant.toISOString()),
+  };
+};
+
+const limitedClient = (client: Layer.Layer<RestClient>, concurrency: number) => {
+  const permits = Semaphore.makeUnsafe(concurrency);
+
+  return Layer.effect(
+    RestClient,
+    Effect.gen(function* () {
+      const inner = yield* RestClient;
+
+      return { get: (request) => permits.withPermits(1)(inner.get(request)) };
+    }),
+  ).pipe(Layer.provide(client));
+};
+
 const writesOf = ({ write, primaryKey }: AnyResourceOptions): Writes =>
   write === "merge" ? { write, primaryKey: primaryKey ?? [] } : { write, primaryKey };
 
 export const rest = (options: RestOptions): RestSource => {
   validateOptions(options);
 
-  const client = RestClient.layer(options, Ref.makeUnsafe(0), makeTokenCache());
+  const client = limitedClient(
+    RestClient.layer(options, Ref.makeUnsafe(0), makeTokenCache()),
+    options.concurrency ?? 1,
+  );
 
   function resource<
     const Name extends string,
@@ -283,6 +378,7 @@ export const rest = (options: RestOptions): RestSource => {
         options.auth?.type === "api-key" && options.auth.location === "query"
           ? options.auth.name
           : undefined,
+      window: windowOf(name, resourceOptions),
       concurrency: options.concurrency ?? 1,
       client,
     };

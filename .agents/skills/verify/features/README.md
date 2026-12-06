@@ -8,7 +8,7 @@ This directory is the maintained source for proving datatap's user-facing behavi
 - SQLite: a database path that does not exist yet, in the scratchpad or `.verify-evidence/`.
 - DuckDB: the same, a path that does not exist yet. `journeys.sh --duckdb <base>.duckdb` gives each journey its own `<base>-<journey>.duckdb`. It skips `overlap-subset`, `overlap-concurrent` and `cancel-commit` and prints why: DuckDB lets one process write a file, and its `COMMIT` never waits. Its same-process overlap runs through `run --hold-api` in `overlap-locked` and `cancel-lock`.
 - Postgres: `.agents/skills/verify/scripts/postgres.sh up` printed a URL, and each run uses a fresh `--schema`.
-- Filesystem: a directory path that does not exist yet, passed to `--filesystem <dir>` with `--format jsonl` (default) or `--format parquet`. `journeys.sh` gives each journey `<dir>/<journey>`, runs `crash`, `incremental`, `failure`, `schema`, `overlap-concurrent`, `cancel` and `destination-failure`, and skips any other requested journey with a reason.
+- Filesystem: a directory path that does not exist yet, passed to `--filesystem <dir>` with `--format jsonl` (default) or `--format parquet`. `journeys.sh` gives each journey `<dir>/<journey>`, runs `crash`, `resume`, `deadline`, `incremental`, `failure`, `schema`, `overlap-concurrent`, `cancel`, `destination-failure`, `dependent`, `dependent-drop`, `dependent-concurrent` and `search`, and skips any other requested journey with a reason.
 - S3: `.agents/skills/verify/scripts/floci.sh up` printed a local Floci endpoint URL for `--s3 <url>` (or `--s3 aws` with AWS credentials for real S3), with `--format jsonl` or `--format parquet`. `journeys.sh` creates a fresh bucket per journey and runs the same journey set as `--filesystem`.
 - The fixture API is started by this run (`serve`) and killed by this run. Never point the harness at an API or database the user owns.
 
@@ -35,9 +35,10 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 - [Crash recovery](./crash-recovery.md): a run killed mid-resource keeps the rows up to its last checkpoint and a `progress` position, and the rerun continues there and loads everything once.
 - [Resumable runs](./resumable-runs.md): a kill after two checkpoints and a run with `--deadline` resume from the stored next page and end in the state of one uninterrupted run.
-- [Incremental merge](./incremental-merge.md): the cursor and boundary skip loaded records, upserting updated records by key on SQL destinations and appending them on filesystem and S3 destinations.
+- [Windows](./windows.md): a backfill split into parallel time windows stores each record once, resumes every window after a kill, and an incremental run ignores the windows.
+- [Incremental merge](./incremental-merge.md): the cursor and boundary skip loaded records, upserting updated records by key on SQL, filesystem and S3 destinations.
 - [Failure outcomes](./failure-outcomes.md): an API failure rejects with a `RunError` that lists per-resource outcomes and keeps the failed resource's checkpoints.
-- [Schema and write modes](./schema-and-write-modes.md): inferred column types, flattening, `replace`, `merge`/`append`, JSONL/Parquet file encoding and `fullRefresh`.
+- [Schema and write modes](./schema-and-write-modes.md): inferred column types, flattening, `replace`, `merge`, JSONL/Parquet file encoding and `fullRefresh`.
 - [Overlapping runs](./overlapping-runs.md): two runs at once keep each other's cursors and never duplicate rows. On DuckDB the runs share one process and queue on a per-table semaphore; on filesystem and S3 they use optimistic concurrency and a losing run cleans up its files and exits as retryable `transient`.
 - [Cancellation](./cancellation.md): aborting the run's `signal` rejects with a retryable `RunError`, keeps the resource in progress's checkpoints, stops a lock wait at once, and reports a resource whose commit completed as `loaded`.
 - [Destination failures](./destination-failures.md): a bad Postgres password, a refused or dropped Postgres connection, a SQLite lock timeout, a DuckDB file held by another process, a locked local filesystem state file, and a missing or unreachable S3 bucket reject with a `kind`, `retryable` and `hint`, not `unknown`.
