@@ -1,5 +1,5 @@
 import type { CursorValue, Position, ResourceContext } from "@datatap/core";
-import { Effect, Stream } from "effect";
+import { Clock, Effect, Stream } from "effect";
 
 import { ResponseError } from "./errors.ts";
 import type { RestError } from "./errors.ts";
@@ -7,14 +7,17 @@ import type { RestRecord } from "./json.ts";
 import { fillPath, includeParent } from "./parent.ts";
 import type { ParentLink, ResourcePlan } from "./plan.ts";
 import { resolveEndpoint, streamPages } from "./records.ts";
-import type { RecordPage } from "./records.ts";
+import type { RecordPage, ResolvedEndpoint } from "./records.ts";
 import type { PageRequest } from "./request.ts";
-import { positionOfNext, requestAt } from "./resume.ts";
+import { DONE, positionOfNext, positionOfWindows, requestAt, windowsAt } from "./resume.ts";
+import type { WindowState } from "./resume.ts";
+import { keyOf, spansOf, windowEndpoint } from "./window.ts";
+import type { WindowPlan } from "./window.ts";
 
 interface Fetched {
   readonly records: ReadonlyArray<RestRecord>;
   readonly url: URL;
-  readonly next: PageRequest | undefined;
+  readonly position: Position | undefined;
   readonly parent: { readonly record: RestRecord; readonly link: ParentLink } | undefined;
 }
 
@@ -42,15 +45,101 @@ const keptRecords = (plan: ResourcePlan) =>
 
 const ownPages = (
   plan: ResourcePlan,
-  path: string,
-  lastValue: CursorValue | undefined,
+  endpoint: ResolvedEndpoint,
   resumeAt: PageRequest | undefined,
   signal: AbortSignal,
   setEstimatedTotal: ((count: number) => void) | undefined,
 ) =>
-  streamPages(resolveEndpoint(plan, path, lastValue), resumeAt, signal, setEstimatedTotal).pipe(
+  streamPages(endpoint, resumeAt, signal, setEstimatedTotal).pipe(
     Stream.mapEffect(keptRecords(plan)),
     Stream.provide(plan.client),
+  );
+
+const methodOf = (plan: ResourcePlan) => (plan.postBody === undefined ? "GET" : "POST");
+
+const windowedPages = (
+  plan: ResourcePlan,
+  window: WindowPlan,
+  resumeFrom: string | undefined,
+  signal: AbortSignal,
+): Stream.Stream<Fetched, RestError> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const resourceMethod = methodOf(plan);
+      const resumed =
+        resumeFrom === undefined
+          ? { end: yield* Clock.currentTimeMillis, states: new Map<string, WindowState>() }
+          : yield* windowsAt(plan, resourceMethod, window, resumeFrom);
+      const { end } = resumed;
+      const totalSpans = Math.max(0, Math.ceil((end - window.start) / window.stepMs));
+      const endpoint = resolveEndpoint(plan, plan.path, undefined);
+      const nextPending = (
+        iterator: ReturnType<typeof spansOf>,
+      ):
+        | readonly [
+            {
+              readonly span: { readonly start: number; readonly end: number };
+              readonly key: string;
+              readonly resumeAt: PageRequest | undefined;
+            },
+            ReturnType<typeof spansOf>,
+          ]
+        | undefined => {
+        for (let step = iterator.next(); step.done !== true; step = iterator.next()) {
+          const span = step.value;
+          const key = keyOf(span);
+          const state = resumed.states.get(key);
+
+          if (state !== DONE) {
+            return [{ span, key, resumeAt: state }, iterator];
+          }
+        }
+
+        return undefined;
+      };
+      const pending = Stream.unfold(spansOf(window.start, end, window.stepMs), (iterator) =>
+        Effect.sync(() => nextPending(iterator)),
+      );
+
+      return pending.pipe(
+        Stream.flatMap(
+          ({ span, key, resumeAt }) =>
+            ownPages(
+              plan,
+              windowEndpoint(endpoint, window, span),
+              resumeAt,
+              signal,
+              undefined,
+            ).pipe(Stream.map((page) => ({ key, page }))),
+          { concurrency: plan.concurrency, bufferSize: 1 },
+        ),
+        Stream.mapAccum(
+          (): ReadonlyMap<string, WindowState> => resumed.states,
+          (before, { key, page }) => {
+            const states = new Map(before).set(key, page.next ?? DONE);
+            const finished =
+              states.size === totalSpans &&
+              Array.from(states.values()).every((state) => state === DONE);
+            const fetched: Fetched = {
+              records: page.records,
+              url: page.url,
+              parent: undefined,
+              position: finished
+                ? undefined
+                : positionOfWindows(
+                    plan.name,
+                    resourceMethod,
+                    window,
+                    { end, states },
+                    plan.credentialParam,
+                  ),
+            };
+
+            return [states, [fetched]];
+          },
+        ),
+      );
+    }),
   );
 
 const fetchPages = (
@@ -61,19 +150,33 @@ const fetchPages = (
   setEstimatedTotal: ((count: number) => void) | undefined,
 ): Stream.Stream<Fetched, RestError> => {
   if (plan.parent === undefined) {
+    if (plan.window !== undefined && lastValue === undefined) {
+      return windowedPages(plan, plan.window, resumeFrom, signal);
+    }
+
+    const resourceMethod = methodOf(plan);
     const own = (resumeAt: PageRequest | undefined) =>
-      ownPages(plan, plan.path, lastValue, resumeAt, signal, setEstimatedTotal).pipe(
-        Stream.map((page) => ({ ...page, parent: undefined })),
+      ownPages(
+        plan,
+        resolveEndpoint(plan, plan.path, lastValue),
+        resumeAt,
+        signal,
+        setEstimatedTotal,
+      ).pipe(
+        Stream.map(({ records, url, next }) => ({
+          records,
+          url,
+          position:
+            next === undefined
+              ? undefined
+              : positionOfNext(plan.name, resourceMethod, next, plan.credentialParam),
+          parent: undefined,
+        })),
       );
 
     return resumeFrom === undefined
       ? own(undefined)
-      : Stream.unwrap(
-          Effect.map(
-            requestAt(plan, plan.postBody === undefined ? "GET" : "POST", resumeFrom),
-            own,
-          ),
-        );
+      : Stream.unwrap(Effect.map(requestAt(plan, resourceMethod, resumeFrom), own));
   }
 
   const link = plan.parent;
@@ -81,8 +184,13 @@ const fetchPages = (
   const childPages = ({ record, url }: { readonly record: RestRecord; readonly url: URL }) =>
     Stream.unwrap(
       Effect.map(pathFor(plan, record, url), (path) =>
-        ownPages(plan, path, lastValue, undefined, signal, undefined).pipe(
-          Stream.map((page) => ({ ...page, parent: { record, link } })),
+        ownPages(plan, resolveEndpoint(plan, path, lastValue), undefined, signal, undefined).pipe(
+          Stream.map(({ records, url }) => ({
+            records,
+            url,
+            position: undefined,
+            parent: { record, link },
+          })),
         ),
       ),
     );
@@ -135,22 +243,15 @@ const shape = (plan: ResourcePlan) =>
     return { ...page, records: shaped };
   });
 
-const itemsOf = (plan: ResourcePlan, { records, next }: Fetched) => {
+const itemsOf = ({ records, position }: Fetched) => {
   const items: Array<ReadonlyArray<RestRecord> | Position> = [];
 
   if (records.length > 0) {
     items.push(records);
   }
 
-  if (plan.parent === undefined && next !== undefined) {
-    items.push(
-      positionOfNext(
-        plan.name,
-        plan.postBody === undefined ? "GET" : "POST",
-        next,
-        plan.credentialParam,
-      ),
-    );
+  if (position !== undefined) {
+    items.push(position);
   }
 
   return items;
@@ -165,5 +266,5 @@ export const loadPages = (plan: ResourcePlan, context: ResourceContext) =>
     context.setEstimatedTotal,
   ).pipe(
     Stream.mapEffect(shape(plan)),
-    Stream.flatMap((page) => Stream.fromIterable(itemsOf(plan, page))),
+    Stream.flatMap((page) => Stream.fromIterable(itemsOf(page))),
   );

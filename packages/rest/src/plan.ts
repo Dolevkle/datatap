@@ -5,6 +5,7 @@ import type { RestClient } from "./client.ts";
 import type { ResponseError } from "./errors.ts";
 import type { JsonObject, RestRecord } from "./json.ts";
 import type { Paginator } from "./pagination.ts";
+import type { WindowPlan } from "./window.ts";
 
 export interface ParentLink {
   readonly plan: ResourcePlan;
@@ -35,6 +36,7 @@ export interface ResourcePlan {
   readonly keep: ((record: RestRecord) => boolean) | undefined;
   readonly parent: ParentLink | undefined;
   readonly credentialParam: string | undefined;
+  readonly window: WindowPlan | undefined;
   readonly concurrency: number;
   readonly client: Layer.Layer<RestClient>;
 }
