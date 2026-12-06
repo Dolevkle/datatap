@@ -246,6 +246,15 @@ const pages = notion.resource("pages", {
 - `resource()` throws a `TypeError` for a `method` other than `"GET"` and `"POST"`, for a `body` without `method: "POST"`, and for a `body` that is not a plain object of JSON values (an array, a `Map`, a `Date`, `undefined` or `NaN` anywhere inside it, a circular reference, a getter that throws). TypeScript rejects the same mistakes.
 - Error messages name the method of the request: `POST https://... returned 500 ...`.
 
+### Resuming a long REST sync
+
+A resource without a `parent` yields a position after each page, so a run that fails, is cancelled or is killed keeps the pages it committed, and the next run starts at the page after the last one (see [Long runs](#long-runs-checkpoints-and-deadlines)). It works with every `paginate` style and with POST resources. Nothing to configure: `batchSize` decides how often datatap commits.
+
+- The position holds the method, the URL and, for a POST, the body of the next request. It never holds your `auth` credentials or `headers`: an `api-key` in the query is removed from the stored URL, and the client adds it to the request again.
+- A page whose records `filter` drops, or that is empty, still moves the position forward.
+- If the API no longer accepts a stored position, or it was written by another resource, the run fails with a `data` error that tells you to run with `restart: true`.
+- A dependent resource (one with a `parent`) yields no positions. It stays all or nothing: a failed run rolls it back and the next run loads it from its last completed cursor.
+
 ## Long runs: checkpoints and deadlines
 
 A `load` function can yield `position(value)` between records or pages. A position means "every record I yielded before this is delivered; if the run resumes from here, give me `value` and I continue with the records after it". At the first position after `batchSize` records, datatap commits the rows, the schema and the position together, and continues in a new transaction. If the run then fails, is cancelled or is killed, the next run hands `load` the last committed position as `resumeFrom`, and every record is stored exactly once:
