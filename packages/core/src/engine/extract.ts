@@ -27,15 +27,22 @@ export const extractItems = (resource: Resource, context: Omit<ResourceContext, 
   Stream.unwrap(
     Effect.gen(function* () {
       const controller = yield* Effect.sync(() => new AbortController());
-      const items = yield* Effect.try({
+      const abort = Effect.sync(() => controller.abort());
+      const pull = yield* Effect.try({
         try: () => resource.load({ ...context, signal: controller.signal }),
         catch: (cause) => extractError(resource, cause),
-      });
-      const pull = yield* Stream.toPull(
-        Stream.fromAsyncIterable(toAsyncIterable(items), (cause) => extractError(resource, cause)),
+      }).pipe(
+        Effect.flatMap((items) =>
+          Stream.toPull(
+            Stream.fromAsyncIterable(toAsyncIterable(items), (cause) =>
+              extractError(resource, cause),
+            ),
+          ),
+        ),
+        Effect.onError(() => abort),
       );
 
-      yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()));
+      yield* Effect.addFinalizer(() => abort);
 
       return Stream.fromPull(Effect.succeed(pull));
     }),

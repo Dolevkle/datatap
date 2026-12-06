@@ -3,8 +3,11 @@ import { Clock, Effect, Layer, Schema } from "effect";
 
 import { positional, shapedResource } from "../checkpoint.test-utils.ts";
 import type { Source } from "../checkpoint.test-utils.ts";
+import { datatap } from "../datatap.ts";
 import { memory } from "../memory.ts";
+import { position } from "../position.ts";
 import { intBetween } from "../property.test-utils.ts";
+import { resource } from "../resource.ts";
 import { StateJson } from "../state.ts";
 import { DestinationClient } from "./client.ts";
 import { Progress } from "./progress.ts";
@@ -77,6 +80,67 @@ describe("a run that resumes another run's progress", () => {
           restart
             ? { lastValue: completed, resumeFrom: undefined }
             : { lastValue: startedFrom, resumeFrom: String(position) },
+        ]);
+      }),
+    { arbitrary: { runs: 100 } },
+  );
+
+  it.effect.prop(
+    "keeps records above the saved start when cursor.start increases before a first load resumes",
+    [
+      Schema.Struct({
+        firstStart: Schema.Union([intBetween(0, 40), Schema.Undefined]),
+        bump: intBetween(1, 40),
+        betweenCount: intBetween(1, 4),
+        afterCount: intBetween(0, 3),
+      }),
+    ],
+    ([{ firstStart, bump, betweenCount, afterCount }]) =>
+      Effect.promise(async () => {
+        const base = firstStart ?? 0;
+        const nextStart = base + bump;
+        const firstBatch = [{ id: 1, cursor: base }];
+        const below = firstStart === undefined ? [] : [{ id: 0, cursor: firstStart - 1 }];
+        const remaining = [
+          ...Array.from({ length: betweenCount }, (_, index) => ({
+            id: 2 + index,
+            cursor: base + Math.min(index, bump - 1),
+          })),
+          ...Array.from({ length: afterCount }, (_, index) => ({
+            id: 100 + index,
+            cursor: nextStart + index,
+          })),
+        ];
+        const destination = memory();
+        const tap = datatap({ destination, batchSize: 1 });
+        let crashed = false;
+
+        const make = (start: number | undefined) =>
+          resource("items", {
+            cursor: start === undefined ? { field: "cursor" } : { field: "cursor", start },
+            async *load({ resumeFrom }) {
+              if (resumeFrom === undefined) {
+                yield firstBatch;
+                yield position("after-first");
+              }
+
+              if (!crashed) {
+                crashed = true;
+                throw new Error("boom");
+              }
+
+              yield [...below, ...remaining];
+            },
+          });
+
+        await expect(tap.run(make(firstStart))).rejects.toThrow(/boom/);
+
+        const resumed = await tap.run(make(nextStart));
+
+        expect(resumed.resources[0]?.status).toBe("loaded");
+        expect(destination.rows("items").map((row) => row["id"])).toStrictEqual([
+          1,
+          ...remaining.map((row) => row.id),
         ]);
       }),
     { arbitrary: { runs: 100 } },

@@ -181,7 +181,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
       const claim: Claim = {
         state: current,
         table: current.schema,
-        tracker: carry.tracker ?? makeCursorTracker(resource, storedCursor(current), resumed?.high),
+        tracker: carry.tracker ?? makeCursorTracker(resource, storedCursor(current), resumed),
       };
 
       claimed = claim;
