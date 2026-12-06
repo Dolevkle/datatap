@@ -164,4 +164,26 @@ describe("rest resource type contracts", () => {
     expect(customers.cursor?.field).toBe("profile.slug");
     expect(notes.primaryKey).toStrictEqual(["_customers_id", "noteId"]);
   });
+
+  it("allows window on top-level resources and forbids it when a parent is set", () => {
+    type Customers = RestResource<"customers", Customer>;
+
+    expectTypeOf<RestResourceOptions<"/charges", Customer>["window"]>().toExtend<
+      { readonly from: string; readonly to: string } | undefined
+    >();
+    expectTypeOf<
+      RestResourceOptions<"/customers/{id}/notes", Note, Customers>["window"]
+    >().toEqualTypeOf<undefined>();
+
+    const charges = api.resource("charges", {
+      window: {
+        from: "created[gte]",
+        to: "created[lt]",
+        start: "2024-01-01T00:00:00Z",
+        size: { days: 30 },
+      },
+    });
+
+    expect(charges.name).toBe("charges");
+  });
 });
