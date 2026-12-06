@@ -1,8 +1,10 @@
+import type { Position } from "./position.ts";
 import { normalizeIdentifier, requireName } from "./schema/naming.ts";
 import type { CursorValue, KnownPath, Writes } from "./writes.ts";
 
 export interface ResourceContext {
   readonly lastValue: CursorValue | undefined;
+  readonly resumeFrom: string | undefined;
   readonly signal: AbortSignal;
   readonly setEstimatedTotal: (count: number) => void;
 }
@@ -17,7 +19,11 @@ type Yielded<Items> =
       : never;
 
 export type RowOf<Items> =
-  Yielded<Items> extends infer Item ? (Item extends ReadonlyArray<infer Row> ? Row : Item) : never;
+  Exclude<Yielded<Items>, Position> extends infer Item
+    ? Item extends ReadonlyArray<infer Row>
+      ? Exclude<Row, Position>
+      : Item
+    : never;
 
 export type ResourceOptions<
   Items extends ResourceItems = ResourceItems,

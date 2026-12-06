@@ -8,7 +8,7 @@ export type {
   SchemaChange,
 } from "./destination.ts";
 export type { LoadResult } from "./engine/run.ts";
-export type { LoadedResource, ResourceOutcome } from "./outcomes.ts";
+export type { LoadedResource, ResourceOutcome, ResourceResult } from "./outcomes.ts";
 export type { ProgressEvent } from "./engine/progress.ts";
 export { DataError, DestinationError, ExtractError, StateError } from "./errors.ts";
 export { CancelledError, RunError } from "./run-error.ts";
@@ -17,6 +17,8 @@ export { isRetryableKind } from "./failure.ts";
 export type { FailureClassification, FailureKind } from "./failure.ts";
 export { memory } from "./memory.ts";
 export type { MemoryDestination } from "./memory.ts";
+export { position } from "./position.ts";
+export type { Position } from "./position.ts";
 export { resource } from "./resource.ts";
 export type { Resource, ResourceContext, ResourceItems, ResourceOptions } from "./resource.ts";
 export type { CursorValue, FieldPath, KnownPath, PrimaryKey, Writes } from "./writes.ts";

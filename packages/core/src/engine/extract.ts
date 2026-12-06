@@ -26,18 +26,18 @@ const extractError = (resource: Resource, cause: unknown) =>
 export const extractItems = (resource: Resource, context: Omit<ResourceContext, "signal">) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const controller = yield* Effect.acquireRelease(
-        Effect.sync(() => new AbortController()),
-        (aborter) => Effect.sync(() => aborter.abort()),
-      );
+      const controller = yield* Effect.sync(() => new AbortController());
       const items = yield* Effect.try({
         try: () => resource.load({ ...context, signal: controller.signal }),
         catch: (cause) => extractError(resource, cause),
       });
-
-      return Stream.fromAsyncIterable(toAsyncIterable(items), (cause) =>
-        extractError(resource, cause),
+      const pull = yield* Stream.toPull(
+        Stream.fromAsyncIterable(toAsyncIterable(items), (cause) => extractError(resource, cause)),
       );
+
+      yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()));
+
+      return Stream.fromPull(Effect.succeed(pull));
     }),
   ).pipe(
     Stream.map((item): ReadonlyArray<unknown> => (isPage(item) ? item : [item])),

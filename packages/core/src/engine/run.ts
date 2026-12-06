@@ -1,23 +1,23 @@
 import { Clock, Effect, Random } from "effect";
 
 import type { ResourceError } from "../run-error.ts";
-import type { LoadedResource, ResourceOutcome } from "../outcomes.ts";
+import type { ResourceOutcome, ResourceResult } from "../outcomes.ts";
 import type { Resource } from "../resource.ts";
 import { whenCancelled } from "../abort.ts";
 import { RunError } from "../run-error.ts";
-import { loadResource } from "./load.ts";
+import { loadResource, pastDeadline } from "./load.ts";
 import type { LoadContext } from "./load.ts";
 import { Progress } from "./progress.ts";
 
 export interface LoadResult {
   readonly loadId: string;
-  readonly resources: ReadonlyArray<LoadedResource>;
+  readonly resources: ReadonlyArray<ResourceResult>;
 }
 
 export const runFailed = (
   context: LoadContext,
   resources: ReadonlyArray<Resource>,
-  loaded: ReadonlyArray<LoadedResource>,
+  loaded: ReadonlyArray<ResourceResult>,
   error: ResourceError,
   failedAt: number | undefined,
 ) =>
@@ -49,13 +49,25 @@ export const runResources = Effect.fn("runResources")(function* (
   yield* Effect.annotateCurrentSpan({ loadId: context.loadId });
 
   const progress = yield* Progress;
-  const loaded: Array<LoadedResource> = [];
+  const loaded: Array<ResourceResult> = [];
   const failRun = (failedAt: number | undefined) => (error: ResourceError) =>
     runFailed(context, resources, loaded, error, failedAt);
 
   for (const [index, resource] of resources.entries()) {
     if (context.signal.aborted) {
       return yield* whenCancelled(context.signal).pipe(Effect.mapError(failRun(undefined)));
+    }
+
+    if (yield* pastDeadline(context)) {
+      loaded.push({
+        status: "skipped",
+        resource: resource.name,
+        table: resource.table,
+        rowCount: 0,
+        schemaChanges: [],
+      });
+
+      continue;
     }
 
     const load = yield* loadResource(context, resource).pipe(
