@@ -138,6 +138,17 @@ const describeIssue = ({ message, path = [] }: StandardSchemaV1.Issue) => {
   return where === "" ? message : `${where}: ${message}`;
 };
 
+const validateRecords = (
+  schema: StandardSchemaV1<unknown, object>,
+  records: ReadonlyArray<JsonObject>,
+) =>
+  Promise.all(
+    records.map(async (record) => ({
+      record,
+      result: await schema["~standard"].validate(record),
+    })),
+  );
+
 const validatorFor = (name: string, schema: StandardSchemaV1<unknown, object>) =>
   Effect.fnUntraced(function* (records: ReadonlyArray<JsonObject>, url: URL) {
     const mismatch = (detail: string, cause: unknown) =>
@@ -147,13 +158,7 @@ const validatorFor = (name: string, schema: StandardSchemaV1<unknown, object>) =
         cause,
       });
     const checked = yield* Effect.tryPromise({
-      try: () =>
-        Promise.all(
-          records.map(async (record) => ({
-            record,
-            result: await schema["~standard"].validate(record),
-          })),
-        ),
+      try: () => validateRecords(schema, records),
       catch: (cause) => mismatch(cause instanceof Error ? cause.message : String(cause), cause),
     });
     const values: Array<RestRecord> = [];

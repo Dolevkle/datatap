@@ -7,4 +7,4 @@ The harness behind the `verify` agent skill in [`.agents/skills/verify`](../.age
 - `dump` prints the stored rows, cursors and state as JSON.
 - `check <journey>/<step>` asserts a journey's expected end state, printing one `PASS` or `FAIL` line per check.
 
-Run the whole set of journeys with `.agents/skills/verify/scripts/journeys.sh`. It lives in its own private workspace package so `vp check` type-checks it against the public API and knip covers it.
+Run the whole set of journeys with `verify/scripts/journeys.sh`. It lives in its own private workspace package so `vp check` type-checks it against the public API and knip covers it.

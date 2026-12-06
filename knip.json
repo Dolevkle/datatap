@@ -14,7 +14,7 @@
       "project": ["src/**/*.ts"]
     },
     "verify": {
-      "entry": ["pipeline.ts", "bench.ts"]
+      "entry": ["pipeline.ts", "bench.ts", "formal/*.mjs"]
     }
   },
   "ignore": [".agents/**"],

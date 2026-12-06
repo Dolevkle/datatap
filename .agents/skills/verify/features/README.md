@@ -7,9 +7,9 @@ This directory is the maintained source for proving datatap's user-facing behavi
 - Run from the repo root after `vp install`. `node verify/pipeline.ts nope` prints usage with exit code 2.
 - SQLite: a database path that does not exist yet, in the scratchpad or `.verify-evidence/`.
 - DuckDB: the same, a path that does not exist yet. `journeys.sh --duckdb <base>.duckdb` gives each journey its own `<base>-<journey>.duckdb`. It skips `overlap-subset`, `overlap-concurrent` and `cancel-commit` and prints why: DuckDB lets one process write a file, and its `COMMIT` never waits. Its same-process overlap runs through `run --hold-api` in `overlap-locked` and `cancel-lock`.
-- Postgres: `.agents/skills/verify/scripts/postgres.sh up` printed a URL, and each run uses a fresh `--schema`.
+- Postgres: `verify/scripts/postgres.sh up` printed a URL, and each run uses a fresh `--schema`.
 - Filesystem: a directory path that does not exist yet, passed to `--filesystem <dir>` with `--format jsonl` (default) or `--format parquet`. `journeys.sh` gives each journey `<dir>/<journey>`, runs `crash`, `resume`, `deadline`, `incremental`, `failure`, `schema`, `overlap-concurrent`, `cancel`, `destination-failure`, `dependent`, `dependent-drop`, `dependent-concurrent` and `search`, and skips any other requested journey with a reason.
-- S3: `.agents/skills/verify/scripts/floci.sh up` printed a local Floci endpoint URL for `--s3 <url>` (or `--s3 aws` with AWS credentials for real S3), with `--format jsonl` or `--format parquet`. `journeys.sh` creates a fresh bucket per journey and runs the same journey set as `--filesystem`.
+- S3: `verify/scripts/floci.sh up` printed a local Floci endpoint URL for `--s3 <url>` (or `--s3 aws` with AWS credentials for real S3), with `--format jsonl` or `--format parquet`. `journeys.sh` creates a fresh bucket per journey and runs the same journey set as `--filesystem`.
 - The fixture API is started by this run (`serve`) and killed by this run. Never point the harness at an API or database the user owns.
 
 ## Driving conventions

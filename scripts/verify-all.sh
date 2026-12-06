@@ -62,7 +62,7 @@ elif [ "$no_docker" -eq 1 ]; then
 fi
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-scripts_dir="$root/.agents/skills/verify/scripts"
+scripts_dir="$root/verify/scripts"
 tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/datatap-verify-all.XXXXXX")"
 evidence_root="$root/.verify-evidence/verify-all-$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence_root"

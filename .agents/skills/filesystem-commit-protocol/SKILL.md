@@ -35,7 +35,7 @@ Every reachable state is checked against four invariants:
 Run from the repository root:
 
 ```sh
-node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs
+node verify/formal/filesystem-commit.mjs
 ```
 
 Expected output for the baseline model:
@@ -45,7 +45,7 @@ Expected output for the baseline model:
 To prove the checker still catches protocol regressions across all four invariants:
 
 ```sh
-node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs --verify-variants
+node verify/formal/filesystem-commit.mjs --verify-variants
 ```
 
 This runs `baseline` (must pass) plus eleven broken protocol variants (each must fail on its predicted invariant with a shortest counterexample trace):
@@ -67,8 +67,8 @@ This runs `baseline` (must pass) plus eleven broken protocol variants (each must
 Run a single variant or list all variants with:
 
 ```sh
-node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs --variant <name>
-node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs --list-variants
+node verify/formal/filesystem-commit.mjs --variant <name>
+node verify/formal/filesystem-commit.mjs --list-variants
 ```
 
 ## Code-to-model mapping
@@ -125,8 +125,8 @@ Each atomic transition in `scripts/model-check.mjs` corresponds directly to code
 2. **Sync the model to your code change:** If you changed commit ordering, error handling, locking, cleanup, or rollback, update `scripts/model-check.mjs` so every atomic step and branch matches the new code.
 3. **Run the checker and variant proofs:**
    ```sh
-   node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs
-   node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs --verify-variants
+   node verify/formal/filesystem-commit.mjs
+   node verify/formal/filesystem-commit.mjs --verify-variants
    ```
 4. **Tell a real bug from a modeling error:**
    - Walk the shortest counterexample step by step against the real lines in `filesystem.ts`, `local-directory.ts`, `s3.ts`, and `packages/core/src/engine/client.ts`.

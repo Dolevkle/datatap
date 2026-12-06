@@ -18,10 +18,10 @@ Paths below are relative to the repo root. Run everything from the repo root.
 | `verify/server.ts`, `verify/options.ts` | The fixture server (`serve`) and the shared option table. |
 | `verify/checker.ts`                 | The check primitives (`Checker`): rows and distinct ids, load ids, cursor, state resources, exit codes, the cancelled outcome.                                                                                                                |
 | `verify/report.ts`                  | Parses run logs (`result`, `run-error`, `progress`) and the stored state into typed values for the checks.                                                                                                                                   |
-| `.agents/skills/verify/scripts/journeys.sh`  | Runs every journey end to end against fresh databases, checks each step, and exits 1 if any check fails.                                                                                                                                      |
-| `.agents/skills/verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
-| `.agents/skills/verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
-| `.agents/skills/verify/scripts/floci.sh`     | Starts, prints the URL of and removes a disposable `floci/floci:2.6.0` S3 emulator named `datatap-verify-floci` on a random localhost port.                                                                                                   |
+| `verify/scripts/journeys.sh`  | Runs every journey end to end against fresh databases, checks each step, and exits 1 if any check fails.                                                                                                                                      |
+| `verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
+| `verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
+| `verify/scripts/floci.sh`     | Starts, prints the URL of and removes a disposable `floci/floci:2.6.0` S3 emulator named `datatap-verify-floci` on a random localhost port.                                                                                                   |
 | `verify/filesystem.ts`, `verify/filesystem.checks.ts` | The files destination: `--filesystem DIR` (`localDirectory`) or `--s3 URL --bucket NAME` (`s3()` on Floci, or on real S3 with `--s3 aws`), with `--format jsonl|parquet` (default `jsonl`). The snapshot reads each table's state object (`_datatap/<table>.json`) and decodes each file its manifest lists as JSON Lines or Parquet based on file extension, and lists every data file that no manifest lists (`strays`). |
 
 The harness builds two resources from one `rest()` source:
@@ -46,7 +46,7 @@ SQLite and DuckDB need nothing: pass a file path that does not exist yet. Use th
 Postgres needs Docker running:
 
 ```sh
-.agents/skills/verify/scripts/postgres.sh up      # prints the connection URL once Postgres accepts TCP connections
+verify/scripts/postgres.sh up      # prints the connection URL once Postgres accepts TCP connections
 ```
 
 `up` waits for `pg_isready` over TCP inside the container. The image's init phase listens only on a Unix socket, so this does not report ready until init has finished. `up` refuses if the container already exists: another agent may be using it. Set `DATATAP_VERIFY_PG=<other-name>` to run a second one side by side. `journeys.sh` gives each journey its own schema (`verify_<epoch>_<pid>_<journey>`), so runs in one container do not interfere either.
@@ -57,7 +57,7 @@ Run this first whenever anything looks off:
 
 ```sh
 node verify/pipeline.ts nope; echo "exit=$?"     # prints usage and exit=2: imports resolve and Node can run the harness
-.agents/skills/verify/scripts/postgres.sh doctor         # container status, image, server version, URL
+verify/scripts/postgres.sh doctor         # container status, image, server version, URL
 docker info --format '{{.ServerVersion}}'                # Docker is up (Postgres and S3 on Floci)
 ```
 
@@ -68,13 +68,13 @@ If `node` fails to import `datatap`, run `vp install`. If the harness fails to t
 All journeys, one command per destination:
 
 ```sh
-.agents/skills/verify/scripts/journeys.sh --sqlite "$SCRATCH/verify/verify.db"
-.agents/skills/verify/scripts/journeys.sh --postgres "$(.agents/skills/verify/scripts/postgres.sh url)"
-.agents/skills/verify/scripts/journeys.sh --duckdb "$SCRATCH/verify/verify.duckdb"
-.agents/skills/verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files"
-.agents/skills/verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files-parquet" --format parquet
-.agents/skills/verify/scripts/journeys.sh --s3 "$(.agents/skills/verify/scripts/floci.sh up)"
-AWS_PROFILE=<profile> .agents/skills/verify/scripts/journeys.sh --s3 aws   # real S3: default credential chain and region
+verify/scripts/journeys.sh --sqlite "$SCRATCH/verify/verify.db"
+verify/scripts/journeys.sh --postgres "$(verify/scripts/postgres.sh url)"
+verify/scripts/journeys.sh --duckdb "$SCRATCH/verify/verify.duckdb"
+verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files"
+verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files-parquet" --format parquet
+verify/scripts/journeys.sh --s3 "$(verify/scripts/floci.sh up)"
+AWS_PROFILE=<profile> verify/scripts/journeys.sh --s3 aws   # real S3: default credential chain and region
 ```
 
 `--s3 aws` creates real buckets named `datatap-verify-<run>-<journey>` (listed in the evidence folder's `buckets.txt`) and does not delete them: empty and delete each one when the run is done. A run costs cents.
@@ -153,7 +153,7 @@ The [feature map](features/README.md) lists every journey and the end state that
 `mutate.sh` reintroduces one known bug at a time and shows which check catches it:
 
 ```sh
-.agents/skills/verify/scripts/mutate.sh --out "$SCRATCH/verify-trust" [--postgres URL] [--mutation NAME]...
+verify/scripts/mutate.sh --out "$SCRATCH/verify-trust" [--postgres URL] [--mutation NAME]...
 ```
 
 `mutations/` keeps only cross-process, real-database, crash, lock, and signal patches that single-process unit tests and Stryker cannot observe (transaction durability, process-level lock contention, lock-wait interruption, connection drops, and filesystem lock cleanup). Single-process logic belongs in Vitest property/unit tests guarded by Stryker (`vp run mutate`).
@@ -173,8 +173,8 @@ A proof is the command, the run output, the database after it, and the check lin
 ## Cleanup
 
 ```sh
-.agents/skills/verify/scripts/postgres.sh down     # removes only the datatap-verify-pg container (or $DATATAP_VERIFY_PG)
-.agents/skills/verify/scripts/floci.sh down        # removes only the datatap-verify-floci container (or $DATATAP_VERIFY_FLOCI)
+verify/scripts/postgres.sh down     # removes only the datatap-verify-pg container (or $DATATAP_VERIFY_PG)
+verify/scripts/floci.sh down        # removes only the datatap-verify-floci container (or $DATATAP_VERIFY_FLOCI)
 rm -rf "$SCRATCH"/verify
 ```
 

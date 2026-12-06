@@ -31,7 +31,7 @@ files_skip_reason() {
       ;;
   esac
 }
-root="$(cd "$(dirname "$0")/../../../.." && pwd)"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
 harness="$root/verify/pipeline.ts"
 sqlite_base=""
 postgres_url=""
