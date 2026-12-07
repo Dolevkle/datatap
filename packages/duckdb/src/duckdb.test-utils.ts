@@ -14,7 +14,7 @@ export const select = async (connection: DuckDBConnection, sql: string) =>
 
 export const memoryDatabase = Effect.acquireRelease(
   Effect.promise(async () => {
-    const instance = await DuckDBInstance.create(":memory:");
+    const instance = await DuckDBInstance.create(":memory:", { threads: "1" });
 
     return { instance, connection: await instance.connect() };
   }),
