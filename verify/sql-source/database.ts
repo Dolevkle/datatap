@@ -1,0 +1,246 @@
+import { DatabaseSync } from "node:sqlite";
+
+import { options } from "../options.ts";
+import { customers, order } from "../shop.fixture.ts";
+
+export type SourceTarget =
+  | { readonly kind: "sqlite"; readonly path: string }
+  | { readonly kind: "postgres"; readonly url: string; readonly schema: string }
+  | { readonly kind: "duckdb"; readonly path: string };
+
+type Value = string | number | null;
+
+interface Database {
+  readonly run: (sql: string, parameters?: ReadonlyArray<Value>) => Promise<void>;
+  readonly firstColumn: (sql: string) => Promise<ReadonlyArray<string>>;
+  readonly close: () => Promise<void>;
+}
+
+const GROWN_START = Date.parse("2026-09-01T00:00:00Z");
+
+const MINUTE = 60_000;
+
+export const sourceTarget = (): SourceTarget | undefined => {
+  const given = [
+    options["source-sqlite"],
+    options["source-postgres"],
+    options["source-duckdb"],
+  ].filter((value) => value !== undefined);
+
+  if (given.length > 1) {
+    console.error("Pass at most one of --source-sqlite, --source-postgres and --source-duckdb");
+    process.exit(2);
+  }
+
+  if (options["source-sqlite"] !== undefined) {
+    return { kind: "sqlite", path: options["source-sqlite"] };
+  }
+
+  if (options["source-postgres"] !== undefined) {
+    return {
+      kind: "postgres",
+      url: options["source-postgres"],
+      schema: options["source-schema"] ?? "public",
+    };
+  }
+
+  return options["source-duckdb"] === undefined
+    ? undefined
+    : { kind: "duckdb", path: options["source-duckdb"] };
+};
+
+const openSqlite = (path: string): Database => {
+  const database = new DatabaseSync(path);
+
+  return {
+    run: (sql, parameters = []) => {
+      database.prepare(sql).run(...parameters);
+      return Promise.resolve();
+    },
+    firstColumn: (sql) =>
+      Promise.resolve(
+        database
+          .prepare(sql)
+          .all()
+          .map((row) => String(Object.values(row)[0])),
+      ),
+    close: () => {
+      database.close();
+      return Promise.resolve();
+    },
+  };
+};
+
+const openPostgres = async (url: string): Promise<Database> => {
+  const { Client } = await import("pg");
+  const client = new Client({ connectionString: url });
+
+  await client.connect();
+
+  return {
+    run: async (sql, parameters = []) => {
+      await client.query(sql, [...parameters]);
+    },
+    firstColumn: async (sql) =>
+      (await client.query<Array<unknown>>({ text: sql, rowMode: "array" })).rows.map((row) =>
+        String(row[0]),
+      ),
+    close: () => client.end(),
+  };
+};
+
+const openDuckdb = async (path: string): Promise<Database> => {
+  const { DuckDBInstance } = await import("@duckdb/node-api");
+  const instance = await DuckDBInstance.create(path);
+  const connection = await instance.connect();
+
+  await connection.run("SET TimeZone = 'UTC'");
+
+  return {
+    run: async (sql, parameters = []) => {
+      await connection.run(sql, [...parameters]);
+    },
+    firstColumn: async (sql) =>
+      (await connection.runAndReadAll(sql)).getRows().map((row) => String(row[0])),
+    close: () => {
+      connection.closeSync();
+      instance.closeSync();
+      return Promise.resolve();
+    },
+  };
+};
+
+const open = (target: SourceTarget) =>
+  target.kind === "sqlite"
+    ? Promise.resolve(openSqlite(target.path))
+    : target.kind === "postgres"
+      ? openPostgres(target.url)
+      : openDuckdb(target.path);
+
+const quoted = (name: string) => `"${name}"`;
+
+const qualify = (target: SourceTarget, table: string) =>
+  target.kind === "postgres" ? `${quoted(target.schema)}.${quoted(table)}` : quoted(table);
+
+const placeholder = (target: SourceTarget, index: number) =>
+  target.kind === "postgres" ? `$${index}` : "?";
+
+const timestamp = (target: SourceTarget, index: number) =>
+  target.kind === "sqlite"
+    ? placeholder(target, index)
+    : `${placeholder(target, index)}::timestamptz`;
+
+const jsonText = (target: SourceTarget, index: number) =>
+  target.kind === "sqlite" ? placeholder(target, index) : `${placeholder(target, index)}::json`;
+
+const create = async (database: Database, target: SourceTarget, total: number) => {
+  const sqlite = target.kind === "sqlite";
+  const insertCustomer = `INSERT INTO ${qualify(target, "customers")} VALUES (${[1, 2, 3, 4].map((index) => placeholder(target, index)).join(", ")})`;
+
+  if (target.kind === "postgres") {
+    await database.run(`CREATE SCHEMA IF NOT EXISTS ${quoted(target.schema)}`);
+  }
+
+  await database.run(
+    `CREATE TABLE ${qualify(target, "customers")} (id integer PRIMARY KEY, name text NOT NULL, address_city text NOT NULL, address_zip text NOT NULL)`,
+  );
+  await database.run(
+    `CREATE TABLE ${qualify(target, "orders")} (id integer PRIMARY KEY, customer_id integer NOT NULL, status text NOT NULL, total_cents integer NOT NULL, items ${sqlite ? "text" : "json"} NOT NULL, updated_at ${sqlite ? "text" : "timestamptz"} NOT NULL)`,
+  );
+
+  for (const customer of customers) {
+    await database.run(insertCustomer, [
+      customer.id,
+      customer.name,
+      customer.address.city,
+      customer.address.zip,
+    ]);
+  }
+
+  for (let id = 1; id <= total; id += 1) {
+    await insertOrder(database, target, order(id, 0, 0));
+  }
+};
+
+const insertOrder = (database: Database, target: SourceTarget, row: ReturnType<typeof order>) =>
+  database.run(
+    `INSERT INTO ${qualify(target, "orders")} VALUES (${placeholder(target, 1)}, ${placeholder(target, 2)}, ${placeholder(target, 3)}, ${placeholder(target, 4)}, ${jsonText(target, 5)}, ${timestamp(target, 6)})`,
+    [
+      row.id,
+      row.customer_id,
+      row.status,
+      row.total_cents,
+      JSON.stringify(row.items),
+      row.updated_at,
+    ],
+  );
+
+const touch = async (database: Database, target: SourceTarget, count: number) => {
+  for (let id = 1; id <= count; id += 1) {
+    const row = order(id, count, 0);
+
+    await database.run(
+      `UPDATE ${qualify(target, "orders")} SET status = ${placeholder(target, 1)}, updated_at = ${timestamp(target, 2)} WHERE id = ${placeholder(target, 3)}`,
+      [row.status, row.updated_at, id],
+    );
+  }
+};
+
+const grow = async (database: Database, target: SourceTarget, count: number) => {
+  const [newest] = await database.firstColumn(`SELECT max(id) FROM ${qualify(target, "orders")}`);
+  const first = Number(newest) + 1;
+
+  for (let index = 0; index < count; index += 1) {
+    await insertOrder(database, target, {
+      ...order(first + index, 0, 0),
+      updated_at: new Date(GROWN_START + (index + 1) * MINUTE).toISOString(),
+    });
+  }
+};
+
+export const seedSource = async (
+  target: SourceTarget,
+  total: number,
+  touched: number,
+  grown: number,
+) => {
+  const database = await open(target);
+
+  try {
+    await database.run("BEGIN");
+
+    if (touched === 0 && grown === 0) {
+      await create(database, target, total);
+    } else {
+      await touch(database, target, touched);
+      await grow(database, target, grown);
+    }
+
+    await database.run("COMMIT");
+  } finally {
+    await database.close();
+  }
+};
+
+const tableNamesSql = (target: SourceTarget) =>
+  target.kind === "sqlite"
+    ? "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    : `SELECT table_name FROM information_schema.tables WHERE table_schema = '${target.kind === "postgres" ? target.schema.replaceAll("'", "''") : "main"}' ORDER BY table_name`;
+
+export const sourceRowCounts = async (target: SourceTarget) => {
+  const database = await open(target);
+
+  try {
+    const counts: Record<string, number> = {};
+
+    for (const name of await database.firstColumn(tableNamesSql(target))) {
+      const [counted] = await database.firstColumn(`SELECT count(*) FROM ${qualify(target, name)}`);
+
+      counts[name] = Number(counted);
+    }
+
+    return counts;
+  } finally {
+    await database.close();
+  }
+};

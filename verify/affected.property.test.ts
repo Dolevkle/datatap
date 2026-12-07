@@ -130,6 +130,33 @@ describe("affected selection planner", () => {
   });
 
   it.prop(
+    "selects the sqlite, duckdb and postgres verify runs, which host the SQL source journeys, for the SQL kit and each source, reader and connection file",
+    [
+      Schema.Literals([
+        "packages/sql/src/page.ts",
+        "packages/sql/src/source.ts",
+        "packages/sql/src/reader.ts",
+        "packages/sqlite/src/source.ts",
+        "packages/sqlite/src/reader.ts",
+        "packages/sqlite/src/connection.ts",
+        "packages/postgres/src/source.ts",
+        "packages/postgres/src/reader.ts",
+        "packages/postgres/src/connection.ts",
+        "packages/duckdb/src/source.ts",
+        "packages/duckdb/src/reader.ts",
+        "packages/duckdb/src/connection.ts",
+      ]),
+    ],
+    ([file]) => {
+      const plan = planSelection({ event: "pull_request", changedFiles: [file], root: ROOT });
+      const targets = allPlannedVerifyTargets(plan);
+
+      expect(plan.full).toBe(false);
+      expect(["sqlite", "duckdb", "postgres"].every((target) => targets.has(target))).toBe(true);
+    },
+  );
+
+  it.prop(
     "fails closed to the full suite whenever any root, shared, or unlisted path changes",
     [RootOrSharedFile, Schema.Array(SafeDocFile).check(Schema.isMaxLength(3))],
     ([sharedFile, docs]) => {

@@ -2,16 +2,16 @@
 set -eu
 
 usage() {
-  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--format jsonl|parquet] [--evidence DIR] [--journey NAME]..." >&2
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--source-postgres URL] [--format jsonl|parquet] [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
   echo "filesystem and s3 runs these and skips the rest with a reason: $FILE_JOURNEYS" >&2
   echo "duckdb runs these and skips the rest with a reason: $DUCKDB_JOURNEYS" >&2
   exit 2
 }
 
-ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
-FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search"
-DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
+ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
+FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
+DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
 SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
@@ -40,6 +40,8 @@ postgres_url=""
 duckdb_base=""
 filesystem_base=""
 s3_endpoint=""
+source_postgres_url=""
+source_target=""
 format="jsonl"
 evidence="$root/.verify-evidence/journeys-$(date +%Y%m%d-%H%M%S)"
 journeys=""
@@ -52,6 +54,7 @@ while [ $# -gt 0 ]; do
     --duckdb) duckdb_base="$2" ;;
     --filesystem) filesystem_base="$2" ;;
     --s3) s3_endpoint="$2" ;;
+    --source-postgres) source_postgres_url="$2" ;;
     --format) format="$2" ;;
     --evidence) evidence="$2" ;;
     --journey) journeys="$journeys $2" ;;
@@ -71,6 +74,7 @@ for value in "$sqlite_base" "$postgres_url" "$duckdb_base" "$filesystem_base" "$
   [ -z "$value" ] || targets=$((targets + 1))
 done
 [ "$targets" -eq 1 ] || usage
+source_postgres_url="${source_postgres_url:-${postgres_url:-${DATATAP_VERIFY_PG_URL:-}}}"
 files=""
 [ -z "$filesystem_base$s3_endpoint" ] || files=1
 format_args=""
@@ -197,7 +201,7 @@ finish() {
 check() {
   out="$evidence/$(echo "$1" | tr / -).checks.txt"
   # shellcheck disable=SC2086
-  node "$harness" check "$1" --evidence "$evidence" $target >"$out" 2>&1 && status=0 || status=$?
+  node "$harness" check "$1" --evidence "$evidence" $target $source_target >"$out" 2>&1 && status=0 || status=$?
   cat "$out"
   cat "$out" >>"$checks_log"
   if [ "$status" -ne 0 ] && ! grep -q '^FAIL ' "$out"; then
@@ -555,6 +559,67 @@ journey_search() {
   check search/cancel-token
 }
 
+run_source() {
+  log="$evidence/$1.log"
+  shift
+  # shellcheck disable=SC2086
+  node "$harness" run $source_target $target $format_args "$@" >"$log" 2>&1 && status=0 || status=$?
+  echo "exit-status $status" >>"$log"
+}
+
+seed_source() {
+  # shellcheck disable=SC2086
+  node "$harness" seed-source $source_target "$@" >>"$evidence/$journey.seed.log" 2>&1
+}
+
+resume_with_deadline() {
+  deadline=10
+  attempt=1
+  while [ "$attempt" -le 80 ]; do
+    run_source "$journey-resume-$attempt.run" --page-size 5 --deadline "$deadline"
+    log="$evidence/$journey-resume-$attempt.run.log"
+    grep -q '^result ' "$log" || break
+    grep -q '"status":"partial"\|"status":"skipped"' "$log" || break
+    grep -q '"status":"skipped"' "$log" && deadline=$((deadline + 10))
+    attempt=$((attempt + 1))
+  done
+}
+
+sql_source_journey() {
+  kind="$1"
+  journey="sql-source-$kind"
+  case "$kind" in
+    sqlite) source_target="--source-sqlite $evidence/$journey.source.db" ;;
+    duckdb) source_target="--source-duckdb $evidence/$journey.source.duckdb" ;;
+    postgres) source_target="--source-postgres $source_postgres_url --source-schema ${schema_prefix}_$(echo "$journey" | tr - _)_src" ;;
+  esac
+  seed_source
+  run_source "$journey-load.run"
+  check "$journey/load"
+  seed_source --touch 3 --grow 2
+  run_source "$journey-touch.run"
+  check "$journey/touch"
+  run_source "$journey-repeat.run"
+  check "$journey/repeat"
+  use_database "$journey-resume"
+  [ ! -f "$evidence/$journey-resume.bucket" ] || cat "$evidence/$journey-resume.bucket" >>"$evidence/$journey.bucket"
+  resume_with_deadline
+  check "$journey/resume"
+  source_target=""
+}
+
+journey_sql_source_sqlite() {
+  sql_source_journey sqlite
+}
+
+journey_sql_source_duckdb() {
+  sql_source_journey duckdb
+}
+
+journey_sql_source_postgres() {
+  sql_source_journey postgres
+}
+
 journey_windows() {
   windowed="--spread-hours 32 --page-size 10 --page-delay-ms 100"
   # shellcheck disable=SC2086
@@ -592,6 +657,10 @@ for journey in $journeys; do
     *" $journey "*) ;;
     *) usage ;;
   esac
+  if [ "$journey" = sql-source-postgres ] && [ -z "$source_postgres_url" ]; then
+    echo "== $journey (skipped: it reads a Postgres source; pass --source-postgres URL, or run against --postgres)"
+    continue
+  fi
   if [ -n "$duckdb_base" ]; then
     case " $DUCKDB_JOURNEYS " in
       *" $journey "*) ;;

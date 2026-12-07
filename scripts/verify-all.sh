@@ -88,6 +88,14 @@ trap cleanup EXIT INT TERM
 passed=""
 failed=""
 
+journeys() {
+  if [ -n "$postgres_url" ]; then
+    "$scripts_dir/journeys.sh" --source-postgres "$postgres_url" "$@"
+  else
+    "$scripts_dir/journeys.sh" "$@"
+  fi
+}
+
 run_destination() {
   dest="$1"
   dest_evidence="$evidence_root/$dest"
@@ -95,33 +103,38 @@ run_destination() {
 
   case "$dest" in
     sqlite)
-      "$scripts_dir/journeys.sh" --sqlite "$tmpdir/sqlite.db" --evidence "$dest_evidence"
+      journeys --sqlite "$tmpdir/sqlite.db" --evidence "$dest_evidence"
       ;;
     duckdb)
-      "$scripts_dir/journeys.sh" --duckdb "$tmpdir/duckdb.duckdb" --evidence "$dest_evidence"
+      journeys --duckdb "$tmpdir/duckdb.duckdb" --evidence "$dest_evidence"
       ;;
     filesystem)
-      "$scripts_dir/journeys.sh" --filesystem "$tmpdir/filesystem" --format jsonl --evidence "$dest_evidence"
+      journeys --filesystem "$tmpdir/filesystem" --format jsonl --evidence "$dest_evidence"
       ;;
     filesystem-parquet)
-      "$scripts_dir/journeys.sh" --filesystem "$tmpdir/filesystem-parquet" --format parquet --evidence "$dest_evidence"
+      journeys --filesystem "$tmpdir/filesystem-parquet" --format parquet --evidence "$dest_evidence"
       ;;
     postgres)
-      if [ -z "$postgres_url" ]; then
-        started_pg=1
-        postgres_url="$("$scripts_dir/postgres.sh" up)"
-      fi
-      "$scripts_dir/journeys.sh" --postgres "$postgres_url" --evidence "$dest_evidence"
+      journeys --postgres "$postgres_url" --evidence "$dest_evidence"
       ;;
     s3)
       if [ -z "$s3_endpoint" ]; then
         started_floci=1
         s3_endpoint="$("$scripts_dir/floci.sh" up)"
       fi
-      "$scripts_dir/journeys.sh" --s3 "$s3_endpoint" --evidence "$dest_evidence"
+      journeys --s3 "$s3_endpoint" --evidence "$dest_evidence"
       ;;
   esac
 }
+
+case " $destinations " in
+  *" postgres "*)
+    if [ -z "$postgres_url" ]; then
+      started_pg=1
+      postgres_url="$("$scripts_dir/postgres.sh" up)"
+    fi
+    ;;
+esac
 
 for dest in $destinations; do
   if run_destination "$dest"; then
