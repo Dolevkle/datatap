@@ -16,6 +16,8 @@ export default defineConfig({
     },
   },
   test: {
+    isolate: false,
+    sequence: { groupOrder: 2, shuffle: { files: true, tests: true } },
     name: "duckdb",
     include: ["src/**/*.test.ts"],
     pool: "forks",
