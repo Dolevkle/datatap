@@ -49,7 +49,7 @@ const RootOrSharedFile = Schema.Literals([
 const FileLeaf = Schema.Literals(["src/index.ts", "src/extra.ts", "package.json"]);
 
 const allPlannedPackages = (plan: ReturnType<typeof planSelection>) =>
-  new Set([...plan.corePackages, ...plan.destPackages]);
+  new Set([...plan.corePackages, ...plan.sqlPackages, ...plan.fsPackages]);
 
 const allPlannedVerifyTargets = (plan: ReturnType<typeof planSelection>) =>
   new Set([

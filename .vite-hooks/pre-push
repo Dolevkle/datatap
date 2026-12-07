@@ -1,0 +1,72 @@
+#!/bin/sh
+set -eu
+
+if git rev-parse --verify '@{upstream}' >/dev/null 2>&1; then
+  base='@{upstream}'
+elif git rev-parse --verify origin/main >/dev/null 2>&1; then
+  base='origin/main'
+elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+  base='HEAD~1'
+else
+  exit 0
+fi
+
+changed="$(git diff --no-renames --name-only --diff-filter=ACMR "$base"...HEAD)"
+if [ -z "$changed" ]; then
+  exit 0
+fi
+
+dirty=""
+IFS='
+'
+for file in $changed; do
+  case "$file" in
+    .agents/*|.claude/*|verify/formal/*)
+      continue
+      ;;
+  esac
+  if [ -n "$(git status --porcelain -- "$file")" ]; then
+    dirty="$dirty
+  $file"
+  fi
+done
+
+if [ -n "$dirty" ]; then
+  echo "pre-push: uncommitted or deleted local changes in files being pushed:$dirty" >&2
+  echo "Commit or stash these files before pushing so pre-push checks the committed revision." >&2
+  exit 1
+fi
+
+set --
+for file in $changed; do
+  case "$file" in
+    .agents/*|.claude/*|verify/formal/*)
+      continue
+      ;;
+  esac
+  [ -f "$file" ] || continue
+  set -- "$@" "$file"
+done
+
+if [ "$#" -gt 0 ]; then
+  vp fmt --check --no-error-on-unmatched-pattern "$@"
+fi
+
+set --
+for file in $changed; do
+  case "$file" in
+    .agents/*|.claude/*|verify/formal/*)
+      continue
+      ;;
+  esac
+  [ -f "$file" ] || continue
+  case "$file" in
+    *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs)
+      set -- "$@" "$file"
+      ;;
+  esac
+done
+
+if [ "$#" -gt 0 ]; then
+  vp lint --type-aware --type-check "$@"
+fi

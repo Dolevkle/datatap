@@ -1,0 +1,24 @@
+name: Enforce job step duration budget
+description: Fail the job if elapsed seconds since JOB_START_EPOCH (checkout + setup + run steps) exceed the configured budget
+
+inputs:
+  label:
+    description: Human-readable job label
+    required: true
+  max-seconds:
+    description: Maximum allowed seconds for checkout + setup + run steps
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check ${{ inputs.label }} budget (checkout + setup + run)
+      shell: bash
+      run: |
+        elapsed=$(( $(date +%s) - JOB_START_EPOCH ))
+        budget="${{ inputs.max-seconds }}"
+        echo "${{ inputs.label }} (checkout + setup + run): ${elapsed}s (budget: ${budget}s)"
+        if [ "$elapsed" -gt "$budget" ]; then
+          echo "::error::${{ inputs.label }} exceeded ${budget}s budget (took ${elapsed}s for checkout + setup + run)"
+          exit 1
+        fi
