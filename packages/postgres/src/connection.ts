@@ -2,7 +2,7 @@ import { DriverError, attemptPromise } from "@datatap/core/internal";
 import type { SqlValue } from "@datatap/sql";
 import { Context, Effect, Exit, Layer } from "effect";
 import { Pool } from "pg";
-import type { PoolClient, QueryResult, QueryResultRow } from "pg";
+import type { CustomTypesConfig, PoolClient, QueryResult, QueryResultRow } from "pg";
 
 export type PostgresLocation = { readonly connectionString: string } | { readonly pool: Pool };
 
@@ -12,6 +12,7 @@ export class PostgresClient extends Context.Service<
     readonly run: <R extends QueryResultRow = QueryResultRow>(
       sql: string,
       values?: ReadonlyArray<SqlValue>,
+      types?: CustomTypesConfig,
     ) => Effect.Effect<QueryResult<R>, DriverError>;
     readonly destroy: Effect.Effect<void>;
     readonly destroyed: Effect.Effect<boolean>;
@@ -57,8 +58,13 @@ export class PostgresClient extends Context.Service<
           run: <R extends QueryResultRow = QueryResultRow>(
             sql: string,
             values: ReadonlyArray<SqlValue> = [],
+            types?: CustomTypesConfig,
           ) =>
-            attemptPromise(() => client.query<R>(sql, [...values])).pipe(
+            attemptPromise(() =>
+              types === undefined
+                ? client.query<R>(sql, [...values])
+                : client.query<R>({ text: sql, values: [...values], types }),
+            ).pipe(
               Effect.mapError((error) =>
                 connectionError === undefined ? error : new DriverError({ cause: connectionError }),
               ),
