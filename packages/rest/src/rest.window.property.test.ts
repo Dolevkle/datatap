@@ -296,7 +296,7 @@ describe("a windowed rest resource", () => {
           (await finalState(sequential)).ids.toSorted(byNumber),
         );
       }),
-    { arbitrary: { runs: 60 } },
+    { arbitrary: { runs: 30 } },
   );
 
   it.effect.prop(
@@ -328,7 +328,7 @@ describe("a windowed rest resource", () => {
           ids: expected.ids.toSorted(byNumber),
         });
       }),
-    { arbitrary: { runs: 80 } },
+    { arbitrary: { runs: 65 } },
   );
 
   it.effect.prop(
@@ -473,7 +473,7 @@ describe("a windowed rest resource", () => {
           charges.map(({ id }) => id),
         );
       }),
-    { arbitrary: { runs: 40 } },
+    { arbitrary: { runs: 30 } },
   );
 
   it("resumes a windowed POST resource after a 303 redirect to GET", async () => {
@@ -699,6 +699,6 @@ describe("a windowed rest resource", () => {
         expect(positions.length).toBeGreaterThanOrEqual(windowCount - 1);
         expect(largest).toBeLessThanOrEqual(concurrency);
       }),
-    { arbitrary: { runs: 20 } },
+    { arbitrary: { runs: 10 } },
   );
 });

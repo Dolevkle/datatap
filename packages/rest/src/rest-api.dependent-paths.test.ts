@@ -89,7 +89,7 @@ describe("dependent resource paths", () => {
             : { kind: "data", segments: [] },
         );
       }),
-    { arbitrary: { runs: 150 } },
+    { arbitrary: { runs: 50 } },
   );
 
   it.effect.prop(

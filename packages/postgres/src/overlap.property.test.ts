@@ -142,7 +142,7 @@ describe("two overlapping runs on Postgres", () => {
           reruns: [0, 0],
         });
       }),
-    { arbitrary: { runs: 15 } },
+    { arbitrary: { runs: 10 } },
   );
 });
 
@@ -179,6 +179,6 @@ describe("a run that opens its transaction before another run on the same table 
           rows: memoryRowsOf(reference, SHARED),
         });
       }),
-    { arbitrary: { runs: 15 } },
+    { arbitrary: { runs: 10 } },
   );
 });

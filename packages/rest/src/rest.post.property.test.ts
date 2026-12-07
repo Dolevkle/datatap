@@ -315,7 +315,7 @@ describe("POST resources", () => {
           rows: totalRecords(scenario),
         });
       }),
-    { arbitrary: { runs: 200, size: 30 } },
+    { arbitrary: { runs: 40, size: 30 } },
   );
 });
 

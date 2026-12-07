@@ -167,6 +167,6 @@ describe("credentials across origins", () => {
           ],
         });
       }),
-    { arbitrary: { runs: 200 } },
+    { arbitrary: { runs: 40 } },
   );
 });

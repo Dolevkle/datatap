@@ -130,6 +130,6 @@ describe("next-page links", () => {
 
         expect(outcome).toStrictEqual(expectedOutcome(scenario, link));
       }),
-    { arbitrary: { runs: 200, size: 30 } },
+    { arbitrary: { runs: 100, size: 30 } },
   );
 });

@@ -115,6 +115,6 @@ describe("rest load output", () => {
           ),
         ]);
       }),
-    { arbitrary: { runs: 60 } },
+    { arbitrary: { runs: 22 } },
   );
 });

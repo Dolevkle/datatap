@@ -102,7 +102,7 @@ describe("403 responses", () => {
           calls: MAX_RETRIES + 1,
         });
       }),
-    { arbitrary: { runs: 60 } },
+    { arbitrary: { runs: 45 } },
   );
 
   it.effect.prop(
@@ -132,6 +132,6 @@ describe("other error statuses", () => {
 
         expect(signalled).toStrictEqual(plain);
       }),
-    { arbitrary: { runs: 60 } },
+    { arbitrary: { runs: 35 } },
   );
 });

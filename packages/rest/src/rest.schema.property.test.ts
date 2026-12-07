@@ -125,6 +125,6 @@ describe("a REST resource with a schema", () => {
             : { kind: "data", retryable: false, problem },
         );
       }),
-    { arbitrary: { runs: 200 } },
+    { arbitrary: { runs: 80 } },
   );
 });

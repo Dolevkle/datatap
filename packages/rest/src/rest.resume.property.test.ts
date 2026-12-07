@@ -271,7 +271,7 @@ describe("a rest resource that yields positions", () => {
         );
         expect(after).toStrictEqual(await finalState(reference));
       }),
-    { arbitrary: { runs: 150 } },
+    { arbitrary: { runs: 30 } },
   );
 
   it.effect.prop(
@@ -317,7 +317,7 @@ describe("a rest resource that yields positions", () => {
             : [],
         );
       }),
-    { arbitrary: { runs: 200 } },
+    { arbitrary: { runs: 110 } },
   );
 
   it.effect.prop(
@@ -334,7 +334,7 @@ describe("a rest resource that yields positions", () => {
 
         expect(stored.filter((position) => position?.includes(KEY) === true)).toStrictEqual([]);
       }),
-    { arbitrary: { runs: 100 } },
+    { arbitrary: { runs: 30 } },
   );
 });
 

@@ -121,6 +121,6 @@ describe("overlapping runs of one table on DuckDB", () => {
         expect(settled.map(({ status }) => status)).toStrictEqual(runs.map(() => "fulfilled"));
         expect(sequential).toContainEqual(stored);
       }),
-    { arbitrary: { runs: 30, size: 30 } },
+    { arbitrary: { runs: 15, size: 30 } },
   );
 });

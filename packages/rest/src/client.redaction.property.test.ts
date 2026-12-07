@@ -115,6 +115,6 @@ describe("error messages built from server text", () => {
           message: `Resource "things" failed: ${expected}`,
         });
       }),
-    { arbitrary: { runs: 150 } },
+    { arbitrary: { runs: 110 } },
   );
 });

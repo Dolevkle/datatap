@@ -72,7 +72,7 @@ describe.each(BACKENDS)("merge on $name", (backend) => {
             files: stored.manifest,
           });
         }).pipe(Effect.scoped),
-      { arbitrary: { runs: backend.runs }, timeout: 120_000 },
+      { arbitrary: { runs: backend.runs.merge } },
     );
   });
 });
