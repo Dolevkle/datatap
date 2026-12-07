@@ -57,13 +57,68 @@ jobs:
       - run: vp run -r build
 
   verify:
-    name: Verify (end-to-end journeys)
+    name: Verify (${{ matrix.target }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: sqlite
+            args: --destination sqlite
+          - target: duckdb
+            args: --destination duckdb
+          - target: filesystem
+            args: --destination filesystem --destination filesystem-parquet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           node-version-file: .node-version
           cache: true
-      - run: vp run verify:all
+      - run: vp run verify:all -- ${{ matrix.args }}
+
+  verify-postgres:
+    name: Verify (postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: verify
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+    env:
+      DATATAP_VERIFY_PG_URL: postgres://postgres:verify@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version-file: .node-version
+          cache: true
+      - run: vp run verify:all -- --destination postgres
+
+  verify-s3:
+    name: Verify (s3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      floci:
+        image: floci/floci:2.6.0
+        ports:
+          - 4566:4566
+    env:
+      DATATAP_VERIFY_S3_ENDPOINT: http://127.0.0.1:4566
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version-file: .node-version
+          cache: true
+      - run: vp run verify:all -- --destination s3
