@@ -12,6 +12,7 @@ usage() {
 ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
 FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search"
 DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
+SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
   case "$1" in
@@ -601,6 +602,12 @@ for journey in $journeys; do
         ;;
     esac
   fi
+  case " $SERIAL_JOURNEYS " in
+    *" $journey "*)
+      serial_journeys="$serial_journeys $journey"
+      continue
+      ;;
+  esac
   if [ -n "$postgres_url" ]; then
     case " $PG_SERIAL_JOURNEYS " in
       *" $journey "*)
