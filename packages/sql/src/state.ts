@@ -20,6 +20,6 @@ export const writeState = (
   state: string,
   updatedAt: string,
 ): SqlStatement => ({
-  sql: `INSERT INTO ${dialect.table(STATE_TABLE)} (table_name, state, updated_at) VALUES (${dialect.placeholder(1)}, ${dialect.placeholder(2)}, ${dialect.placeholder(3)}) ON CONFLICT (table_name) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at`,
+  sql: `INSERT INTO ${dialect.table(STATE_TABLE)} (table_name, state, updated_at) VALUES (${dialect.placeholder(1)}, ${dialect.placeholder(2)}, ${dialect.placeholder(3)}) ON CONFLICT (table_name) DO NOTHING`,
   values: [table, state, updatedAt],
 });
