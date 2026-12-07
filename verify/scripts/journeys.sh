@@ -83,15 +83,23 @@ mkdir -p "$evidence"
 checks_log="$evidence/checks.log"
 : >"$checks_log"
 schema_prefix="verify_$(date +%s)_$$"
+worker_pids=""
 pids=""
 broken=0
 
 cleanup() {
+  for wpid in $worker_pids; do
+    kill -TERM "$wpid" 2>/dev/null || true
+  done
+  for wpid in $worker_pids; do
+    wait "$wpid" 2>/dev/null || true
+  done
   for pid in $pids; do
     kill -9 "$pid" 2>/dev/null || true
   done
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 143' INT TERM
 
 wait_for() {
   tries=0
@@ -326,9 +334,9 @@ journey_overlap_locked() {
 
 journey_overlap_concurrent() {
   serve overlap-concurrent-race.server
-  run_later overlap-concurrent-race.run-a "$api"
+  run_later overlap-concurrent-race.run-a "$api" --no-checkpoints
   first_pid=$run_pid
-  run_later overlap-concurrent-race.run-b "$api"
+  run_later overlap-concurrent-race.run-b "$api" --no-checkpoints
   second_pid=$run_pid
   finish "$first_pid" overlap-concurrent-race.run-a
   finish "$second_pid" overlap-concurrent-race.run-b
@@ -623,9 +631,11 @@ run_one_journey() {
   j="$1"
   checks_log="$evidence/$j.checks.log"
   : >"$checks_log"
+  worker_pids=""
   pids=""
   broken=0
-  trap cleanup EXIT INT TERM
+  trap cleanup EXIT
+  trap 'cleanup; exit 143' INT TERM
   echo "== $j"
   use_database "$j"
   "journey_$(echo "$j" | tr - _)"
@@ -639,9 +649,28 @@ if [ "$concurrency" -le 1 ]; then
     "journey_$(echo "$journey" | tr - _)"
   done
 else
+  warmup=""
+  rest_parallel=""
+  for journey in $parallel_journeys; do
+    if [ -z "$warmup" ] && [ "$journey" = "crash" ]; then
+      warmup="$journey"
+    else
+      rest_parallel="$rest_parallel $journey"
+    fi
+  done
+  if [ -n "$warmup" ]; then
+    echo "== $warmup"
+    use_database "$warmup"
+    "journey_$(echo "$warmup" | tr - _)"
+  fi
+  for journey in $serial_journeys; do
+    echo "== $journey"
+    use_database "$journey"
+    "journey_$(echo "$journey" | tr - _)"
+  done
   running_pids=""
   running_count=0
-  for journey in $parallel_journeys; do
+  for journey in $rest_parallel; do
     while [ "$running_count" -ge "$concurrency" ]; do
       next_pids=""
       next_count=0
@@ -661,14 +690,14 @@ else
     done
     (run_one_journey "$journey") >"$evidence/$journey.stdout" 2>&1 &
     rpid=$!
-    pids="$pids $rpid"
+    worker_pids="$worker_pids $rpid"
     running_pids="$running_pids $rpid"
     running_count=$((running_count + 1))
   done
   for rpid in $running_pids; do
     wait "$rpid" || broken=1
   done
-  for journey in $parallel_journeys; do
+  for journey in $rest_parallel; do
     cat "$evidence/$journey.stdout"
     if [ -f "$evidence/$journey.checks.log" ]; then
       cat "$evidence/$journey.checks.log" >>"$checks_log"
@@ -676,11 +705,6 @@ else
     if [ -f "$evidence/$journey.bucket" ]; then
       cat "$evidence/$journey.bucket" >>"$evidence/buckets.txt"
     fi
-  done
-  for journey in $serial_journeys; do
-    echo "== $journey"
-    use_database "$journey"
-    "journey_$(echo "$journey" | tr - _)"
   done
 fi
 
