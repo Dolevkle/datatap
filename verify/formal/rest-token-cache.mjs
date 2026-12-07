@@ -83,7 +83,7 @@ const cloneDeferreds = (deferreds) => {
 };
 
 const cloneCache = (c) => {
-  if (c.kind === "none") return { kind: "none" };
+  if (c.kind === "none") {return { kind: "none" };}
   if (c.kind === "fresh") {
     return { kind: "fresh", token: c.token, expiresAt: c.expiresAt };
   }
@@ -109,8 +109,8 @@ const pruneDeferreds = (s) => {
     live.add(s.cache.deferredId);
   }
   for (const f of s.fibers) {
-    if (f.claimId !== null) live.add(f.claimId);
-    if (f.waitingOn !== null) live.add(f.waitingOn);
+    if (f.claimId !== null) {live.add(f.claimId);}
+    if (f.waitingOn !== null) {live.add(f.waitingOn);}
   }
   for (const key of Object.keys(s.deferreds)) {
     if (!live.has(Number(key))) {
@@ -136,7 +136,7 @@ const PC_CODE = {
 const encodePerm = (s, perm) => {
   const tokIds = [];
   const mapTok = (t) => {
-    if (t === null) return "";
+    if (t === null) {return "";}
     let idx = tokIds.indexOf(t);
     if (idx === -1) {
       idx = tokIds.length;
@@ -147,7 +147,7 @@ const encodePerm = (s, perm) => {
 
   const defIds = [];
   const mapDef = (d) => {
-    if (d === null) return "";
+    if (d === null) {return "";}
     let idx = defIds.indexOf(d);
     if (idx === -1) {
       idx = defIds.length;
@@ -275,9 +275,7 @@ const checkInvariants = (s, hasOutgoingEdges) => {
     });
   }
 
-  const spuriousInterrupts = s.fibers.filter(
-    (f) => f.pc === "INTERRUPTED" && !f.selfInterrupted,
-  );
+  const spuriousInterrupts = s.fibers.filter((f) => f.pc === "INTERRUPTED" && !f.selfInterrupted);
   if (spuriousInterrupts.length > 0) {
     violations.push({
       invariant: "NoSpuriousWaiterInterrupt",
@@ -303,7 +301,7 @@ const nextTransitions = (state, variant) => {
 
   for (let fi = 0; fi < 3; fi += 1) {
     const f = state.fibers[fi];
-    if (isTerminal(f.pc)) continue;
+    if (isTerminal(f.pc)) {continue;}
 
     const pushNext = (label, mutate) => {
       const next = cloneState(state);
@@ -369,15 +367,12 @@ const nextTransitions = (state, variant) => {
         pushNext(`attach onExit(settle(d${f.claimId})) and enter fetchGrant`, (_ns, nf) => {
           nf.pc = "FETCH_GRANT";
         });
-        pushNext(
-          `interrupted BEFORE onExit(settle(d${f.claimId})) attached`,
-          (_ns, nf) => {
-            nf.selfInterrupted = true;
-            nf.claimId = null;
-            nf.fetchedAt = null;
-            nf.pc = "INTERRUPTED";
-          },
-        );
+        pushNext(`interrupted BEFORE onExit(settle(d${f.claimId})) attached`, (_ns, nf) => {
+          nf.selfInterrupted = true;
+          nf.claimId = null;
+          nf.fetchedAt = null;
+          nf.pc = "INTERRUPTED";
+        });
         break;
       }
 
@@ -512,14 +507,20 @@ const nextTransitions = (state, variant) => {
           nf.pc = "DONE";
         });
         if (!f.retried) {
-          pushNext(`sendOnce(T${f.token}) -> 401 Unauthorized (enter discard + retry)`, (_ns, nf) => {
-            nf.pc = "DISCARD_TOKEN";
-          });
+          pushNext(
+            `sendOnce(T${f.token}) -> 401 Unauthorized (enter discard + retry)`,
+            (_ns, nf) => {
+              nf.pc = "DISCARD_TOKEN";
+            },
+          );
         } else {
-          pushNext(`sendOnce(T${f.token}) -> 401 Unauthorized (already retried -> return 401)`, (_ns, nf) => {
-            nf.token = null;
-            nf.pc = "DONE";
-          });
+          pushNext(
+            `sendOnce(T${f.token}) -> 401 Unauthorized (already retried -> return 401)`,
+            (_ns, nf) => {
+              nf.token = null;
+              nf.pc = "DONE";
+            },
+          );
         }
         break;
       }
@@ -652,7 +653,7 @@ const reconstructTrace = (nodes, idx) => {
 };
 
 const formatCache = (c) => {
-  if (c.kind === "none") return "none";
+  if (c.kind === "none") {return "none";}
   if (c.kind === "fresh") {
     return `fresh(T${c.token},exp=${c.expiresAt === Infinity ? "inf" : c.expiresAt})`;
   }
@@ -661,10 +662,10 @@ const formatCache = (c) => {
 
 const formatFiber = (f) => {
   const extra = [];
-  if (f.token !== null) extra.push(`tok=T${f.token}`);
-  if (f.claimId !== null) extra.push(`claim=d${f.claimId}`);
-  if (f.waitingOn !== null) extra.push(`wait=d${f.waitingOn}`);
-  if (f.retried) extra.push("retried");
+  if (f.token !== null) {extra.push(`tok=T${f.token}`);}
+  if (f.claimId !== null) {extra.push(`claim=d${f.claimId}`);}
+  if (f.waitingOn !== null) {extra.push(`wait=d${f.waitingOn}`);}
+  if (f.retried) {extra.push("retried");}
   return `${f.id}=${f.pc}${extra.length > 0 ? `(${extra.join(",")})` : ""}`;
 };
 
@@ -772,9 +773,7 @@ const main = () => {
 
   if (args.includes("--list-variants")) {
     for (const [name, info] of Object.entries(VARIANTS)) {
-      console.log(
-        `${name} (expected: ${info.expectedFailure ?? "PASS"}): ${info.description}`,
-      );
+      console.log(`${name} (expected: ${info.expectedFailure ?? "PASS"}): ${info.description}`);
     }
     process.exit(0);
   }

@@ -41,7 +41,7 @@ Every reachable state is checked against six invariants:
 Run from the repository root:
 
 ```sh
-node .agents/skills/rest-token-cache-protocol/scripts/model-check.mjs
+node verify/formal/rest-token-cache.mjs
 ```
 
 Expected output for the baseline model:
@@ -51,7 +51,7 @@ Expected output for the baseline model:
 To prove the checker catches regressions across all six invariants:
 
 ```sh
-node .agents/skills/rest-token-cache-protocol/scripts/model-check.mjs --verify-variants
+node verify/formal/rest-token-cache.mjs --verify-variants
 ```
 
 This runs `baseline` (must pass) plus seven broken protocol variants (each must fail on its predicted invariant with a shortest counterexample trace):
@@ -69,8 +69,8 @@ This runs `baseline` (must pass) plus seven broken protocol variants (each must 
 Run a single variant or list all variants with:
 
 ```sh
-node .agents/skills/rest-token-cache-protocol/scripts/model-check.mjs --variant <name>
-node .agents/skills/rest-token-cache-protocol/scripts/model-check.mjs --list-variants
+node verify/formal/rest-token-cache.mjs --variant <name>
+node verify/formal/rest-token-cache.mjs --list-variants
 ```
 
 ## Code-to-model mapping
@@ -120,8 +120,8 @@ Each atomic transition in `scripts/model-check.mjs` corresponds directly to code
 2. **Sync the model to your code change:** If you changed `TokenState`, `stepOf`, `settle`, `accessToken`, `discardToken`, `credentialsFor`, or the 401 retry path in `send`, update `scripts/model-check.mjs` so every atomic step, interruptibility boundary, and branch matches the new code.
 3. **Run the checker and variant proofs:**
    ```sh
-   node .agents/skills/rest-token-cache-protocol/scripts/model-check.mjs
-   node .agents/skills/rest-token-cache-protocol/scripts/model-check.mjs --verify-variants
+   node verify/formal/rest-token-cache.mjs
+   node verify/formal/rest-token-cache.mjs --verify-variants
    ```
 4. **Tell a real bug from a modeling error:**
    - Walk the shortest counterexample step by step against the real lines in `packages/rest/src/token-cache.ts` and `packages/rest/src/client.ts`.

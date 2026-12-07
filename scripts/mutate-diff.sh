@@ -62,8 +62,8 @@ if [ -z "$mutate_list" ]; then
   exit 0
 fi
 
-pg_script="$root/.agents/skills/verify/scripts/postgres.sh"
-floci_script="$root/.agents/skills/verify/scripts/floci.sh"
+pg_script="$root/verify/scripts/postgres.sh"
+floci_script="$root/verify/scripts/floci.sh"
 started_pg=0
 started_floci=0
 

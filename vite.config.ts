@@ -43,6 +43,12 @@ const nodeProtocolRestriction = {
     "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
 };
 
+const mswDelayRestriction = {
+  name: "msw",
+  importNames: ["delay"],
+  message: "Avoid wall-clock delays in tests. Await a real signal or use Effect TestClock instead.",
+};
+
 const ignorePatterns = [
   ...cloudflare.ignorePatterns,
   "**/dist/**",
@@ -50,6 +56,7 @@ const ignorePatterns = [
   ".changeset/**",
   ".claude/**",
   ".agents/**",
+  "verify/formal/**",
 ];
 
 export default defineConfig({
@@ -99,6 +106,7 @@ export default defineConfig({
       "import/no-default-export": "error",
       "import/no-duplicates": "error",
       "unicorn/prefer-node-protocol": "error",
+      "no-new": "error",
       "no-param-reassign": "error",
       "no-var": "error",
       "prefer-const": "error",
@@ -120,6 +128,20 @@ export default defineConfig({
         { "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true, "ts-check": true },
       ],
       "landmines/package-scripts": ["error", { names: ["knip", "sherif", "changeset"] }],
+
+      "effecttsgo/crypto-random-uuid-in-effect": "error",
+      "effecttsgo/extends-native-error": "error",
+      "effecttsgo/global-console-in-effect": "error",
+      "effecttsgo/global-date-in-effect": "error",
+      "effecttsgo/global-random-in-effect": "error",
+      "effecttsgo/global-timers-in-effect": "error",
+      "effecttsgo/prefer-schema-tagged-error": "error",
+      "effecttsgo/prefer-typed-schema-decoder": "error",
+      "effecttsgo/process-env-in-effect": "error",
+      "effecttsgo/promise-all-in-effect": "error",
+      "effecttsgo/promise-race-in-effect": "error",
+      "effecttsgo/service-not-as-class": "error",
+      "effecttsgo/strict-effect-provide": "error",
     },
     overrides: [
       {
@@ -132,6 +154,28 @@ export default defineConfig({
         files: ["examples/**", "verify/**"],
         rules: {
           "no-console": "off",
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                {
+                  name: "effect",
+                  message:
+                    "Public examples and verify harness must use only the Promise-based public API, not Effect.",
+                },
+                {
+                  name: "@datatap/core/internal",
+                  message:
+                    "@datatap/core/internal is for first-party datatap packages only, not examples or verify.",
+                },
+                {
+                  name: "@datatap/sql",
+                  message:
+                    "@datatap/sql is for first-party SQL destination packages only, not examples or verify.",
+                },
+              ],
+            },
+          ],
         },
       },
       {
@@ -141,9 +185,51 @@ export default defineConfig({
         },
       },
       {
+        files: ["packages/core/src/datatap.ts", "packages/rest/src/rest.ts"],
+        rules: {
+          "effecttsgo/strict-effect-provide": "off",
+        },
+      },
+      {
         files: ["packages/*/src/**"],
         rules: {
           "no-restricted-imports": ["error", { paths: testOnlyImports }],
+          "no-restricted-properties": [
+            "error",
+            {
+              object: "AbortSignal",
+              property: "timeout",
+              message:
+                "Use Effect.timeout* with an AbortController so timeouts run on Effect Clock and work with TestClock.",
+            },
+          ],
+        },
+      },
+      {
+        files: ["packages/datatap/src/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                ...testOnlyImports,
+                {
+                  name: "effect",
+                  message:
+                    "The umbrella datatap package only re-exports the Promise-based public API, not Effect.",
+                },
+                {
+                  name: "@datatap/core/internal",
+                  message:
+                    "The umbrella datatap package must never re-export @datatap/core/internal.",
+                },
+                {
+                  name: "@datatap/sql",
+                  message: "The umbrella datatap package must never re-export @datatap/sql.",
+                },
+              ],
+            },
+          ],
         },
       },
       {
@@ -185,14 +271,27 @@ export default defineConfig({
         files: ["**/*.test-utils.ts", "**/*.fixture.ts"],
         rules: {
           "no-restricted-globals": "off",
-          "no-restricted-imports": "off",
+          "no-restricted-imports": ["error", { paths: [mswDelayRestriction] }],
+          "no-restricted-properties": "off",
         },
       },
       {
         files: ["**/*.test.ts", "testing/src/**"],
         rules: {
+          "effecttsgo/crypto-random-uuid-in-effect": "off",
+          "effecttsgo/global-date-in-effect": "off",
+          "effecttsgo/promise-all-in-effect": "off",
+          "effecttsgo/strict-effect-provide": "off",
           "effecttsgo/unstable-api-usage": "off",
-          "no-restricted-imports": "off",
+          "no-restricted-imports": ["error", { paths: [mswDelayRestriction] }],
+          "no-restricted-properties": [
+            "error",
+            {
+              object: "Effect",
+              property: "runPromise",
+              message: "Use it.effect / TestClock instead of Effect.runPromise in tests.",
+            },
+          ],
           "no-restricted-globals": [
             "error",
             {
@@ -221,14 +320,28 @@ export default defineConfig({
           "packages/rest/src/**/*.fixture.ts",
         ],
         rules: {
-          "no-restricted-imports": ["error", { patterns: [nodeProtocolRestriction] }],
+          "no-restricted-imports": [
+            "error",
+            { paths: [mswDelayRestriction], patterns: [nodeProtocolRestriction] },
+          ],
         },
       },
     ],
   },
 
   test: {
-    projects: ["packages/*"],
+    projects: [
+      "packages/*",
+      {
+        test: {
+          name: "workspace",
+          include: ["workspace.contract.test.ts"],
+          expect: {
+            requireAssertions: true,
+          },
+        },
+      },
+    ],
     sequence: {
       shuffle: { files: true, tests: true },
     },
@@ -261,7 +374,7 @@ export default defineConfig({
       },
       "verify:formal": {
         command:
-          "node .agents/skills/filesystem-commit-protocol/scripts/model-check.mjs --verify-variants && node .agents/skills/rest-token-cache-protocol/scripts/model-check.mjs --verify-variants",
+          "node verify/formal/filesystem-commit.mjs --verify-variants && node verify/formal/rest-token-cache.mjs --verify-variants",
         cache: false,
       },
     },

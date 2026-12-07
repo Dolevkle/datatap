@@ -98,6 +98,8 @@ export const positionOfNext = (
     }),
   );
 
+const isoOf = (millis: number) => new Date(millis).toISOString();
+
 export const positionOfWindows = (
   resource: string,
   resourceMethod: PageRequest["method"],
@@ -110,10 +112,10 @@ export const positionOfWindows = (
       version: POSITION_VERSION,
       resource,
       resourceMethod,
-      start: new Date(window.start).toISOString(),
+      start: isoOf(window.start),
       stepMs: window.stepMs,
-      end: new Date(end).toISOString(),
-      doneBefore: new Date(doneBefore).toISOString(),
+      end: isoOf(end),
+      doneBefore: isoOf(doneBefore),
       windows: Object.fromEntries(
         Array.from(states, ([key, state]) => [
           key,
@@ -226,7 +228,7 @@ export const windowsAt = Effect.fnUntraced(function* (
     );
   }
 
-  const expectedStart = new Date(window.start).toISOString();
+  const expectedStart = isoOf(window.start);
 
   if (decoded.start !== expectedStart || decoded.stepMs !== window.stepMs) {
     return yield* refuse("its window option changed");

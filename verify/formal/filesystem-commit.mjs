@@ -49,18 +49,15 @@ const VARIANTS = {
     expectedFailure: "NoInvisibleManifest",
   },
   "unconditional-state-write": {
-    description:
-      "Broken variant: commitState omits the ifVersion CAS check on storage.write.",
+    description: "Broken variant: commitState omits the ifVersion CAS check on storage.write.",
     expectedFailure: "NoLostCommittedWrite",
   },
   "skip-conflict-cleanup": {
-    description:
-      "Broken variant: commitState omits removeFiles(newKeys) on StateConflict.",
+    description: "Broken variant: commitState omits removeFiles(newKeys) on StateConflict.",
     expectedFailure: "NoStrayAfterCleanAbortOrConflict",
   },
   "skip-locked-cleanup": {
-    description:
-      "Broken variant: commitState omits removeFiles(newKeys) on StateLocked.",
+    description: "Broken variant: commitState omits removeFiles(newKeys) on StateLocked.",
     expectedFailure: "NoStrayAfterCleanAbortOrConflict",
   },
   "skip-partial-complete-cleanup": {
@@ -102,9 +99,7 @@ const cloneWriter = (w) => ({
 
 const cloneState = (s) => ({
   manifest:
-    s.manifest === null
-      ? null
-      : { version: s.manifest.version, files: s.manifest.files.slice() },
+    s.manifest === null ? null : { version: s.manifest.version, files: s.manifest.files.slice() },
   nextVersion: s.nextVersion,
   visible: s.visible.slice(),
   staged: s.staged.slice(),
@@ -118,7 +113,7 @@ const cloneState = (s) => ({
 });
 
 const addUniqueSorted = (arr, item) => {
-  if (arr.includes(item)) return arr;
+  if (arr.includes(item)) {return arr;}
   const next = arr.slice();
   next.push(item);
   next.sort();
@@ -139,8 +134,7 @@ const writerKey = (w) =>
   `${w.pc}|${w.claimedVersion === undefined ? "u" : w.claimedVersion === null ? "n" : w.claimedVersion}|${w.claimedFiles.join(",")}|${w.truncated ? 1 : 0}|${w.openFile ?? ""}|${w.pendingFiles.join(",")}|${w.completedCount}|${w.deleteQueue.join(",")}|${w.deleteContext}|${w.abortQueue.join(",")}|${w.mergeQueue.join(",")}|${w.rewrites.join(",")}|${w.obsolete.join(",")}|${w.intended === null ? "-" : w.intended.join(",")}|${w.listed.join(",")}`;
 
 const stateKey = (s) => {
-  const m =
-    s.manifest === null ? "null" : `${s.manifest.version}:${s.manifest.files.join(",")}`;
+  const m = s.manifest === null ? "null" : `${s.manifest.version}:${s.manifest.files.join(",")}`;
   return `${m}#${s.nextVersion}#${s.visible.join(",")}#${s.staged.join(",")}#${s.stateLock ?? ""}#${s.ambiguousOccurred ? 1 : 0}${s.deleteFailed ? 1 : 0}${s.abortFailed ? 1 : 0}${s.killOccurred ? 1 : 0}${s.lostWriteViolation ? 1 : 0}#${writerKey(s.writers[0])}#${writerKey(s.writers[1])}`;
 };
 
@@ -187,9 +181,7 @@ const checkInvariants = (s) => {
     });
   }
 
-  const allCleanlyTerminated = s.writers.every(
-    (w) => w.pc === "COMMITTED" || w.pc === "ABORTED",
-  );
+  const allCleanlyTerminated = s.writers.every((w) => w.pc === "COMMITTED" || w.pc === "ABORTED");
   if (
     allCleanlyTerminated &&
     !s.ambiguousOccurred &&
@@ -243,7 +235,7 @@ const sameFiles = (left, right) =>
 const ownerOf = (state, key) => state.writers.find((w) => key.startsWith(`${w.id}_`));
 
 const oldEnough = (state, key, variant) => {
-  if (variant === "cleanup-ignores-age") return true;
+  if (variant === "cleanup-ignores-age") {return true;}
   const owner = ownerOf(state, key);
   return owner === undefined || isTerminal(owner.pc);
 };
@@ -282,7 +274,7 @@ const nextTransitions = (state, variant) => {
 
   for (let wi = 0; wi < 2; wi += 1) {
     const w = state.writers[wi];
-    if (isTerminal(w.pc)) continue;
+    if (isTerminal(w.pc)) {continue;}
 
     const pushNext = (label, mutate) => {
       const next = cloneState(state);
@@ -367,8 +359,7 @@ const nextTransitions = (state, variant) => {
           pushNext(`commit() -> completeFiles() -> closeFile(${closing})`, (_ns, nw) => {
             nw.openFile = null;
             nw.pendingFiles.push(closing);
-            nw.pc =
-              variant === "write-state-before-complete" ? "WRITE_LOCK" : "COMMIT_COMPLETE";
+            nw.pc = variant === "write-state-before-complete" ? "WRITE_LOCK" : "COMMIT_COMPLETE";
           });
           pushNext(`commit() -> completeFiles() -> closeFile(${closing}) fails`, (_ns, nw) => {
             nw.openFile = null;
@@ -377,8 +368,7 @@ const nextTransitions = (state, variant) => {
           });
         } else {
           pushNext("commit() -> completeFiles() [0 files]", (_ns, nw) => {
-            nw.pc =
-              variant === "write-state-before-complete" ? "WRITE_LOCK" : "COMMIT_COMPLETE";
+            nw.pc = variant === "write-state-before-complete" ? "WRITE_LOCK" : "COMMIT_COMPLETE";
           });
         }
         break;
@@ -451,9 +441,12 @@ const nextTransitions = (state, variant) => {
         const base = w.mergeQueue[0];
         const rewrite = `${w.id}_r${w.rewrites.length}`;
         if (!state.visible.includes(base)) {
-          pushNext(`merge.losers(${base}) read fails (file gone) -> conflictIfChanged -> commit fails`, (_ns, nw) => {
-            mergeFailed(nw);
-          });
+          pushNext(
+            `merge.losers(${base}) read fails (file gone) -> conflictIfChanged -> commit fails`,
+            (_ns, nw) => {
+              mergeFailed(nw);
+            },
+          );
           break;
         }
         pushNext(`merge.losers(${base}) -> no key reloaded, keep`, (_ns, nw) => {
@@ -469,16 +462,22 @@ const nextTransitions = (state, variant) => {
           nw.obsolete.push(base);
           nw.mergeQueue = nw.mergeQueue.slice(1);
         });
-        pushNext(`merge.rewrite(${base}) -> storeRewrite(${rewrite}) fails -> upload.abort()`, (ns, nw) => {
-          if (variant === "skip-rewrite-abort") {
-            ns.staged = addUniqueSorted(ns.staged, rewrite);
-          }
-          nw.rewrites.push(rewrite);
-          mergeFailed(nw);
-        });
-        pushNext(`merge.losers(${base}) read fails (I/O) -> conflictIfChanged -> commit fails`, (_ns, nw) => {
-          mergeFailed(nw);
-        });
+        pushNext(
+          `merge.rewrite(${base}) -> storeRewrite(${rewrite}) fails -> upload.abort()`,
+          (ns, nw) => {
+            if (variant === "skip-rewrite-abort") {
+              ns.staged = addUniqueSorted(ns.staged, rewrite);
+            }
+            nw.rewrites.push(rewrite);
+            mergeFailed(nw);
+          },
+        );
+        pushNext(
+          `merge.losers(${base}) read fails (I/O) -> conflictIfChanged -> commit fails`,
+          (_ns, nw) => {
+            mergeFailed(nw);
+          },
+        );
         break;
       }
 
@@ -620,11 +619,14 @@ const nextTransitions = (state, variant) => {
           if (created.length > 0 && created.every((key) => committed.includes(key))) {
             recover("confirmWritten() [BROKEN] -> every new file listed, landed", true);
           } else if (created.length > 0) {
-            pushNext("confirmWritten() [BROKEN] -> not every new file listed, delete all runKeys", (_ns, nw) => {
-              nw.deleteQueue = ours;
-              nw.deleteContext = "recoverFailed";
-              nw.pc = "CLEANUP_FILES";
-            });
+            pushNext(
+              "confirmWritten() [BROKEN] -> not every new file listed, delete all runKeys",
+              (_ns, nw) => {
+                nw.deleteQueue = ours;
+                nw.deleteContext = "recoverFailed";
+                nw.pc = "CLEANUP_FILES";
+              },
+            );
           } else {
             pushNext("confirmWritten() [BROKEN] -> no new files, commit fails", (_ns, nw) => {
               enterRollback(nw);
@@ -647,18 +649,23 @@ const nextTransitions = (state, variant) => {
         pushNext("removeOrphans() -> storage.list() fails (logged & ignored)", (_ns, nw) => {
           nw.pc = "COMMITTED";
         });
-        pushNext("removeOrphans() -> storage.list(table/, _datatap/tmp/) older than minAgeMs", (ns, nw) => {
-          const listed = [...ns.visible, ...ns.staged].filter((key) => oldEnough(ns, key, variant));
-          if (variant === "cleanup-keeps-own-manifest") {
-            const kept = nw.intended ?? [];
-            nw.deleteQueue = listed.filter((key) => !kept.includes(key));
-            nw.deleteContext = "orphan";
-            nw.pc = "CLEANUP_FILES";
-          } else {
-            nw.listed = listed;
-            nw.pc = "CLEAN_REREAD";
-          }
-        });
+        pushNext(
+          "removeOrphans() -> storage.list(table/, _datatap/tmp/) older than minAgeMs",
+          (ns, nw) => {
+            const listed = [...ns.visible, ...ns.staged].filter((key) =>
+              oldEnough(ns, key, variant),
+            );
+            if (variant === "cleanup-keeps-own-manifest") {
+              const kept = nw.intended ?? [];
+              nw.deleteQueue = listed.filter((key) => !kept.includes(key));
+              nw.deleteContext = "orphan";
+              nw.pc = "CLEANUP_FILES";
+            } else {
+              nw.listed = listed;
+              nw.pc = "CLEAN_REREAD";
+            }
+          },
+        );
         break;
       }
 
@@ -667,13 +674,16 @@ const nextTransitions = (state, variant) => {
           nw.listed = [];
           nw.pc = "COMMITTED";
         });
-        pushNext("removeOrphans() -> loadState() -> delete listed keys it does not list", (ns, nw) => {
-          const kept = ns.manifest === null ? [] : ns.manifest.files;
-          nw.deleteQueue = nw.listed.filter((key) => !kept.includes(key));
-          nw.deleteContext = "orphan";
-          nw.listed = [];
-          nw.pc = "CLEANUP_FILES";
-        });
+        pushNext(
+          "removeOrphans() -> loadState() -> delete listed keys it does not list",
+          (ns, nw) => {
+            const kept = ns.manifest === null ? [] : ns.manifest.files;
+            nw.deleteQueue = nw.listed.filter((key) => !kept.includes(key));
+            nw.deleteContext = "orphan";
+            nw.listed = [];
+            nw.pc = "CLEANUP_FILES";
+          },
+        );
         break;
       }
 
@@ -686,12 +696,12 @@ const nextTransitions = (state, variant) => {
               : w.deleteContext === "recoverLanded" || w.deleteContext === "recoverFailed"
                 ? "new file the re-read state does not list"
                 : w.deleteContext === "replace"
-              ? "obsolete replace file"
-              : w.deleteContext === "replaceBeforeWrite"
-                ? "obsolete replace file BEFORE state write"
-                : w.deleteContext === "partialComplete"
-                  ? "completed file after partial completeFiles() failure"
-                  : "new file after StateConflict/StateLocked";
+                  ? "obsolete replace file"
+                  : w.deleteContext === "replaceBeforeWrite"
+                    ? "obsolete replace file BEFORE state write"
+                    : w.deleteContext === "partialComplete"
+                      ? "completed file after partial completeFiles() failure"
+                      : "new file after StateConflict/StateLocked";
           pushNext(`removeFiles(${key}) [${reason}] ok`, (ns, nw) => {
             ns.visible = removeItem(ns.visible, key);
             ns.staged = nw.deleteContext === "orphan" ? removeItem(ns.staged, key) : ns.staged;
@@ -852,10 +862,7 @@ const reconstructTrace = (nodes, idx) => {
 };
 
 const formatStateSummary = (s) => {
-  const m =
-    s.manifest === null
-      ? "none"
-      : `v${s.manifest.version}:[${s.manifest.files.join(",")}]`;
+  const m = s.manifest === null ? "none" : `v${s.manifest.version}:[${s.manifest.files.join(",")}]`;
   return `manifest=${m} visible=[${s.visible.join(",")}] staged=[${s.staged.join(",")}] lock=${s.stateLock ?? "none"} w1=${s.writers[0].pc} w2=${s.writers[1].pc}`;
 };
 
@@ -960,9 +967,7 @@ const main = () => {
 
   if (args.includes("--list-variants")) {
     for (const [name, info] of Object.entries(VARIANTS)) {
-      console.log(
-        `${name} (expected: ${info.expectedFailure ?? "PASS"}): ${info.description}`,
-      );
+      console.log(`${name} (expected: ${info.expectedFailure ?? "PASS"}): ${info.description}`);
     }
     process.exit(0);
   }

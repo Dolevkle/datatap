@@ -23,9 +23,9 @@ STRYKER_TESTS=packages/core/src/engine/fingerprint.test.ts vp run mutate --mutat
 - **Postgres.** The Postgres tests import much of `packages/core`, so they belong in most runs without `STRYKER_TESTS`. Stryker runs several Vitest workers and restarts one after every timed-out mutant, and each start would launch its own Testcontainers database. So the Stryker config refuses to run the Postgres tests until you give all workers one database:
 
   ```sh
-  export DATATAP_TEST_DATABASE_URL="$(.agents/skills/verify/scripts/postgres.sh up)"
+  export DATATAP_TEST_DATABASE_URL="$(verify/scripts/postgres.sh up)"
   vp run mutate --mutate <file>
-  .agents/skills/verify/scripts/postgres.sh down
+  verify/scripts/postgres.sh down
   ```
 
   Sharing is safe: each test creates its own random schema, and every advisory lock key includes the schema. Without Docker, leave the Postgres tests out and say so in your report: `STRYKER_PROJECTS=core,sqlite,rest,datatap vp run mutate --mutate <file>`.
@@ -78,7 +78,7 @@ Run `vp run mutate --mutate <the files it covers>` with the test and without it.
 
 ## How this relates to `verify`
 
-The `verify` skill has its own mutation check: `.agents/skills/verify/scripts/mutate.sh` applies hand-written bug patches and runs the end-to-end journeys against real databases. It proves the journeys catch known, named bugs. Stryker generates many small mutants and runs the Vitest suite. It proves that the unit and integration tests check the code they run. Use both: Stryker while you write tests, `verify` for the run lifecycle.
+The `verify` skill has its own mutation check: `verify/scripts/mutate.sh` applies hand-written bug patches and runs the end-to-end journeys against real databases. It proves the journeys catch known, named bugs. Stryker generates many small mutants and runs the Vitest suite. It proves that the unit and integration tests check the code they run. Use both: Stryker while you write tests, `verify` for the run lifecycle.
 
 ## In your report or PR
 

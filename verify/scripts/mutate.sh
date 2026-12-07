@@ -6,8 +6,8 @@ usage() {
   exit 2
 }
 
-root="$(cd "$(dirname "$0")/../../../.." && pwd)"
-mutations_dir="$root/.agents/skills/verify/mutations"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+mutations_dir="$root/verify/mutations"
 out=""
 postgres_url=""
 selected=""
@@ -38,7 +38,7 @@ trap 'rm -rf "$work"' EXIT INT TERM
 
 rsync -a --exclude /.git --exclude /node_modules --exclude /.verify-evidence "$root/" "$work/"
 ln -s "$root/node_modules" "$work/node_modules"
-journeys="$work/.agents/skills/verify/scripts/journeys.sh"
+journeys="$work/verify/scripts/journeys.sh"
 if [ -z "$destinations" ]; then
   destinations="sqlite"
   [ -z "$postgres_url" ] || destinations="sqlite postgres"

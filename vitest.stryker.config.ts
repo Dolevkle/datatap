@@ -81,7 +81,7 @@ if (projects.some((project) => project.test?.name === "postgres") && sharedDatab
   throw new Error(
     [
       "Every Stryker worker, and every restart after a timed-out mutant, would start its own Postgres container.",
-      'Share one database: DATATAP_TEST_DATABASE_URL="$(.agents/skills/verify/scripts/postgres.sh up)" vp run mutate ...',
+      'Share one database: DATATAP_TEST_DATABASE_URL="$(verify/scripts/postgres.sh up)" vp run mutate ...',
       "Or leave the Postgres tests out: STRYKER_PROJECTS=core,sqlite,rest,datatap vp run mutate ...",
     ].join("\n"),
   );
@@ -93,7 +93,7 @@ if (projects.some((project) => project.test?.name === "filesystem") && sharedS3E
   throw new Error(
     [
       "Every Stryker worker, and every restart after a timed-out mutant, would start its own Floci container.",
-      'Share one endpoint: DATATAP_TEST_S3_ENDPOINT="$(.agents/skills/verify/scripts/floci.sh up)" vp run mutate ...',
+      'Share one endpoint: DATATAP_TEST_S3_ENDPOINT="$(verify/scripts/floci.sh up)" vp run mutate ...',
       "Or leave the filesystem tests out: STRYKER_PROJECTS=core,sqlite,rest,datatap,postgres vp run mutate ...",
     ].join("\n"),
   );
