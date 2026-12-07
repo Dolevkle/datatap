@@ -342,6 +342,7 @@ export default defineConfig({
       {
         test: {
           name: "workspace",
+          sequence: { groupOrder: 8 },
           include: ["workspace.contract.test.ts"],
           expect: {
             requireAssertions: true,
@@ -351,6 +352,7 @@ export default defineConfig({
       {
         test: {
           name: "verify",
+          sequence: { groupOrder: 9 },
           include: ["verify/**/*.test.ts"],
           isolate: false,
           expect: {
