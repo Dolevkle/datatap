@@ -7,10 +7,10 @@ This directory is the maintained source for proving datatap's user-facing behavi
 - Run from the repo root after `vp install`. `node verify/pipeline.ts nope` prints usage with exit code 2.
 - SQLite: a database path that does not exist yet, in the scratchpad or `.verify-evidence/`.
 - DuckDB: the same, a path that does not exist yet. `journeys.sh --duckdb <base>.duckdb` gives each journey its own `<base>-<journey>.duckdb`. It skips `overlap-subset`, `overlap-concurrent` and `cancel-commit` and prints why: DuckDB lets one process write a file, and its `COMMIT` never waits. Its same-process overlap runs through `run --hold-api` in `overlap-locked` and `cancel-lock`.
-- Postgres: `verify/scripts/postgres.sh up` printed a URL, and each run uses a fresh `--schema`.
+- Postgres: `verify/scripts/postgres.sh up` printed a URL, and each run uses a fresh `--schema`. The `sql-source-postgres` journey also reads its source tables from a Postgres server (`--source-postgres URL`, else the `--postgres` URL), in a schema of its own.
 - Filesystem: a directory path that does not exist yet, passed to `--filesystem <dir>` with `--format jsonl` (default) or `--format parquet`. `journeys.sh` gives each journey `<dir>/<journey>`, runs `crash`, `resume`, `deadline`, `incremental`, `failure`, `schema`, `overlap-concurrent`, `cancel`, `destination-failure`, `dependent`, `dependent-drop`, `dependent-concurrent` and `search`, and skips any other requested journey with a reason.
 - S3: `verify/scripts/floci.sh up` printed a local Floci endpoint URL for `--s3 <url>` (or `--s3 aws` with AWS credentials for real S3), with `--format jsonl` or `--format parquet`. `journeys.sh` creates a fresh bucket per journey and runs the same journey set as `--filesystem`.
-- The fixture API is started by this run (`serve`) and killed by this run. Never point the harness at an API or database the user owns.
+- The fixture API is started by this run (`serve`) and killed by this run, and the SQL source journeys make their source databases themselves (`seed-source`). Never point the harness at an API or database the user owns.
 
 ## Driving conventions
 
@@ -44,3 +44,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Destination failures](./destination-failures.md): a bad Postgres password, a refused or dropped Postgres connection, a SQLite lock timeout, a DuckDB file held by another process, a locked local filesystem state file, and a missing or unreachable S3 bucket reject with a `kind`, `retryable` and `hint`, not `unknown`.
 - [Dependent resources](./dependent-resources.md): a REST resource with a `parent` loads each parent record's children in parent order, tags them with the parent's field, and keeps its own cursor.
 - [POST endpoints and OAuth2](./post-and-oauth2.md): a POST resource sends its cursor and paging params in the JSON body, and an OAuth2 client-credentials token is fetched once, refetched after a 401, and fails with an `auth` error on a bad secret.
+- [SQL sources](./sql-sources.md): a table read from SQLite, Postgres or DuckDB loads once in keyset pages, an incremental run loads exactly the changed rows, a run stopped by `--deadline` continues after its stored position, and the source database is never written.
