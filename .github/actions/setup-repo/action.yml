@@ -1,0 +1,46 @@
+name: Setup datatap repository
+description: Restore node_modules cache seeded from main and set up Vite+ toolchain
+
+inputs:
+  node-version:
+    description: Node.js version to use; defaults to .node-version
+    required: false
+    default: ""
+
+outputs:
+  cache-hit:
+    description: Whether the node_modules cache hit
+    value: ${{ steps.nm-cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve Node.js version
+      id: node
+      shell: bash
+      run: |
+        ver="${{ inputs.node-version }}"
+        if [ -z "$ver" ]; then
+          ver="$(tr -d '[:space:]' < .node-version)"
+        fi
+        echo "version=$ver" >> "$GITHUB_OUTPUT"
+
+    - name: Cache node_modules
+      id: nm-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          node_modules
+          packages/*/node_modules
+          examples/node_modules
+          testing/node_modules
+          verify/node_modules
+        key: nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml', 'packages/*/package.json', 'examples/package.json', 'testing/package.json', 'verify/package.json') }}
+
+    - name: Setup Vite+
+      uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+      with:
+        node-version: ${{ steps.node.outputs.version }}
+        run-install: ${{ steps.nm-cache.outputs.cache-hit != 'true' }}
+        cache: ${{ steps.nm-cache.outputs.cache-hit != 'true' }}
+        cache-save: ${{ github.ref == 'refs/heads/main' && steps.nm-cache.outputs.cache-hit != 'true' }}
