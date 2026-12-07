@@ -10,6 +10,7 @@ import { planSelection, readChangedFiles } from "./affected.ts";
 const ROOT = join(import.meta.dirname, "..");
 
 const ALL_PACKAGES = [
+  "clickhouse",
   "core",
   "datatap",
   "duckdb",
@@ -72,7 +73,7 @@ describe("affected selection planner", () => {
       expect(plan.verifyPostgres).toBe(true);
       expect(plan.verifyS3).toBe(true);
       expect(plan.verifyTargets).toHaveLength(4);
-      expect(allPlannedPackages(plan).size).toBe(8);
+      expect(allPlannedPackages(plan).size).toBe(9);
     },
   );
 
@@ -107,7 +108,7 @@ describe("affected selection planner", () => {
         !packages.includes("sql") ||
           (["sqlite", "postgres", "duckdb"] as const).every((dep) => baseSet.has(dep)),
       ).toBe(true);
-      expect(!packages.includes("core") || (baseSet.size === 8 && baseVerify.size === 6)).toBe(
+      expect(!packages.includes("core") || (baseSet.size === 9 && baseVerify.size === 6)).toBe(
         true,
       );
       expect([...baseSet].every((pkg) => grownSet.has(pkg))).toBe(true);
@@ -167,7 +168,7 @@ describe("affected selection planner", () => {
       });
 
       expect(plan.full).toBe(true);
-      expect(allPlannedPackages(plan).size).toBe(8);
+      expect(allPlannedPackages(plan).size).toBe(9);
       expect(allPlannedVerifyTargets(plan).size).toBe(6);
       expect(plan.formal).toBe(true);
       expect(plan.build).toBe(true);

@@ -23,7 +23,7 @@ export interface SelectionPlan {
 }
 
 const CORE_SHARD: ReadonlyArray<string> = ["core", "rest", "datatap"];
-const SQL_SHARD: ReadonlyArray<string> = ["duckdb", "postgres", "sqlite", "sql"];
+const SQL_SHARD: ReadonlyArray<string> = ["clickhouse", "duckdb", "postgres", "sqlite", "sql"];
 const FS_SHARD: ReadonlyArray<string> = ["filesystem"];
 const ALL_VERIFY_NON_DOCKER: ReadonlyArray<VerifyTarget> = [
   { target: "sqlite", args: "--destination sqlite" },
