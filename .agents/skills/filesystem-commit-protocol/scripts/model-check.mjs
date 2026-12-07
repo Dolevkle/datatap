@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 
+import { availableParallelism } from "node:os";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+
 const INVARIANTS = [
   "NoDanglingManifest",
   "NoInvisibleManifest",
@@ -955,7 +958,45 @@ const printResult = (res, showTrace = true) => {
   }
 };
 
-const main = () => {
+const runVariantsParallel = async (entries) => {
+  const workers = Math.min(availableParallelism(), entries.length);
+  if (workers <= 1) {
+    return entries.map(([name]) => checkVariant(name));
+  }
+
+  const results = new Array(entries.length);
+  let nextIndex = 0;
+
+  const runWorker = () =>
+    new Promise((resolve, reject) => {
+      const dispatch = () => {
+        if (nextIndex >= entries.length) {
+          resolve();
+          return;
+        }
+        const index = nextIndex++;
+        const [variant] = entries[index];
+        const worker = new Worker(new URL(import.meta.url), { workerData: { variant } });
+        worker.once("message", (res) => {
+          results[index] = res;
+        });
+        worker.once("error", reject);
+        worker.once("exit", (code) => {
+          if (code !== 0) {
+            reject(new Error(`Worker for variant ${variant} exited with code ${code}`));
+            return;
+          }
+          dispatch();
+        });
+      };
+      dispatch();
+    });
+
+  await Promise.all(Array.from({ length: workers }, runWorker));
+  return results;
+};
+
+const main = async () => {
   const args = process.argv.slice(2);
 
   if (args.includes("--list-variants")) {
@@ -968,11 +1009,14 @@ const main = () => {
   }
 
   if (args.includes("--verify-variants")) {
+    const entries = Object.entries(VARIANTS);
+    const results = await runVariantsParallel(entries);
     let allMatched = true;
     const summary = [];
 
-    for (const [name, info] of Object.entries(VARIANTS)) {
-      const res = checkVariant(name);
+    for (let i = 0; i < entries.length; i++) {
+      const [name, info] = entries[i];
+      const res = results[i];
       const primaryViolation = res.failure?.violations[0]?.invariant ?? null;
       const violatedSet = new Set(
         res.failure === null ? [] : res.failure.violations.map((v) => v.invariant),
@@ -1029,4 +1073,8 @@ const main = () => {
   process.exit(res.passed ? 0 : 1);
 };
 
-main();
+if (!isMainThread) {
+  parentPort.postMessage(checkVariant(workerData.variant));
+} else {
+  await main();
+}
