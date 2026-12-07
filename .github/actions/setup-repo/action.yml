@@ -35,7 +35,7 @@ runs:
           examples/node_modules
           testing/node_modules
           verify/node_modules
-        key: nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml') }}
+        key: nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml', 'packages/*/package.json', 'examples/package.json', 'testing/package.json', 'verify/package.json') }}
 
     - name: Setup Vite+
       uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
