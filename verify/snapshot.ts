@@ -89,7 +89,7 @@ export const snapshotSqlite = (path: string): Snapshot => {
     };
   }
 
-  const database = new DatabaseSync(path, { readOnly: true });
+  const database = new DatabaseSync(path);
   const all = (sql: string, ...parameters: ReadonlyArray<string>) =>
     database.prepare(sql).all(...parameters);
   const present = new Set(

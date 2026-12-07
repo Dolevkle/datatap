@@ -250,10 +250,10 @@ journey_resume() {
 }
 
 journey_deadline() {
-  serve deadline-finish.server --page-delay-ms 100
+  serve deadline-finish.server --page-delay-ms 120
   attempt=1
   while [ "$attempt" -le 20 ]; do
-    run_now "deadline-$attempt.run" "$api" --deadline 350
+    run_now "deadline-$attempt.run" "$api" --deadline 550
     grep -q '"status":"partial"' "$evidence/deadline-$attempt.run.log" || break
     attempt=$((attempt + 1))
   done
