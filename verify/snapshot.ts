@@ -1,7 +1,5 @@
-import { DuckDBInstance } from "@duckdb/node-api";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { Pool } from "pg";
 
 import { parseState } from "./report.ts";
 import type { Snapshot, StoredState, TableStats } from "./report.ts";
@@ -141,6 +139,7 @@ export const snapshotPostgres = async (
   connectionString: string,
   schema: string,
 ): Promise<Snapshot> => {
+  const { Pool } = await import("pg");
   const pool = new Pool({ connectionString });
   const all = async (sql: string, parameters: ReadonlyArray<string> = []) =>
     (await pool.query<Record<string, Cell>>(sql, [...parameters])).rows;
@@ -229,6 +228,7 @@ export const snapshotDuckdb = async (path: string): Promise<Snapshot> => {
     };
   }
 
+  const { DuckDBInstance } = await import("@duckdb/node-api");
   const instance = await DuckDBInstance.create(path);
   const connection = await instance.connect();
   const all = async (sql: string) =>

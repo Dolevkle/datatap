@@ -1,59 +1,10 @@
-import { datatap, RunError } from "datatap";
-import type { Resource } from "datatap";
-import { duckdb } from "datatap/duckdb";
-import { postgres } from "datatap/postgres";
-import { oauth2ClientCredentials, rest } from "datatap/rest";
-import { sqlite } from "datatap/sqlite";
+import type { Destination, Resource } from "datatap";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { checkStep } from "./checks.ts";
-import {
-  createBucket,
-  filesystemDestination,
-  filesystemTarget,
-  snapshotFilesystem,
-} from "./filesystem.ts";
-import { holdCommits } from "./hold-commits.ts";
-import { CLIENT_ID } from "./oauth.server.ts";
 import { fileFormat, integer, options, positionals } from "./options.ts";
-import { dropIdleTransactions, waitBlocked } from "./postgres-admin.ts";
-import { serve } from "./server.ts";
-import { START } from "./shop.fixture.ts";
 import { isNumber, isString, read } from "./read.ts";
-import { snapshotDuckdb, snapshotPostgres, snapshotSqlite } from "./snapshot.ts";
-
-const target = filesystemTarget(options);
-const format = fileFormat(options.format);
-
-const destination = () => {
-  if (target !== undefined) {
-    return filesystemDestination(target, format);
-  }
-
-  if (options.sqlite !== undefined) {
-    return sqlite({
-      path: options.sqlite,
-      busyTimeoutMs:
-        options["busy-timeout-ms"] === undefined
-          ? undefined
-          : integer("busy-timeout-ms", options["busy-timeout-ms"]),
-    });
-  }
-
-  if (options.postgres !== undefined) {
-    return postgres({ connectionString: options.postgres, schema: options.schema });
-  }
-
-  if (options.duckdb !== undefined) {
-    return duckdb({ path: options.duckdb });
-  }
-
-  console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
-  );
-  return process.exit(2);
-};
+import { START } from "./shop.fixture.ts";
 
 const POSITION = Symbol.for("@datatap/core/position");
 
@@ -68,133 +19,44 @@ const withoutCheckpoints = (source: Resource): Resource => ({
   },
 });
 
-const shopResources = (api: string) => {
-  const dropped =
-    options["drop-customer"] === undefined
-      ? undefined
-      : integer("drop-customer", options["drop-customer"]);
-  const shop = rest({
-    baseUrl: api,
-    auth: options.oauth2
-      ? oauth2ClientCredentials({
-          tokenUrl: `${api}/oauth/token`,
-          clientId: CLIENT_ID,
-          clientSecret: options["client-secret"],
-        })
-      : undefined,
-    paginate: "link-header",
-    retry: { maxRetries: 0 },
-    concurrency: integer("concurrency", options.concurrency),
-  });
-  const cursor = { field: "updated_at", param: "since", start: new Date(START).toISOString() };
-  const customers = shop.resource("customers", {
-    write: "replace",
-    primaryKey: "id",
-    filter: dropped === undefined ? undefined : (row) => row["id"] !== dropped,
-  });
-  const orders = shop.resource("orders", {
-    write: "merge",
-    primaryKey: "id",
-    cursor,
-  });
-  const backfill = shop.resource("orders", {
-    write: "merge",
-    primaryKey: "id",
-    cursor: { field: "updated_at", param: "since" },
-    window: options.windows
-      ? {
-          from: "updated_gte",
-          to: "updated_lt",
-          start: new Date(START),
-          size: { days: 30 },
-        }
-      : undefined,
-  });
-  const search = shop.resource("orders", {
-    path: "orders/search",
-    method: "POST",
-    body: { limit: 25 },
-    dataPath: "results",
-    paginate: { type: "cursor", path: "paging.next.after", param: "after" },
-    write: "merge",
-    primaryKey: "id",
-    cursor,
-  });
-  const notes = shop.resource("notes", {
-    path: "customers/{id}/notes",
-    parent: customers,
-    include: ["id"],
-    write: "merge",
-    primaryKey: "id",
-    cursor,
-  });
+const destination = async (): Promise<Destination> => {
+  if (options.filesystem !== undefined || options.s3 !== undefined) {
+    const { filesystemDestination, filesystemTarget } = await import("./filesystem.ts");
+    const target = filesystemTarget(options);
 
-  return {
-    customers,
-    orders: options["no-start"] || options.windows ? backfill : orders,
-    search,
-    notes,
-  };
-};
-
-const mainResources = (api: string) => {
-  const { customers, orders, search, notes } = shopResources(api);
-  const loaded = options.search ? search : orders;
-
-  return (
-    options.notes
-      ? [customers, notes]
-      : [customers, options["no-checkpoints"] ? withoutCheckpoints(loaded) : loaded]
-  ).filter((resource) => options.only === undefined || resource.name === options.only);
-};
-
-const holderResources = (api: string) => {
-  const { customers, orders } = shopResources(api);
-
-  return [customers, withoutCheckpoints(orders)];
-};
-
-interface Attempt {
-  readonly resources: ReturnType<typeof mainResources>;
-  readonly signal: AbortSignal;
-  readonly tag: "" | "holder-";
-  readonly onProgress: (event: { readonly kind: string; readonly resource: string }) => void;
-}
-
-const attempt = async ({ resources, signal, tag, onProgress }: Attempt) => {
-  let failed = false;
-
-  try {
-    const result = await datatap({
-      destination: destination(),
-      batchSize: integer("batch-size", options["batch-size"]),
-    }).run(resources, {
-      signal,
-      fullRefresh: options["full-refresh"],
-      deadline: options.deadline === undefined ? undefined : integer("deadline", options.deadline),
-      onProgress: (event) => {
-        console.log(`${tag}progress ${JSON.stringify(event)}`);
-        onProgress(event);
-      },
-    });
-
-    console.log(`${tag}result ${JSON.stringify(result)}`);
-  } catch (error) {
-    if (!(error instanceof RunError)) {
-      throw error;
+    if (target !== undefined) {
+      return filesystemDestination(target, fileFormat(options.format));
     }
-
-    failed = true;
-    console.log(
-      `${tag}run-error ${JSON.stringify({ message: error.message, kind: error.kind, retryable: error.retryable, hint: error.hint, loadId: error.loadId, resources: error.resources })}`,
-    );
   }
 
-  if (tag !== "") {
-    console.log(`${tag}exit-status ${failed ? 1 : 0}`);
+  if (options.sqlite !== undefined) {
+    const { sqlite } = await import("datatap/sqlite");
+
+    return sqlite({
+      path: options.sqlite,
+      busyTimeoutMs:
+        options["busy-timeout-ms"] === undefined
+          ? undefined
+          : integer("busy-timeout-ms", options["busy-timeout-ms"]),
+    });
   }
 
-  return failed;
+  if (options.postgres !== undefined) {
+    const { postgres } = await import("datatap/postgres");
+
+    return postgres({ connectionString: options.postgres, schema: options.schema });
+  }
+
+  if (options.duckdb !== undefined) {
+    const { duckdb } = await import("datatap/duckdb");
+
+    return duckdb({ path: options.duckdb });
+  }
+
+  console.error(
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
+  );
+  return process.exit(2);
 };
 
 const run = async () => {
@@ -202,6 +64,139 @@ const run = async () => {
     console.error("Pass --api <url printed by serve>");
     process.exit(2);
   }
+
+  const [{ datatap, RunError }, { oauth2ClientCredentials, rest }, { CLIENT_ID }] =
+    await Promise.all([import("datatap"), import("datatap/rest"), import("./oauth.server.ts")]);
+
+  const shopResources = (api: string) => {
+    const dropped =
+      options["drop-customer"] === undefined
+        ? undefined
+        : integer("drop-customer", options["drop-customer"]);
+    const shop = rest({
+      baseUrl: api,
+      auth: options.oauth2
+        ? oauth2ClientCredentials({
+            tokenUrl: `${api}/oauth/token`,
+            clientId: CLIENT_ID,
+            clientSecret: options["client-secret"],
+          })
+        : undefined,
+      paginate: "link-header",
+      retry: { maxRetries: 0 },
+      concurrency: integer("concurrency", options.concurrency),
+    });
+    const cursor = { field: "updated_at", param: "since", start: new Date(START).toISOString() };
+    const customers = shop.resource("customers", {
+      write: "replace",
+      primaryKey: "id",
+      filter: dropped === undefined ? undefined : (row) => row["id"] !== dropped,
+    });
+    const orders = shop.resource("orders", {
+      write: "merge",
+      primaryKey: "id",
+      cursor,
+    });
+    const backfill = shop.resource("orders", {
+      write: "merge",
+      primaryKey: "id",
+      cursor: { field: "updated_at", param: "since" },
+      window: options.windows
+        ? {
+            from: "updated_gte",
+            to: "updated_lt",
+            start: new Date(START),
+            size: { days: 30 },
+          }
+        : undefined,
+    });
+    const search = shop.resource("orders", {
+      path: "orders/search",
+      method: "POST",
+      body: { limit: 25 },
+      dataPath: "results",
+      paginate: { type: "cursor", path: "paging.next.after", param: "after" },
+      write: "merge",
+      primaryKey: "id",
+      cursor,
+    });
+    const notes = shop.resource("notes", {
+      path: "customers/{id}/notes",
+      parent: customers,
+      include: ["id"],
+      write: "merge",
+      primaryKey: "id",
+      cursor,
+    });
+
+    return {
+      customers,
+      orders: options["no-start"] || options.windows ? backfill : orders,
+      search,
+      notes,
+    };
+  };
+
+  const mainResources = (api: string) => {
+    const { customers, orders, search, notes } = shopResources(api);
+    const loaded = options.search ? search : orders;
+
+    return (
+      options.notes
+        ? [customers, notes]
+        : [customers, options["no-checkpoints"] ? withoutCheckpoints(loaded) : loaded]
+    ).filter((resource) => options.only === undefined || resource.name === options.only);
+  };
+
+  const holderResources = (api: string) => {
+    const { customers, orders } = shopResources(api);
+
+    return [customers, withoutCheckpoints(orders)];
+  };
+
+  interface Attempt {
+    readonly resources: ReturnType<typeof mainResources>;
+    readonly signal: AbortSignal;
+    readonly tag: "" | "holder-";
+    readonly onProgress: (event: { readonly kind: string; readonly resource: string }) => void;
+  }
+
+  const attempt = async ({ resources, signal, tag, onProgress }: Attempt) => {
+    let failed = false;
+
+    try {
+      const result = await datatap({
+        destination: await destination(),
+        batchSize: integer("batch-size", options["batch-size"]),
+      }).run(resources, {
+        signal,
+        fullRefresh: options["full-refresh"],
+        deadline:
+          options.deadline === undefined ? undefined : integer("deadline", options.deadline),
+        onProgress: (event) => {
+          console.log(`${tag}progress ${JSON.stringify(event)}`);
+          onProgress(event);
+        },
+      });
+
+      console.log(`${tag}result ${JSON.stringify(result)}`);
+    } catch (error) {
+      if (!(error instanceof RunError)) {
+        throw error;
+      }
+
+      failed = true;
+      console.log(
+        `${tag}run-error ${JSON.stringify({ message: error.message, kind: error.kind, retryable: error.retryable, hint: error.hint, loadId: error.loadId, resources: error.resources })}`,
+      );
+    }
+
+    if (tag !== "") {
+      console.log(`${tag}exit-status ${failed ? 1 : 0}`);
+    }
+
+    return failed;
+  };
 
   const controller = new AbortController();
   process.once("SIGTERM", () => {
@@ -246,15 +241,24 @@ const run = async () => {
 };
 
 const snapshot = async () => {
-  if (target !== undefined) {
-    return { destination: "filesystem" as const, snapshot: await snapshotFilesystem(target) };
+  if (options.filesystem !== undefined || options.s3 !== undefined) {
+    const { filesystemTarget, snapshotFilesystem } = await import("./filesystem.ts");
+    const target = filesystemTarget(options);
+
+    if (target !== undefined) {
+      return { destination: "filesystem" as const, snapshot: await snapshotFilesystem(target) };
+    }
   }
 
   if (options.sqlite !== undefined) {
+    const { snapshotSqlite } = await import("./snapshot.ts");
+
     return { destination: "sqlite" as const, snapshot: snapshotSqlite(options.sqlite) };
   }
 
   if (options.postgres !== undefined) {
+    const { snapshotPostgres } = await import("./snapshot.ts");
+
     return {
       destination: "postgres" as const,
       snapshot: await snapshotPostgres(options.postgres, options.schema),
@@ -262,6 +266,8 @@ const snapshot = async () => {
   }
 
   if (options.duckdb !== undefined) {
+    const { snapshotDuckdb } = await import("./snapshot.ts");
+
     return { destination: "duckdb" as const, snapshot: await snapshotDuckdb(options.duckdb) };
   }
 
@@ -285,7 +291,7 @@ const check = async (step: string | undefined) => {
     process.exit(2);
   }
 
-  const taken = await snapshot();
+  const [taken, { checkStep }] = await Promise.all([snapshot(), import("./checks.ts")]);
   const prefix = step.replace("/", "-");
 
   writeFileSync(
@@ -332,6 +338,8 @@ const check = async (step: string | undefined) => {
 const command = positionals[0];
 
 if (command === "serve") {
+  const { serve } = await import("./server.ts");
+
   serve();
 } else if (command === "run") {
   await run();
@@ -340,12 +348,20 @@ if (command === "serve") {
 } else if (command === "check") {
   await check(positionals[1]);
 } else if (command === "wait-blocked") {
+  const { waitBlocked } = await import("./postgres-admin.ts");
+
   await waitBlocked(options.postgres);
 } else if (command === "drop-idle") {
+  const { dropIdleTransactions } = await import("./postgres-admin.ts");
+
   await dropIdleTransactions(options.postgres);
 } else if (command === "hold-commits") {
+  const { holdCommits } = await import("./hold-commits.ts");
+
   await holdCommits(options);
 } else if (command === "create-bucket") {
+  const { createBucket } = await import("./filesystem.ts");
+
   await createBucket(options);
 } else {
   console.error(
