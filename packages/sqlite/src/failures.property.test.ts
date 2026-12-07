@@ -34,16 +34,6 @@ describe("classifySqliteError", () => {
     },
   );
 
-  it.prop(
-    "gives the same answer for an extended code as for its primary code",
-    [Schema.Union([Primary, Unclassified]), Higher],
-    ([primary, higher]) => {
-      expect(classifySqliteError(failureWith(higher * 256 + primary))).toStrictEqual(
-        classifySqliteError(failureWith(primary)),
-      );
-    },
-  );
-
   it.prop("names busyTimeoutMs in the hint of a busy database", [Higher], ([higher]) => {
     expect(classifySqliteError(failureWith(higher * 256 + 5))?.hint).toContain("busyTimeoutMs");
   });

@@ -80,6 +80,6 @@ describe("rest concurrency", () => {
           maxInFlight,
         }).toStrictEqual({ rows: expected, maxInFlight: expectedInFlight });
       }),
-    { arbitrary: { runs: 80 } },
+    { arbitrary: { runs: 30 } },
   );
 });

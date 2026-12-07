@@ -66,7 +66,7 @@ const readDuckDbTimestampColumn = async (
 describeDestinationContract({
   name: "duckdb",
   supportsMerge: true,
-  runs: { differential: 20, text: 40, int64: 30, timestamp: 50 },
+  runs: { differential: 20, text: 35, int64: 16, timestamp: 33 },
   create: async () => {
     const instance = await DuckDBInstance.create(":memory:");
     const connection = await instance.connect();

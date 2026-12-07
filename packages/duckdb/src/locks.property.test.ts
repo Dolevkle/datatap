@@ -31,5 +31,6 @@ describe("the DuckDB lock registry", () => {
           forgottenAfterLast: afterAll === firstLocks,
         }).toStrictEqual({ sharedWhileOpen: true, forgottenAfterLast: false });
       }),
+    { arbitrary: { runs: 60 } },
   );
 });

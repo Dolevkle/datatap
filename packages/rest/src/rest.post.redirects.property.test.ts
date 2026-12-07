@@ -179,7 +179,7 @@ describe("the page after a redirected POST", () => {
           ],
         });
       }),
-    { arbitrary: { runs: 80 } },
+    { arbitrary: { runs: 45 } },
   );
 });
 

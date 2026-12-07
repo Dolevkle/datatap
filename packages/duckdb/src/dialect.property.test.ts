@@ -45,5 +45,6 @@ describe("the DuckDB dialect", () => {
 
         expect(columns.at(-1)).toStrictEqual({ column_name: name, data_type: STORED_TYPE[type] });
       }),
+    { arbitrary: { runs: 45 } },
   );
 });

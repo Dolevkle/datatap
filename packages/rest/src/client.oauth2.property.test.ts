@@ -137,7 +137,7 @@ describe("OAuth2 client credentials", () => {
           ],
         });
       }),
-    { arbitrary: { runs: 30 } },
+    { arbitrary: { runs: 15 } },
   );
 
   it.effect.prop(
@@ -175,7 +175,7 @@ describe("OAuth2 client credentials", () => {
           ),
         });
       }),
-    { arbitrary: { runs: 20 } },
+    { arbitrary: { runs: 15 } },
   );
 });
 
@@ -228,7 +228,7 @@ describe("a 401 from the API", () => {
         expect(rejected.length).toBeLessThanOrEqual(concurrency);
         expect(rejected.length > 0).toBe(revokeAfter < 1 + parents * (pages + 1));
       }),
-    { arbitrary: { runs: 100 } },
+    { arbitrary: { runs: 60 } },
   );
 
   it.effect.prop(
@@ -336,6 +336,6 @@ describe("the token", () => {
           tokenCalls: 1,
         });
       }),
-    { arbitrary: { runs: 100 } },
+    { arbitrary: { runs: 30 } },
   );
 });

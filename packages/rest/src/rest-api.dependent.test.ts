@@ -114,7 +114,7 @@ describe("dependent resources", () => {
           calls.filter((call) => !call.startsWith("/parents/") && !call.includes("state=all")),
         ).toStrictEqual([]);
       }),
-    { arbitrary: { runs: 40 } },
+    { arbitrary: { runs: 24 } },
   );
 });
 

@@ -210,7 +210,7 @@ describe.each(BACKENDS)("files on $name", (backend) => {
             rows: values.getRowObjectsJson(),
           }).toStrictEqual({ types: expectedTypes(format), rows: expectedRows(runs) });
         }).pipe(Effect.scoped),
-      { arbitrary: { runs: backend.runs }, timeout: 120_000 },
+      { arbitrary: { runs: backend.runs.oracle } },
     );
   });
 });

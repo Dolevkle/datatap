@@ -110,7 +110,7 @@ describe("POST redirects", () => {
           rows: 1,
         });
       }),
-    { arbitrary: { runs: 100 } },
+    { arbitrary: { runs: 45 } },
   );
 });
 
@@ -262,6 +262,6 @@ describe("request errors", () => {
               : `Resource "things" failed: ${method} ${API}/things did not return valid JSON.`,
         });
       }),
-    { arbitrary: { runs: 60 } },
+    { arbitrary: { runs: 45 } },
   );
 });

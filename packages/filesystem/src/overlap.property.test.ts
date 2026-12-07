@@ -106,7 +106,7 @@ describe.each(BACKENDS)("overlapping runs on $name", (backend) => {
           files: manifest,
         });
       }).pipe(Effect.scoped),
-    { arbitrary: { runs: backend.runs }, timeout: 120_000 },
+    { arbitrary: { runs: backend.runs.overlap } },
   );
 });
 
@@ -272,6 +272,6 @@ describe.each(BACKENDS)("a run that commits inside another run's commit on $name
 
         expect(stored).toStrictEqual({ ...expectedInterleaving(scenario), files: manifest });
       }).pipe(Effect.scoped),
-    { arbitrary: { runs: backend.runs }, timeout: 120_000 },
+    { arbitrary: { runs: backend.runs.overlap } },
   );
 });
