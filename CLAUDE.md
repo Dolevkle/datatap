@@ -82,6 +82,7 @@ The linters enforce most of these, and each error message says what to do instea
 - Every new or changed test must kill a mutant. Run Stryker on the source file it guards, as the `mutation-testing` skill describes. A test that kills nothing new protects nothing the suite did not already protect.
 - No test doubles: no `vi.mock`, no `vi.fn(impl)`, no stubbed globals. Use the real implementation, provide test services through Effect `Layer`s, and use MSW for HTTP.
 - No fixed sleeps, retries or raised timeouts in tests. Await the actual signal, or use `TestClock` in Effect tests.
+- Tests run with `isolate: false` and shuffled file and test order, so test files share worker processes. Reset all cross-file state after every file: call `listenDuringTests()` in REST tests so MSW resets handlers in `afterEach` and closes in `afterAll`, close database pools and remove temp directories in `afterEach`/`afterAll`, use unique schemas or buckets per test, and restore any `process.env` or global change in `afterEach`/`afterAll`.
 - Write Effect tests with `@effect/vitest` (`it.effect`, `it.layer`). Write plain tests with `vite-plus/test`. Do not import from `vitest` directly.
 - Types are strict (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `strict-boolean-expressions`). Narrow values; do not assert them.
 - Dependencies use the pnpm catalog (`catalogMode: strict`). Add them with `vp add <pkg>` so the version lands in `pnpm-workspace.yaml`.
