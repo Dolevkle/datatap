@@ -14,6 +14,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    name: Plan affected scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.select.outputs.full }}
+      node_matrix: ${{ steps.select.outputs.node_matrix }}
+      run_test_core: ${{ steps.select.outputs.run_test_core }}
+      test_core_args: ${{ steps.select.outputs.test_core_args }}
+      run_test_dest: ${{ steps.select.outputs.run_test_dest }}
+      test_dest_args: ${{ steps.select.outputs.test_dest_args }}
+      run_build: ${{ steps.select.outputs.run_build }}
+      run_formal: ${{ steps.select.outputs.run_formal }}
+      verify_targets: ${{ steps.select.outputs.verify_targets }}
+      run_verify_postgres: ${{ steps.select.outputs.run_verify_postgres }}
+      run_verify_s3: ${{ steps.select.outputs.run_verify_s3 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+      - id: select
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: >-
+          node verify/affected.ts
+          --event "${{ github.event_name }}"
+          ${PR_BASE_SHA:+--base "$PR_BASE_SHA"}
+          --github-output
+
   check:
     name: Check (format, lint, types, dead code)
     runs-on: ubuntu-latest
@@ -30,6 +60,8 @@ jobs:
 
   formal:
     name: Formal (protocol model checks)
+    needs: plan
+    if: needs.plan.outputs.run_formal == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -42,12 +74,14 @@ jobs:
 
   test-core:
     name: Test core & rest (Node ${{ matrix.node }})
+    needs: plan
+    if: needs.plan.outputs.run_test_core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        node: ["22", "24", "26"]
+        node: ${{ fromJson(needs.plan.outputs.node_matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,21 +90,18 @@ jobs:
       - uses: ./.github/actions/setup-repo
         with:
           node-version: ${{ matrix.node }}
-      - run: >-
-          vp test packages/core packages/rest packages/datatap
-          --coverage
-          --coverage.include='packages/core/src/**'
-          --coverage.include='packages/rest/src/**'
-          --coverage.include='packages/datatap/src/**'
+      - run: vp test ${{ needs.plan.outputs.test_core_args }}
 
   test-destinations:
     name: Test destinations (Node ${{ matrix.node }})
+    needs: plan
+    if: needs.plan.outputs.run_test_dest == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        node: ["22", "24", "26"]
+        node: ${{ fromJson(needs.plan.outputs.node_matrix) }}
     services:
       postgres:
         image: postgres:17-alpine
@@ -98,17 +129,12 @@ jobs:
       - uses: ./.github/actions/setup-repo
         with:
           node-version: ${{ matrix.node }}
-      - run: >-
-          vp test packages/filesystem packages/duckdb packages/postgres packages/sqlite packages/sql
-          --coverage
-          --coverage.include='packages/filesystem/src/**'
-          --coverage.include='packages/duckdb/src/**'
-          --coverage.include='packages/postgres/src/**'
-          --coverage.include='packages/sqlite/src/**'
-          --coverage.include='packages/sql/src/**'
+      - run: vp test ${{ needs.plan.outputs.test_dest_args }}
 
   build:
     name: Build packages (publint, attw)
+    needs: plan
+    if: needs.plan.outputs.run_build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -121,20 +147,14 @@ jobs:
 
   verify:
     name: Verify (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.verify_targets != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: sqlite
-            args: --destination sqlite
-          - target: duckdb
-            args: --destination duckdb
-          - target: filesystem
-            args: --destination filesystem
-          - target: filesystem-parquet
-            args: --destination filesystem-parquet
+        include: ${{ fromJson(needs.plan.outputs.verify_targets) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,6 +165,8 @@ jobs:
 
   verify-postgres:
     name: Verify (postgres)
+    needs: plan
+    if: needs.plan.outputs.run_verify_postgres == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -171,6 +193,8 @@ jobs:
 
   verify-s3:
     name: Verify (s3)
+    needs: plan
+    if: needs.plan.outputs.run_verify_s3 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
