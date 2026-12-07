@@ -160,8 +160,21 @@ jobs:
           --health-interval 2s
           --health-timeout 2s
           --health-retries 30
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8-alpine
+        env:
+          CLICKHOUSE_USER: test
+          CLICKHOUSE_PASSWORD: test
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:8123/ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
     env:
       DATATAP_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+      DATATAP_TEST_CLICKHOUSE_URL: http://test:test@127.0.0.1:8123/default
     steps:
       - name: Start job timer
         run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
