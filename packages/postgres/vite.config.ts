@@ -16,6 +16,8 @@ export default defineConfig({
     },
   },
   test: {
+    isolate: false,
+    sequence: { groupOrder: 4, shuffle: { files: true, tests: true } },
     name: "postgres",
     globalSetup: ["./src/container.test-utils.ts"],
     include: ["src/**/*.test.ts"],

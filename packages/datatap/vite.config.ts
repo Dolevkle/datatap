@@ -24,6 +24,8 @@ export default defineConfig({
     },
   },
   test: {
+    isolate: false,
+    sequence: { groupOrder: 1, shuffle: { files: true, tests: true } },
     name: "datatap",
     include: ["src/**/*.test.ts"],
     expect: {

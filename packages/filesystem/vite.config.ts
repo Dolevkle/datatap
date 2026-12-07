@@ -16,6 +16,8 @@ export default defineConfig({
     },
   },
   test: {
+    isolate: false,
+    sequence: { groupOrder: 3, shuffle: { files: true, tests: true } },
     name: "filesystem",
     include: ["src/**/*.test.ts"],
     globalSetup: ["./src/container.test-utils.ts"],
