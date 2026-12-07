@@ -327,6 +327,12 @@ export default defineConfig({
           ],
         },
       },
+      {
+        files: ["verify/**/*.test.ts"],
+        rules: {
+          "no-restricted-imports": "off",
+        },
+      },
     ],
   },
 
@@ -337,6 +343,16 @@ export default defineConfig({
         test: {
           name: "workspace",
           include: ["workspace.contract.test.ts"],
+          expect: {
+            requireAssertions: true,
+          },
+        },
+      },
+      {
+        test: {
+          name: "verify",
+          include: ["verify/**/*.test.ts"],
+          isolate: false,
           expect: {
             requireAssertions: true,
           },

@@ -13,7 +13,9 @@
     "pg": "catalog:"
   },
   "devDependencies": {
+    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
-    "@types/pg": "catalog:"
+    "@types/pg": "catalog:",
+    "effect": "catalog:"
   }
 }

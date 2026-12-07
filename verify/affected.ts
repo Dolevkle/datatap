@@ -88,6 +88,14 @@ const readWorkspaceGraph = (root: string) => {
     }
   }
 
+  const allAssigned = new Set([...CORE_SHARD, ...DEST_SHARD]);
+  const unlisted = [...dirToName.keys()].filter((dir) => !allAssigned.has(dir));
+  if (unlisted.length > 0) {
+    throw new Error(
+      `Add packages/${unlisted.join(", packages/")} to CORE_SHARD or DEST_SHARD in verify/affected.ts.`,
+    );
+  }
+
   return { reverseDeps };
 };
 
@@ -169,7 +177,7 @@ export const planSelection = ({
   const affected = transitiveClosure(directPackages, reverseDeps);
   const corePackages = CORE_SHARD.filter((pkg) => affected.has(pkg));
   const destPackages = DEST_SHARD.filter((pkg) => affected.has(pkg));
-  const verifyAllDests = affected.has("core") || affected.has("rest");
+  const verifyAllDests = affected.has("core") || affected.has("rest") || affected.has("datatap");
 
   const verifyTargets = ALL_VERIFY_NON_DOCKER.filter(({ target }) => {
     if (verifyAllDests) {
@@ -203,10 +211,15 @@ const testArgsFor = (packages: ReadonlyArray<string>): string => {
   return `${paths} --coverage ${includes}`;
 };
 
-const readChangedFiles = (base: string, head: string): ReadonlyArray<string> | null => {
+export const readChangedFiles = (
+  base: string,
+  head: string,
+  cwd?: string,
+): ReadonlyArray<string> | null => {
   try {
-    const out = execFileSync("git", ["diff", "--name-only", `${base}...${head}`], {
+    const out = execFileSync("git", ["diff", "--no-renames", "--name-only", `${base}...${head}`], {
       encoding: "utf8",
+      cwd,
     });
     return out
       .split("\n")

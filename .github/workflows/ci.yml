@@ -55,6 +55,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-repo
       - run: vp check
+      - run: vp test --project verify
       - run: vp run knip
       - run: vp run sherif
 
