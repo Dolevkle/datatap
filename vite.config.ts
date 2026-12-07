@@ -43,6 +43,12 @@ const nodeProtocolRestriction = {
     "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
 };
 
+const mswDelayRestriction = {
+  name: "msw",
+  importNames: ["delay"],
+  message: "Avoid wall-clock delays in tests. Await a real signal or use Effect TestClock instead.",
+};
+
 const ignorePatterns = [
   ...cloudflare.ignorePatterns,
   "**/dist/**",
@@ -100,6 +106,7 @@ export default defineConfig({
       "import/no-default-export": "error",
       "import/no-duplicates": "error",
       "unicorn/prefer-node-protocol": "error",
+      "no-new": "error",
       "no-param-reassign": "error",
       "no-var": "error",
       "prefer-const": "error",
@@ -187,6 +194,15 @@ export default defineConfig({
         files: ["packages/*/src/**"],
         rules: {
           "no-restricted-imports": ["error", { paths: testOnlyImports }],
+          "no-restricted-properties": [
+            "error",
+            {
+              object: "AbortSignal",
+              property: "timeout",
+              message:
+                "Use Effect.timeout* with an AbortController so timeouts run on Effect Clock and work with TestClock.",
+            },
+          ],
         },
       },
       {
@@ -255,7 +271,8 @@ export default defineConfig({
         files: ["**/*.test-utils.ts", "**/*.fixture.ts"],
         rules: {
           "no-restricted-globals": "off",
-          "no-restricted-imports": "off",
+          "no-restricted-imports": ["error", { paths: [mswDelayRestriction] }],
+          "no-restricted-properties": "off",
         },
       },
       {
@@ -266,7 +283,15 @@ export default defineConfig({
           "effecttsgo/promise-all-in-effect": "off",
           "effecttsgo/strict-effect-provide": "off",
           "effecttsgo/unstable-api-usage": "off",
-          "no-restricted-imports": "off",
+          "no-restricted-imports": ["error", { paths: [mswDelayRestriction] }],
+          "no-restricted-properties": [
+            "error",
+            {
+              object: "Effect",
+              property: "runPromise",
+              message: "Use it.effect / TestClock instead of Effect.runPromise in tests.",
+            },
+          ],
           "no-restricted-globals": [
             "error",
             {
@@ -295,7 +320,10 @@ export default defineConfig({
           "packages/rest/src/**/*.fixture.ts",
         ],
         rules: {
-          "no-restricted-imports": ["error", { patterns: [nodeProtocolRestriction] }],
+          "no-restricted-imports": [
+            "error",
+            { paths: [mswDelayRestriction], patterns: [nodeProtocolRestriction] },
+          ],
         },
       },
     ],
