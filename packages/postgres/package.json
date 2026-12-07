@@ -1,7 +1,7 @@
 {
   "name": "@datatap/postgres",
   "version": "0.0.0",
-  "description": "Postgres destination for datatap (Supabase, Neon, RDS, self-hosted), built on pg.",
+  "description": "Postgres destination and source for datatap (Supabase, Neon, RDS, self-hosted), built on pg.",
   "license": "MIT",
   "repository": {
     "type": "git",
