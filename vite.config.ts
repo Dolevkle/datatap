@@ -3,6 +3,7 @@ import { strict as effectStrict } from "@effect/tsgo/oxlint-presets";
 import landminesPedantic from "@interfere/landmines/configs/pedantic.json" with { type: "json" };
 import landminesRecommended from "@interfere/landmines/configs/recommended.json" with { type: "json" };
 import landminesRestriction from "@interfere/landmines/configs/restriction.json" with { type: "json" };
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vite-plus";
 import type { OxlintConfig } from "vite-plus/lint";
 
@@ -342,6 +343,8 @@ export default defineConfig({
         },
       },
     ],
+    isolate: false,
+    maxWorkers: availableParallelism(),
     sequence: {
       shuffle: { files: true, tests: true },
     },

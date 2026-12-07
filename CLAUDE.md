@@ -63,6 +63,7 @@ Linters enforce test file naming, `vite-plus/test` imports, no test doubles, no 
 - Prefer property tests to example tests. Describe inputs as an Effect `Schema`, write `it.effect.prop` or `it.prop` from `@effect/vitest`, and assert a rule holding for all generated inputs. Put properties in `<subject>.property.test.ts` and shared arbitraries in `*.test-utils.ts` (`packages/core/src/property.test-utils.ts` is the model). Write an example test (`it`, `it.each`) only for one fixed exchange that no generated input describes better.
 - No fixed sleeps, retries, or wall-clock timeouts in tests. Await the actual signal, or use `TestClock` in Effect tests.
 - Every new or changed test must kill an observable mutant; before deleting or merging a test, run Stryker with and without it.
+- Tests run with `isolate: false` and shuffled file and test order, so test files share worker processes. Reset all cross-file state after every file: call `listenDuringTests()` in REST tests, close database pools and remove temp directories in `afterEach`/`afterAll`, use unique schemas or buckets per test, and restore any `process.env` or global change.
 
 ## Effect v4 conventions
 

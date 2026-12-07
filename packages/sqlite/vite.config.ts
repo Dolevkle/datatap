@@ -16,6 +16,8 @@ export default defineConfig({
     },
   },
   test: {
+    isolate: false,
+    sequence: { groupOrder: 7, shuffle: { files: true, tests: true } },
     name: "sqlite",
     include: ["src/**/*.test.ts"],
     expect: {
