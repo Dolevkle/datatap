@@ -966,7 +966,8 @@ const printResult = (res, showTrace = true) => {
 };
 
 const runVariantsParallel = async (entries) => {
-  const workers = Math.min(availableParallelism(), entries.length);
+  const cpus = availableParallelism();
+  const workers = cpus <= 2 ? 1 : Math.min(cpus, entries.length);
   if (workers <= 1) {
     return entries.map(([name]) => checkVariant(name));
   }
