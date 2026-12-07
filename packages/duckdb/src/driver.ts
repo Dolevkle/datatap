@@ -1,34 +1,23 @@
 import { attemptPromise } from "@datatap/core/internal";
 import { createStateTable, SqlDriver } from "@datatap/sql";
 import type { OpenTransaction, SqlStatement } from "@datatap/sql";
-import { DuckDBInstance } from "@duckdb/node-api";
 import { Effect, Exit, Layer, Schema, Scope } from "effect";
 
+import { DuckdbConnection } from "./connection.ts";
+import type { DuckdbLocation } from "./connection.ts";
 import { duckdbDialect } from "./dialect.ts";
 import { locksOf } from "./locks.ts";
-
-export type DuckdbSource = { readonly path: string } | { readonly instance: DuckDBInstance };
 
 const DatabaseFile = Schema.Tuple([Schema.Struct({ path: Schema.NullOr(Schema.String) })]);
 
 const decodeDatabaseFile = Schema.decodeUnknownSync(DatabaseFile);
 
-export const duckdbDriver = (source: DuckdbSource) =>
+export const duckdbDriver = (location: DuckdbLocation) =>
   Layer.effect(
     SqlDriver,
     Effect.gen(function* () {
       const scope = yield* Effect.scope;
-      const instance =
-        "instance" in source
-          ? source.instance
-          : yield* Effect.acquireRelease(
-              attemptPromise(() => DuckDBInstance.fromCache(source.path)),
-              (cached) => Effect.sync(() => cached.closeSync()),
-            );
-      const connection = yield* Effect.acquireRelease(
-        attemptPromise(() => instance.connect()),
-        (opened) => Effect.sync(() => opened.closeSync()),
-      );
+      const { instance, connection } = yield* DuckdbConnection;
 
       const execute = (statement: SqlStatement) =>
         attemptPromise(() => connection.run(statement.sql, [...statement.values])).pipe(
@@ -87,4 +76,4 @@ export const duckdbDriver = (source: DuckdbSource) =>
 
       return SqlDriver.of({ dialect: duckdbDialect, execute, query, open });
     }),
-  );
+  ).pipe(Layer.provide(DuckdbConnection.layer(location)));

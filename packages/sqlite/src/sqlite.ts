@@ -1,11 +1,11 @@
 import type { Destination } from "@datatap/core";
 import { sqlDestination } from "@datatap/sql";
 
+import type { SqliteLocation } from "./connection.ts";
 import { sqliteDriver } from "./driver.ts";
-import type { SqliteSource } from "./driver.ts";
 import { classifySqliteError } from "./failures.ts";
 
-export type SqliteOptions = SqliteSource & { readonly busyTimeoutMs?: number | undefined };
+export type SqliteOptions = SqliteLocation & { readonly busyTimeoutMs?: number | undefined };
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 

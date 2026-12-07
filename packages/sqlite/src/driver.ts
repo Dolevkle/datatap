@@ -2,27 +2,20 @@ import { attempt } from "@datatap/core/internal";
 import { createStateTable, SqlDriver } from "@datatap/sql";
 import type { OpenTransaction, SqlStatement } from "@datatap/sql";
 import { Effect, Layer } from "effect";
-import { DatabaseSync } from "node:sqlite";
 
 import { retryWhileBusy } from "./busy.ts";
+import { SqliteDatabase } from "./connection.ts";
+import type { SqliteLocation } from "./connection.ts";
 import { sqliteDialect } from "./dialect.ts";
-
-export type SqliteSource = { readonly path: string } | { readonly database: DatabaseSync };
 
 const bindable = (statement: SqlStatement) =>
   statement.values.map((value) => (typeof value === "boolean" ? Number(value) : value));
 
-export const sqliteDriver = (source: SqliteSource, busyTimeoutMs: number) =>
+export const sqliteDriver = (location: SqliteLocation, busyTimeoutMs: number) =>
   Layer.effect(
     SqlDriver,
     Effect.gen(function* () {
-      const database =
-        "path" in source
-          ? yield* Effect.acquireRelease(
-              attempt(() => new DatabaseSync(source.path)),
-              (owned) => Effect.sync(() => owned.close()),
-            )
-          : source.database;
+      const database = yield* SqliteDatabase;
       const retryBusy = retryWhileBusy(busyTimeoutMs);
 
       const prepare = (statement: SqlStatement) => {
@@ -73,4 +66,4 @@ export const sqliteDriver = (source: SqliteSource, busyTimeoutMs: number) =>
         open,
       });
     }),
-  );
+  ).pipe(Layer.provide(SqliteDatabase.layer(location)));
