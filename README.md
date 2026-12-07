@@ -14,12 +14,13 @@ Tap into any data source from TypeScript. datatap pulls data from APIs, database
 npm install datatap
 ```
 
-`datatap` brings the core, `datatap/rest` and `datatap/sqlite`, none of which need another package. `datatap/postgres` runs on the `pg` driver and `datatap/duckdb` on `@duckdb/node-api`. Install the one you load into:
+`datatap` brings the core, `datatap/rest` and `datatap/sqlite`, none of which need another package. `datatap/postgres` runs on the `pg` driver, `datatap/duckdb` on `@duckdb/node-api` and `datatap/clickhouse` on `@clickhouse/client`. Install the one you load into:
 
 ```sh
 npm install datatap pg
 npm install -D @types/pg   # TypeScript, when you pass your own Pool
 npm install datatap @duckdb/node-api   # for DuckDB
+npm install datatap @clickhouse/client   # for ClickHouse
 ```
 
 ```ts
@@ -189,6 +190,21 @@ await datatap({ destination: duckdb({ path: "analytics.duckdb" }) }).run([
 - A row whose cursor column is `NULL` has no place in the order. A first load without `cursor.start` fails on it with a `data` error. A load bounded by a cursor value does not see it.
 
 [examples/sqlite-to-duckdb.ts](examples/sqlite-to-duckdb.ts) copies a SQLite table into DuckDB and loads only the changed rows on the second run.
+
+### ClickHouse
+
+`datatap/clickhouse` loads into a ClickHouse server. It needs `@clickhouse/client`, which you install only if you load into ClickHouse.
+
+```ts
+import { datatap } from "datatap";
+import { clickhouse } from "datatap/clickhouse";
+
+const tap = datatap({
+  destination: clickhouse({ url: "http://default:secret@localhost:8123/analytics" }),
+});
+```
+
+Pass `{ client }` instead of `{ url }` to use a `ClickHouseClient` you own; datatap never closes it. The database in the url must exist. ClickHouse has no transactions, so a run writes to a staging table and publishes it with one atomic partition move when it commits: a run that dies leaves no visible row, and the next run finishes or discards what it left. Tables use `MergeTree`, or `ReplacingMergeTree ORDER BY` the `primaryKey` for `merge`, so read a `merge` table with `FINAL` to see one row per key. Every column except a key is `Nullable`, and timestamps are UTC text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`) because `DateTime64` cannot hold years 1 to 9999. The sync state lives in the comment of a `_datatap_state__<table>__v<n>` table. Two runs of one table at the same time do not wait for each other: the second to commit fails with a `transient` error and a rerun loads it. [examples/orders-clickhouse.ts](examples/orders-clickhouse.ts) loads a CSV file and queries the result.
 
 ### Files and S3
 
@@ -395,14 +411,14 @@ try {
 
 `error.resources` lists every resource in the run, in order. `loaded` resources are committed and stay loaded, with their row counts and the run's `loadId`. `partial` resources stopped at a checkpoint, and the next run continues them. The `failed` resource was rolled back to its last checkpoint, or to its start if it had none. `skipped` resources did not start. `error.cause` is the underlying `ExtractError`, `DataError`, `DestinationError`, `StateError` or `CancelledError`, and each of those carries the same `kind`, `retryable` and `hint`. Aborting the run's `signal` also rejects with a `RunError`: the resource in progress is `failed` and rolled back, and the resources after it are `skipped`. A cancel does not interrupt a commit. If the destination was already committing the resource in progress and the commit completes, that resource is `loaded`, so the list always matches what your database holds. If every resource committed, `run` resolves instead.
 
-| `kind`       | Meaning                                                                                                                                                                                                                                                              | `retryable` |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| `auth`       | The API rejected the credentials (401, or 403 without rate-limit headers), or the database did: a wrong Postgres user or password, a missing Postgres privilege, a SQLite or DuckDB file or directory that cannot be written.                                        | `false`     |
-| `rate-limit` | The API kept answering 429, or 403 with `Retry-After` or `X-RateLimit-Remaining: 0` (as GitHub does), after every retry.                                                                                                                                             | `true`      |
-| `transient`  | An API network failure, timeout or 5xx that lasted through every retry in `datatap/rest`, or the database was unavailable: a refused or dropped Postgres connection, a SQLite write lock still held after `busyTimeoutMs`, a DuckDB file that another process holds. | `true`      |
-| `cancelled`  | The run's `signal` was aborted.                                                                                                                                                                                                                                      | `true`      |
-| `data`       | The data or the request is wrong: an invalid record, malformed JSON, broken pagination, other 4xx, or a value the database rejects (a constraint, a type, a size).                                                                                                   | `false`     |
-| `unknown`    | Your `load` function threw an unclassified error, or the destination failed in a way datatap does not recognize, such as a SQLite path that cannot be opened.                                                                                                        | `false`     |
+| `kind`       | Meaning                                                                                                                                                                                                                                                                                                                                                                         | `retryable` |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `auth`       | The API rejected the credentials (401, or 403 without rate-limit headers), or the database did: a wrong Postgres user or password, a missing Postgres privilege, a SQLite or DuckDB file or directory that cannot be written, a wrong ClickHouse password or a read-only ClickHouse user.                                                                                       | `false`     |
+| `rate-limit` | The API kept answering 429, or 403 with `Retry-After` or `X-RateLimit-Remaining: 0` (as GitHub does), after every retry.                                                                                                                                                                                                                                                        | `true`      |
+| `transient`  | An API network failure, timeout or 5xx that lasted through every retry in `datatap/rest`, or the database was unavailable: a refused or dropped Postgres connection, a SQLite write lock still held after `busyTimeoutMs`, a DuckDB file that another process holds, a refused ClickHouse connection or a ClickHouse run that lost the commit to another run of the same table. | `true`      |
+| `cancelled`  | The run's `signal` was aborted.                                                                                                                                                                                                                                                                                                                                                 | `true`      |
+| `data`       | The data or the request is wrong: an invalid record, malformed JSON, broken pagination, other 4xx, or a value the database rejects (a constraint, a type, a size).                                                                                                                                                                                                              | `false`     |
+| `unknown`    | Your `load` function threw an unclassified error, or the destination failed in a way datatap does not recognize, such as a SQLite path that cannot be opened.                                                                                                                                                                                                                   | `false`     |
 
 `retryable` means a later run can succeed without a change on your side. `datatap/rest` has already retried inside the run. A custom `load` function can classify its own errors by throwing an error with a `kind` and an optional `hint`, and can report a total with `setEstimatedTotal(count)` from its context. `datatap/rest` reports one when an `offset` paginator has a `totalPath`.
 
@@ -419,7 +435,8 @@ try {
 - **Pages of a SQL source are separate queries.** A row that changes while a table is being read can be read in its old or its new state, and a row inserted behind the page being read waits for the next run. With a `cursor` that only grows, no row is lost.
 - **One resource at a time.** Resources in a run load one after another.
 - **Nested arrays stay JSON.** They are stored as `json` or `jsonb` columns, not as child tables.
-- **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite` stores timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order. Postgres and DuckDB use `timestamptz`. All three keep microseconds and drop any digits past them.
+- **ClickHouse keeps its own state.** `datatap/clickhouse` has no `_datatap_state` table. Each table's state is the comment of its newest `_datatap_state__<table>__v<n>` table, and a run that dies after recording its commit is finished by the next run of that table.
+- **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite` and `datatap/clickhouse` store timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order. Postgres and DuckDB use `timestamptz`. All four keep microseconds and drop any digits past them.
 - **Timestamps run from year 1 to 9999.** A string or `Date` is a timestamp only if it names an instant before the year 10000 in UTC, with a year from 1 and a UTC offset up to ±15:59, the most Postgres accepts. Anything outside that range, such as `0000-01-01T00:00:00Z`, is stored unchanged as text, so no destination refuses it.
 - **Large integers on SQLite.** Integers above 2^53 are stored exactly. To read them exactly, turn on BigInt reads: `statement.setReadBigInts(true)` with `node:sqlite`, or `statement.safeIntegers()` with `better-sqlite3`. Otherwise the read throws or loses precision.
 - **Files on the filesystem destination.** The data files are written first and the state object last, with a conditional write, so two overlapping runs that load the same table cannot both commit: the later one fails as `transient` and removes its files. Runs that load different tables both commit. A reader that follows the `files` list in a table's state object, or `committedFiles()`, sees exactly the committed data. A reader that globs a table's folder can see the files of a run that failed while writing state, and the originals that a `replace` or a `merge` replaced until they are deleted, so it can see duplicates (never gaps); `_datatap_load_id` tells loads apart.
@@ -429,7 +446,7 @@ try {
 - **Names before this release.** Earlier development builds dropped non-ASCII letters from table, column and primary key names (`café` became `caf`) and keyed cursors by resource name. Those names now keep their letters and cursors are keyed by table name, so data stored under an old name stays where it is, an old cursor is not read, and a `merge` table whose old key name changes fails until you drop it.
 - **State before this release.** Earlier development builds kept one `_datatap_state` row per pipeline, keyed by `pipeline_name`. This release keys it by `table_name` and cannot read the old table. Drop `_datatap_state` before the first run. Each resource then loads again from its `start`, so `append` tables get those records a second time.
 
-See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON (into SQLite and DuckDB) and a local CSV file (into SQLite and into Parquet files), and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
+See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON (into SQLite and DuckDB) and a local CSV file (into SQLite, ClickHouse and Parquet files), and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
 
 ## Development
 
