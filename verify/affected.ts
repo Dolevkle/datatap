@@ -13,7 +13,8 @@ export interface SelectionPlan {
   readonly full: boolean;
   readonly nodeMatrix: ReadonlyArray<string>;
   readonly corePackages: ReadonlyArray<string>;
-  readonly destPackages: ReadonlyArray<string>;
+  readonly sqlPackages: ReadonlyArray<string>;
+  readonly fsPackages: ReadonlyArray<string>;
   readonly build: boolean;
   readonly formal: boolean;
   readonly verifyTargets: ReadonlyArray<VerifyTarget>;
@@ -22,7 +23,8 @@ export interface SelectionPlan {
 }
 
 const CORE_SHARD: ReadonlyArray<string> = ["core", "rest", "datatap"];
-const DEST_SHARD: ReadonlyArray<string> = ["filesystem", "duckdb", "postgres", "sqlite", "sql"];
+const SQL_SHARD: ReadonlyArray<string> = ["duckdb", "postgres", "sqlite", "sql"];
+const FS_SHARD: ReadonlyArray<string> = ["filesystem"];
 const ALL_VERIFY_NON_DOCKER: ReadonlyArray<VerifyTarget> = [
   { target: "sqlite", args: "--destination sqlite" },
   { target: "duckdb", args: "--destination duckdb" },
@@ -88,11 +90,11 @@ const readWorkspaceGraph = (root: string) => {
     }
   }
 
-  const allAssigned = new Set([...CORE_SHARD, ...DEST_SHARD]);
+  const allAssigned = new Set([...CORE_SHARD, ...SQL_SHARD, ...FS_SHARD]);
   const unlisted = [...dirToName.keys()].filter((dir) => !allAssigned.has(dir));
   if (unlisted.length > 0) {
     throw new Error(
-      `Add packages/${unlisted.join(", packages/")} to CORE_SHARD or DEST_SHARD in verify/affected.ts.`,
+      `Add packages/${unlisted.join(", packages/")} to CORE_SHARD, SQL_SHARD, or FS_SHARD in verify/affected.ts.`,
     );
   }
 
@@ -140,7 +142,8 @@ export const planSelection = ({
     full: true,
     nodeMatrix: event === "pull_request" ? ["26"] : ["22", "24", "26"],
     corePackages: CORE_SHARD,
-    destPackages: DEST_SHARD,
+    sqlPackages: SQL_SHARD,
+    fsPackages: FS_SHARD,
     build: true,
     formal: true,
     verifyTargets: ALL_VERIFY_NON_DOCKER,
@@ -176,7 +179,8 @@ export const planSelection = ({
 
   const affected = transitiveClosure(directPackages, reverseDeps);
   const corePackages = CORE_SHARD.filter((pkg) => affected.has(pkg));
-  const destPackages = DEST_SHARD.filter((pkg) => affected.has(pkg));
+  const sqlPackages = SQL_SHARD.filter((pkg) => affected.has(pkg));
+  const fsPackages = FS_SHARD.filter((pkg) => affected.has(pkg));
   const verifyAllDests = affected.has("core") || affected.has("rest") || affected.has("datatap");
 
   const verifyTargets = ALL_VERIFY_NON_DOCKER.filter(({ target }) => {
@@ -196,7 +200,8 @@ export const planSelection = ({
     full: false,
     nodeMatrix: ["26"],
     corePackages,
-    destPackages,
+    sqlPackages,
+    fsPackages,
     build: affected.size > 0,
     formal: formalDirect || affected.has("filesystem") || affected.has("rest"),
     verifyTargets,
@@ -257,8 +262,10 @@ const main = () => {
     node_matrix: JSON.stringify(plan.nodeMatrix),
     run_test_core: String(plan.corePackages.length > 0),
     test_core_args: testArgsFor(plan.corePackages),
-    run_test_dest: String(plan.destPackages.length > 0),
-    test_dest_args: testArgsFor(plan.destPackages),
+    run_test_sql: String(plan.sqlPackages.length > 0),
+    test_sql_args: testArgsFor(plan.sqlPackages),
+    run_test_fs: String(plan.fsPackages.length > 0),
+    test_fs_args: testArgsFor(plan.fsPackages),
     run_build: String(plan.build),
     run_formal: String(plan.formal),
     verify_targets: JSON.stringify(plan.verifyTargets),

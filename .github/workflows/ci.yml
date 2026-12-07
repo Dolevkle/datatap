@@ -23,8 +23,10 @@ jobs:
       node_matrix: ${{ steps.select.outputs.node_matrix }}
       run_test_core: ${{ steps.select.outputs.run_test_core }}
       test_core_args: ${{ steps.select.outputs.test_core_args }}
-      run_test_dest: ${{ steps.select.outputs.run_test_dest }}
-      test_dest_args: ${{ steps.select.outputs.test_dest_args }}
+      run_test_sql: ${{ steps.select.outputs.run_test_sql }}
+      test_sql_args: ${{ steps.select.outputs.test_sql_args }}
+      run_test_fs: ${{ steps.select.outputs.run_test_fs }}
+      test_fs_args: ${{ steps.select.outputs.test_fs_args }}
       run_build: ${{ steps.select.outputs.run_build }}
       run_formal: ${{ steps.select.outputs.run_formal }}
       verify_targets: ${{ steps.select.outputs.verify_targets }}
@@ -49,15 +51,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
           fetch-depth: 0
-      - uses: ./.github/actions/setup-repo
-      - run: vp check
+      - id: setup
+        uses: ./.github/actions/setup-repo
+      - name: Run vp check (budget 10s)
+        run: |
+          t0="$(date +%s)"
+          vp check
+          elapsed=$(( $(date +%s) - t0 ))
+          echo "vp check: ${elapsed}s (budget: 10s)"
+          if [ "$elapsed" -gt 10 ]; then
+            echo "::error::vp check exceeded 10s budget (took ${elapsed}s)"
+            exit 1
+          fi
       - run: vp test --project verify
       - run: vp run knip
       - run: vp run sherif
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Check job
+          max-seconds: ${{ steps.setup.outputs.cache-hit == 'true' && '60' || '90' }}
 
   formal:
     name: Formal (protocol model checks)
@@ -66,12 +84,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
           fetch-depth: 0
       - uses: ./.github/actions/setup-repo
       - run: vp run verify:formal
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Formal job
+          max-seconds: "120"
 
   test-core:
     name: Test core & rest (Node ${{ matrix.node }})
@@ -84,6 +108,8 @@ jobs:
       matrix:
         node: ${{ fromJson(needs.plan.outputs.node_matrix) }}
     steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
@@ -91,12 +117,26 @@ jobs:
       - uses: ./.github/actions/setup-repo
         with:
           node-version: ${{ matrix.node }}
-      - run: vp test ${{ needs.plan.outputs.test_core_args }}
+      - name: Run test shard (budget 60s on Node 26)
+        run: |
+          t0="$(date +%s)"
+          vp test ${{ needs.plan.outputs.test_core_args }}
+          elapsed=$(( $(date +%s) - t0 ))
+          budget="${{ matrix.node == '26' && '60' || '90' }}"
+          echo "test-core (Node ${{ matrix.node }}): ${elapsed}s (budget: ${budget}s)"
+          if [ "$elapsed" -gt "$budget" ]; then
+            echo "::error::test-core exceeded ${budget}s budget (took ${elapsed}s)"
+            exit 1
+          fi
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Test core & rest (Node ${{ matrix.node }})
+          max-seconds: ${{ matrix.node == '26' && '120' || '150' }}
 
-  test-destinations:
-    name: Test destinations (Node ${{ matrix.node }})
+  test-sql:
+    name: Test SQL destinations (Node ${{ matrix.node }})
     needs: plan
-    if: needs.plan.outputs.run_test_dest == 'true'
+    if: needs.plan.outputs.run_test_sql == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -115,14 +155,11 @@ jobs:
           --health-interval 2s
           --health-timeout 2s
           --health-retries 30
-      floci:
-        image: floci/floci:2.6.0
-        ports:
-          - 4566:4566
     env:
       DATATAP_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
-      DATATAP_TEST_S3_ENDPOINT: http://127.0.0.1:4566
     steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
@@ -130,7 +167,64 @@ jobs:
       - uses: ./.github/actions/setup-repo
         with:
           node-version: ${{ matrix.node }}
-      - run: vp test ${{ needs.plan.outputs.test_dest_args }}
+      - name: Run test shard (budget 60s on Node 26)
+        run: |
+          t0="$(date +%s)"
+          vp test ${{ needs.plan.outputs.test_sql_args }}
+          elapsed=$(( $(date +%s) - t0 ))
+          budget="${{ matrix.node == '26' && '60' || '90' }}"
+          echo "test-sql (Node ${{ matrix.node }}): ${elapsed}s (budget: ${budget}s)"
+          if [ "$elapsed" -gt "$budget" ]; then
+            echo "::error::test-sql exceeded ${budget}s budget (took ${elapsed}s)"
+            exit 1
+          fi
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Test SQL destinations (Node ${{ matrix.node }})
+          max-seconds: ${{ matrix.node == '26' && '120' || '150' }}
+
+  test-filesystem:
+    name: Test filesystem (Node ${{ matrix.node }})
+    needs: plan
+    if: needs.plan.outputs.run_test_fs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ${{ fromJson(needs.plan.outputs.node_matrix) }}
+    services:
+      floci:
+        image: floci/floci:2.6.0
+        ports:
+          - 4566:4566
+    env:
+      DATATAP_TEST_S3_ENDPOINT: http://127.0.0.1:4566
+    steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-repo
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Run test shard (budget 60s on Node 26)
+        run: |
+          t0="$(date +%s)"
+          vp test ${{ needs.plan.outputs.test_fs_args }}
+          elapsed=$(( $(date +%s) - t0 ))
+          budget="${{ matrix.node == '26' && '60' || '90' }}"
+          echo "test-filesystem (Node ${{ matrix.node }}): ${elapsed}s (budget: ${budget}s)"
+          if [ "$elapsed" -gt "$budget" ]; then
+            echo "::error::test-filesystem exceeded ${budget}s budget (took ${elapsed}s)"
+            exit 1
+          fi
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Test filesystem (Node ${{ matrix.node }})
+          max-seconds: ${{ matrix.node == '26' && '120' || '150' }}
 
   build:
     name: Build packages (publint, attw)
@@ -139,12 +233,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
           fetch-depth: 0
-      - uses: ./.github/actions/setup-repo
+      - id: setup
+        uses: ./.github/actions/setup-repo
       - run: vp run -r build
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Build job
+          max-seconds: ${{ steps.setup.outputs.cache-hit == 'true' && '60' || '90' }}
 
   verify:
     name: Verify (${{ matrix.target }})
@@ -157,12 +258,18 @@ jobs:
       matrix:
         include: ${{ fromJson(needs.plan.outputs.verify_targets) }}
     steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
           fetch-depth: 0
       - uses: ./.github/actions/setup-repo
       - run: vp run verify:all -- ${{ matrix.args }}
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Verify (${{ matrix.target }})
+          max-seconds: "120"
 
   verify-postgres:
     name: Verify (postgres)
@@ -185,12 +292,18 @@ jobs:
     env:
       DATATAP_VERIFY_PG_URL: postgres://postgres:verify@127.0.0.1:5432/postgres
     steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
           fetch-depth: 0
       - uses: ./.github/actions/setup-repo
       - run: vp run verify:all -- --destination postgres
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Verify (postgres)
+          max-seconds: "120"
 
   verify-s3:
     name: Verify (s3)
@@ -206,9 +319,46 @@ jobs:
     env:
       DATATAP_VERIFY_S3_ENDPOINT: http://127.0.0.1:4566
     steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           filter: blob:none
           fetch-depth: 0
       - uses: ./.github/actions/setup-repo
       - run: vp run verify:all -- --destination s3
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Verify (s3)
+          max-seconds: "120"
+
+  ci:
+    name: CI gate
+    if: always()
+    needs:
+      - plan
+      - check
+      - formal
+      - test-core
+      - test-sql
+      - test-filesystem
+      - build
+      - verify
+      - verify-postgres
+      - verify-s3
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify all required jobs succeeded or were legitimately skipped
+        env:
+          RESULTS: ${{ toJson(needs.*.result) }}
+        run: |
+          node -e '
+            const results = JSON.parse(process.env.RESULTS);
+            const bad = results.filter((r) => r !== "success" && r !== "skipped");
+            if (bad.length > 0) {
+              console.error("CI gate failed; job results:", results);
+              process.exit(1);
+            }
+            console.log("CI gate passed:", results);
+          '
