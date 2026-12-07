@@ -1,0 +1,57 @@
+{
+  "name": "@datatap/clickhouse",
+  "version": "0.0.0",
+  "description": "ClickHouse destination for datatap, built on @clickhouse/client.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dolevkle/datatap.git",
+    "directory": "packages/clickhouse"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.mjs",
+      "./package.json": "./package.json"
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@clickhouse/client": "catalog:",
+    "@datatap/core": "workspace:*",
+    "@datatap/testing": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "@testcontainers/clickhouse": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "@clickhouse/client": "^1.0.0",
+    "@datatap/core": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@clickhouse/client": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

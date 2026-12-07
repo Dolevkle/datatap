@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { clickhouse } from "./clickhouse.ts";
 import { duckdb } from "./duckdb.ts";
 import { filesystem, localDirectory } from "./filesystem.ts";
 import { s3 } from "./filesystem/s3.ts";
@@ -26,6 +27,7 @@ describe("datatap", () => {
     expect(sqlite({ path: ":memory:" }).name).toBe("sqlite");
     expect(postgres({ connectionString: "postgres://localhost/db" }).name).toBe("postgres");
     expect(duckdb({ path: ":memory:" }).name).toBe("duckdb");
+    expect(clickhouse({ url: "http://localhost:8123" }).name).toBe("clickhouse");
     expect(filesystem({ storage: localDirectory("lake"), format: "jsonl" }).name).toBe(
       "filesystem",
     );
