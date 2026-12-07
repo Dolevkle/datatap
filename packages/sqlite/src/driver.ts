@@ -7,9 +7,7 @@ import { retryWhileBusy } from "./busy.ts";
 import { SqliteDatabase } from "./connection.ts";
 import type { SqliteLocation } from "./connection.ts";
 import { sqliteDialect } from "./dialect.ts";
-
-const bindable = (statement: SqlStatement) =>
-  statement.values.map((value) => (typeof value === "boolean" ? Number(value) : value));
+import { bindable, prepared } from "./statements.ts";
 
 export const sqliteDriver = (location: SqliteLocation, busyTimeoutMs: number) =>
   Layer.effect(
@@ -18,20 +16,13 @@ export const sqliteDriver = (location: SqliteLocation, busyTimeoutMs: number) =>
       const database = yield* SqliteDatabase;
       const retryBusy = retryWhileBusy(busyTimeoutMs);
 
-      const prepare = (statement: SqlStatement) => {
-        const prepared = database.prepare(statement.sql);
-
-        prepared.setReadBigInts(true);
-
-        return prepared;
-      };
       const exec = (sql: string) =>
         attempt(() => {
           database.exec(sql);
         });
       const execute = (statement: SqlStatement) =>
         attempt(() => {
-          prepare(statement).run(...bindable(statement));
+          prepared(database, statement).run(...bindable(statement));
         });
 
       const transaction: OpenTransaction = {
@@ -62,7 +53,7 @@ export const sqliteDriver = (location: SqliteLocation, busyTimeoutMs: number) =>
         dialect: sqliteDialect,
         execute,
         query: (statement) =>
-          retryBusy(attempt(() => prepare(statement).all(...bindable(statement)))),
+          retryBusy(attempt(() => prepared(database, statement).all(...bindable(statement)))),
         open,
       });
     }),

@@ -30,3 +30,15 @@ export const retryWhileBusy =
         while: (error) => isBusy(error.cause),
       }),
     );
+
+const DEFAULT_BUSY_TIMEOUT_MS = 5000;
+
+export const busyTimeoutOf = (busyTimeoutMs: number | undefined) => {
+  const timeoutMs = busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
+
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 0) {
+    throw new TypeError(`busyTimeoutMs must be a non-negative integer, got ${timeoutMs}.`);
+  }
+
+  return timeoutMs;
+};

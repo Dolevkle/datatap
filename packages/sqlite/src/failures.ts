@@ -13,7 +13,7 @@ const PRIMARY_CODE_MASK = 0xff;
 
 const WRITE_LOCK_HELD: FailureClassification = {
   kind: "transient",
-  hint: "Another connection holds the write lock on the database file. The destination waits for it for busyTimeoutMs (5000 by default). Raise busyTimeoutMs in sqlite({ ... }) or run again later.",
+  hint: "Another connection holds a lock on the database file. datatap waits for it for busyTimeoutMs (5000 by default). Raise busyTimeoutMs in the sqlite options or run again later.",
 };
 
 const TABLE_LOCKED: FailureClassification = {
