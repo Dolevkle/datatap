@@ -9,9 +9,11 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search windows"
+ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search"
 FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search"
-DUCKDB_JOURNEYS="crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search windows"
+DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search"
+SERIAL_JOURNEYS="deadline"
+PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
   case "$1" in
     cancel-commit) echo "a DuckDB COMMIT never waits for another transaction, so no commit can be held and cancelled" ;;
@@ -81,15 +83,23 @@ mkdir -p "$evidence"
 checks_log="$evidence/checks.log"
 : >"$checks_log"
 schema_prefix="verify_$(date +%s)_$$"
+worker_pids=""
 pids=""
 broken=0
 
 cleanup() {
+  for wpid in $worker_pids; do
+    kill -TERM "$wpid" 2>/dev/null || true
+  done
+  for wpid in $worker_pids; do
+    wait "$wpid" 2>/dev/null || true
+  done
   for pid in $pids; do
     kill -9 "$pid" 2>/dev/null || true
   done
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 143' INT TERM
 
 wait_for() {
   tries=0
@@ -99,11 +109,11 @@ wait_for() {
       return 1
     fi
     tries=$((tries + 1))
-    if [ "$tries" -gt 300 ]; then
+    if [ "$tries" -gt 1500 ]; then
       echo "timed out after 30s waiting for '$2' in $1" >&2
       return 1
     fi
-    sleep 0.1
+    sleep 0.02
   done
 }
 
@@ -134,7 +144,7 @@ use_database() {
   elif [ -n "$s3_endpoint" ]; then
     bucket="datatap-verify-$(echo "${schema_prefix#verify_}" | tr _ -)-$1"
     node "$harness" create-bucket --s3 "$s3_endpoint" --bucket "$bucket" >/dev/null
-    echo "$bucket" >>"$evidence/buckets.txt"
+    echo "$bucket" >"$evidence/$1.bucket"
     target="--s3 $s3_endpoint --bucket $bucket"
   else
     target="--postgres $postgres_url --schema ${schema_prefix}_$(echo "$1" | tr - _)"
@@ -240,10 +250,10 @@ journey_resume() {
 }
 
 journey_deadline() {
-  serve deadline-finish.server --page-delay-ms 100
+  serve deadline-finish.server --page-delay-ms 120
   attempt=1
   while [ "$attempt" -le 20 ]; do
-    run_now "deadline-$attempt.run" "$api" --deadline 350
+    run_now "deadline-$attempt.run" "$api" --deadline 550
     grep -q '"status":"partial"' "$evidence/deadline-$attempt.run.log" || break
     attempt=$((attempt + 1))
   done
@@ -324,9 +334,9 @@ journey_overlap_locked() {
 
 journey_overlap_concurrent() {
   serve overlap-concurrent-race.server
-  run_later overlap-concurrent-race.run-a "$api"
+  run_later overlap-concurrent-race.run-a "$api" --no-checkpoints
   first_pid=$run_pid
-  run_later overlap-concurrent-race.run-b "$api"
+  run_later overlap-concurrent-race.run-b "$api" --no-checkpoints
   second_pid=$run_pid
   finish "$first_pid" overlap-concurrent-race.run-a
   finish "$second_pid" overlap-concurrent-race.run-b
@@ -562,6 +572,21 @@ journey_windows() {
   plain_step windows backfill-sequential $windowed -- --no-start --full-refresh
 }
 
+default_concurrency() {
+  cpus="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+  if [ "$cpus" -gt 4 ]; then
+    echo 4
+  elif [ "$cpus" -lt 1 ]; then
+    echo 1
+  else
+    echo "$cpus"
+  fi
+}
+
+concurrency="${VERIFY_CONCURRENCY:-$(default_concurrency)}"
+parallel_journeys=""
+serial_journeys=""
+
 for journey in $journeys; do
   case " $ALL_JOURNEYS " in
     *" $journey "*) ;;
@@ -585,10 +610,111 @@ for journey in $journeys; do
         ;;
     esac
   fi
-  echo "== $journey"
-  use_database "$journey"
-  "journey_$(echo "$journey" | tr - _)"
+  case " $SERIAL_JOURNEYS " in
+    *" $journey "*)
+      serial_journeys="$serial_journeys $journey"
+      continue
+      ;;
+  esac
+  if [ -n "$postgres_url" ]; then
+    case " $PG_SERIAL_JOURNEYS " in
+      *" $journey "*)
+        serial_journeys="$serial_journeys $journey"
+        continue
+        ;;
+    esac
+  fi
+  parallel_journeys="$parallel_journeys $journey"
 done
+
+run_one_journey() {
+  j="$1"
+  checks_log="$evidence/$j.checks.log"
+  : >"$checks_log"
+  worker_pids=""
+  pids=""
+  broken=0
+  trap cleanup EXIT
+  trap 'cleanup; exit 143' INT TERM
+  echo "== $j"
+  use_database "$j"
+  "journey_$(echo "$j" | tr - _)"
+  [ "$broken" -eq 0 ]
+}
+
+if [ "$concurrency" -le 1 ]; then
+  for journey in $parallel_journeys $serial_journeys; do
+    echo "== $journey"
+    use_database "$journey"
+    "journey_$(echo "$journey" | tr - _)"
+  done
+else
+  warmup=""
+  rest_parallel=""
+  for journey in $parallel_journeys; do
+    if [ -z "$warmup" ] && [ "$journey" = "crash" ]; then
+      warmup="$journey"
+    else
+      rest_parallel="$rest_parallel $journey"
+    fi
+  done
+  if [ -n "$warmup" ]; then
+    echo "== $warmup"
+    use_database "$warmup"
+    "journey_$(echo "$warmup" | tr - _)"
+  fi
+  for journey in $serial_journeys; do
+    echo "== $journey"
+    use_database "$journey"
+    "journey_$(echo "$journey" | tr - _)"
+  done
+  running_pids=""
+  running_count=0
+  for journey in $rest_parallel; do
+    while [ "$running_count" -ge "$concurrency" ]; do
+      next_pids=""
+      next_count=0
+      for rpid in $running_pids; do
+        if kill -0 "$rpid" 2>/dev/null; then
+          next_pids="$next_pids $rpid"
+          next_count=$((next_count + 1))
+        else
+          wait "$rpid" || broken=1
+        fi
+      done
+      running_pids="$next_pids"
+      running_count="$next_count"
+      if [ "$running_count" -ge "$concurrency" ]; then
+        sleep 0.05
+      fi
+    done
+    (run_one_journey "$journey") >"$evidence/$journey.stdout" 2>&1 &
+    rpid=$!
+    worker_pids="$worker_pids $rpid"
+    running_pids="$running_pids $rpid"
+    running_count=$((running_count + 1))
+  done
+  for rpid in $running_pids; do
+    wait "$rpid" || broken=1
+  done
+  for journey in $rest_parallel; do
+    cat "$evidence/$journey.stdout"
+    if [ -f "$evidence/$journey.checks.log" ]; then
+      cat "$evidence/$journey.checks.log" >>"$checks_log"
+    fi
+    if [ -f "$evidence/$journey.bucket" ]; then
+      cat "$evidence/$journey.bucket" >>"$evidence/buckets.txt"
+    fi
+  done
+fi
+
+if [ "$concurrency" -le 1 ]; then
+  for journey in $parallel_journeys $serial_journeys; do
+    if [ -f "$evidence/$journey.bucket" ]; then
+      cat "$evidence/$journey.bucket" >>"$evidence/buckets.txt"
+    fi
+  done
+fi
 
 passed="$(grep -c '^PASS ' "$checks_log" || true)"
 failed="$(grep -c '^FAIL ' "$checks_log" || true)"

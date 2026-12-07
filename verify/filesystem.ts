@@ -1,14 +1,6 @@
-import {
-  BucketLocationConstraint,
-  CreateBucketCommand,
-  ListObjectsV2Command,
-  S3Client,
-} from "@aws-sdk/client-s3";
 import type { CreateBucketCommandInput } from "@aws-sdk/client-s3";
 import { committedFiles, filesystem, localDirectory } from "datatap/filesystem";
 import type { FileFormat, Storage } from "datatap/filesystem";
-import { s3 } from "datatap/filesystem/s3";
-import { parquetReadObjects } from "hyparquet";
 import { existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { types } from "node:util";
@@ -49,8 +41,10 @@ export const filesystemTarget = (options: TargetOptions): FilesystemTarget | und
 
 const REAL_AWS = "aws";
 
-const s3Client = (endpoint: string) =>
-  endpoint === REAL_AWS
+const s3Client = async (endpoint: string) => {
+  const { S3Client } = await import("@aws-sdk/client-s3");
+
+  return endpoint === REAL_AWS
     ? new S3Client({ maxAttempts: 1 })
     : new S3Client({
         endpoint,
@@ -59,14 +53,23 @@ const s3Client = (endpoint: string) =>
         credentials: { accessKeyId: "verify", secretAccessKey: "verify" },
         maxAttempts: 1,
       });
+};
 
-const storageOf = (target: FilesystemTarget): Storage =>
-  target.kind === "local"
-    ? localDirectory(target.directory)
-    : s3({ bucket: target.bucket, client: s3Client(target.endpoint) });
+const storageOf = async (target: FilesystemTarget): Promise<Storage> => {
+  if (target.kind === "local") {
+    return localDirectory(target.directory);
+  }
 
-export const filesystemDestination = (target: FilesystemTarget, format: FileFormat) =>
-  filesystem({ storage: storageOf(target), format });
+  const [{ s3 }, client] = await Promise.all([
+    import("datatap/filesystem/s3"),
+    s3Client(target.endpoint),
+  ]);
+
+  return s3({ bucket: target.bucket, client });
+};
+
+export const filesystemDestination = async (target: FilesystemTarget, format: FileFormat) =>
+  filesystem({ storage: await storageOf(target), format });
 
 export const createBucket = async (options: TargetOptions) => {
   const target = filesystemTarget(options);
@@ -77,7 +80,10 @@ export const createBucket = async (options: TargetOptions) => {
     return;
   }
 
-  const client = s3Client(target.endpoint);
+  const [{ BucketLocationConstraint, CreateBucketCommand }, client] = await Promise.all([
+    import("@aws-sdk/client-s3"),
+    s3Client(target.endpoint),
+  ]);
   const region = await client.config.region();
   const input: CreateBucketCommandInput = { Bucket: target.bucket };
   const constraint = Object.values(BucketLocationConstraint).find((known) => known === region);
@@ -99,9 +105,11 @@ const dataKeys = async (target: FilesystemTarget) => {
       : [];
   }
 
-  const listed = await s3Client(target.endpoint).send(
-    new ListObjectsV2Command({ Bucket: target.bucket }),
-  );
+  const [{ ListObjectsV2Command }, client] = await Promise.all([
+    import("@aws-sdk/client-s3"),
+    s3Client(target.endpoint),
+  ]);
+  const listed = await client.send(new ListObjectsV2Command({ Bucket: target.bucket }));
 
   return (listed.Contents ?? []).flatMap((object) =>
     object.Key === undefined ? [] : [object.Key],
@@ -197,7 +205,7 @@ const idsOf = (rows: ReadonlyArray<StoredRow>) =>
   );
 
 export const snapshotFilesystem = async (target: FilesystemTarget): Promise<Snapshot> => {
-  const storage = storageOf(target);
+  const storage = await storageOf(target);
   const readRows = async (key: string) => {
     const object = await storage.read(key);
 
@@ -206,6 +214,7 @@ export const snapshotFilesystem = async (target: FilesystemTarget): Promise<Snap
     }
 
     if (key.endsWith(".parquet")) {
+      const { parquetReadObjects } = await import("hyparquet");
       const buffer = new ArrayBuffer(object.body.length);
       new Uint8Array(buffer).set(object.body);
       const rows = await parquetReadObjects({ file: buffer, utf8: true });

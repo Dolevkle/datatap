@@ -71,8 +71,8 @@ export DATATAP_VERIFY_PG="datatap-verify-pg-$$"
 export DATATAP_VERIFY_FLOCI="datatap-verify-floci-$$"
 started_pg=0
 started_floci=0
-postgres_url=""
-s3_endpoint=""
+postgres_url="${DATATAP_VERIFY_PG_URL:-}"
+s3_endpoint="${DATATAP_VERIFY_S3_ENDPOINT:-}"
 
 cleanup() {
   if [ "$started_pg" -eq 1 ]; then
