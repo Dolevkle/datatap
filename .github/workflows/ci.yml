@@ -28,10 +28,10 @@ jobs:
       - run: vp run sherif
       - run: vp run verify:formal
 
-  test:
-    name: Test (Node ${{ matrix.node }})
+  test-core:
+    name: Test core & rest (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +42,54 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: true
-      - run: vp test --coverage
+      - run: >-
+          vp test packages/core packages/rest packages/datatap
+          --coverage
+          --coverage.include='packages/core/src/**'
+          --coverage.include='packages/rest/src/**'
+          --coverage.include='packages/datatap/src/**'
+
+  test-destinations:
+    name: Test destinations (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24", "26"]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+      floci:
+        image: floci/floci:2.6.0
+        ports:
+          - 4566:4566
+    env:
+      DATATAP_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+      DATATAP_TEST_S3_ENDPOINT: http://127.0.0.1:4566
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: true
+      - run: >-
+          vp test packages/filesystem packages/duckdb packages/postgres packages/sqlite packages/sql
+          --coverage
+          --coverage.include='packages/filesystem/src/**'
+          --coverage.include='packages/duckdb/src/**'
+          --coverage.include='packages/postgres/src/**'
+          --coverage.include='packages/sqlite/src/**'
+          --coverage.include='packages/sql/src/**'
 
   build:
     name: Build packages (publint, attw)
