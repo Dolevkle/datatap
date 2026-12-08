@@ -92,6 +92,29 @@ const readManifest = (filePath: string): PackageManifest => {
   };
 };
 
+const findMissingExamples = (
+  entries: ReadonlyArray<{ readonly subpath: string; readonly source: string }>,
+  examples: string,
+): ReadonlyArray<string> =>
+  entries.flatMap(({ subpath, source }) => {
+    if (!examples.includes(`from "datatap/${subpath}"`)) {
+      return [`add an examples/*.ts program that imports "datatap/${subpath}"`];
+    }
+
+    const name = subpath.split("/").at(-1) ?? "";
+
+    return [name, `${name}Source`].flatMap((factory) =>
+      new RegExp(`^export (?:const ${factory}\\b|\\{[^}]*\\b${factory}\\b[^}]*\\} from)`, "m").test(
+        source,
+      ) &&
+      !new RegExp(`import \\{[^}]*\\b${factory}\\b[^}]*\\} from "datatap/${subpath}"`).test(
+        examples,
+      )
+        ? [`add an examples/*.ts program that imports ${factory} from "datatap/${subpath}"`]
+        : [],
+    );
+  });
+
 const readTsconfigExtends = (filePath: string): string | undefined => {
   const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
 
@@ -541,21 +564,53 @@ describe("workspace architecture contracts", () => {
     expect(findManifestViolations(umbrella, packages)).toStrictEqual([]);
   });
 
-  it("keeps an example that imports every umbrella subpath", () => {
+  it("keeps an example for every umbrella subpath and every source and destination factory", () => {
     const umbrella = readManifest(path.join(packagesDir, "datatap/package.json"));
     const examplesDir = path.join(repoRoot, "examples");
     const examples = readdirSync(examplesDir)
       .filter((file) => file.endsWith(".ts"))
       .map((file) => readFileSync(path.join(examplesDir, file), "utf8"))
       .join("\n");
-    const missing = umbrella.exports
+    const entries = umbrella.exports
       .map(([subpath]) => subpath.replace(/^\.\/?/, ""))
       .filter((subpath) => subpath !== "" && subpath !== "package.json")
-      .filter((subpath) => !examples.includes(`from "datatap/${subpath}"`))
-      .map((subpath) => `add an examples/*.ts program that imports "datatap/${subpath}"`);
+      .map((subpath) => {
+        const [pkg = "", file = "index"] = subpath.split("/");
+        return {
+          subpath,
+          source: readFileSync(path.join(packagesDir, pkg, "src", `${file}.ts`), "utf8"),
+        };
+      });
 
-    expect(missing).toStrictEqual([]);
+    expect(findMissingExamples(entries, examples)).toStrictEqual([]);
   });
+
+  it.prop(
+    "names the factory and the subpath when no example imports a package's source factory",
+    [SubpathName],
+    ([name]) => {
+      const entries = [
+        {
+          subpath: name,
+          source: `export { ${name} } from "./${name}.ts";\nexport { ${name}Source } from "./source.ts";\n`,
+        },
+      ];
+      const destinationOnly = `import { ${name} } from "datatap/${name}";\n`;
+
+      expect(findMissingExamples(entries, "")).toStrictEqual([
+        `add an examples/*.ts program that imports "datatap/${name}"`,
+      ]);
+      expect(findMissingExamples(entries, destinationOnly)).toStrictEqual([
+        `add an examples/*.ts program that imports ${name}Source from "datatap/${name}"`,
+      ]);
+      expect(
+        findMissingExamples(
+          entries,
+          `${destinationOnly}import { ${name}Source } from "datatap/${name}";\n`,
+        ),
+      ).toStrictEqual([]);
+    },
+  );
 
   it.prop(
     "detects missing umbrella exports even when a package uses conditional object exports",
@@ -613,16 +668,20 @@ describe("workspace architecture contracts", () => {
   );
 
   describe("public declaration surface", () => {
-    const publicEntries: ReadonlyArray<{ readonly pkg: string; readonly entry: string }> = [
-      { pkg: "core", entry: "src/index.d.ts" },
-      { pkg: "rest", entry: "src/index.d.ts" },
-      { pkg: "sqlite", entry: "src/index.d.ts" },
-      { pkg: "postgres", entry: "src/index.d.ts" },
-      { pkg: "duckdb", entry: "src/index.d.ts" },
-      { pkg: "clickhouse", entry: "src/index.d.ts" },
-      { pkg: "filesystem", entry: "src/index.d.ts" },
-      { pkg: "filesystem", entry: "src/s3.d.ts" },
-    ];
+    const publicEntries = readdirSync(packagesDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name !== "datatap")
+      .map((entry) => ({
+        pkg: entry.name,
+        manifest: readManifest(path.join(packagesDir, entry.name, "package.json")),
+      }))
+      .filter(({ manifest }) => !internalOnlyPackages.has(manifest.name ?? ""))
+      .flatMap(({ pkg, manifest }) =>
+        manifest.exports.flatMap(([subpath, target]) =>
+          subpath !== "./internal" && typeof target === "string" && target.endsWith(".ts")
+            ? [{ pkg, entry: target.replace(/^\.\//, "").replace(/\.ts$/, ".d.ts") }]
+            : [],
+        ),
+      );
     let outRoot = "";
 
     beforeAll(() => {

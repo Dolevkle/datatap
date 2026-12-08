@@ -1,41 +1,27 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { defineConfig } from "vite-plus";
 import type { UserConfig } from "vite-plus";
-import clickhouse from "./packages/clickhouse/vite.config.ts";
-import core from "./packages/core/vite.config.ts";
-import datatap from "./packages/datatap/vite.config.ts";
-import duckdb from "./packages/duckdb/vite.config.ts";
-import filesystem from "./packages/filesystem/vite.config.ts";
-import postgres from "./packages/postgres/vite.config.ts";
-import rest from "./packages/rest/vite.config.ts";
-import sql from "./packages/sql/vite.config.ts";
-import sqlite from "./packages/sqlite/vite.config.ts";
 import rootConfig from "./vite.config.ts";
-
-const packageConfigs = {
-  clickhouse,
-  core,
-  datatap,
-  duckdb,
-  filesystem,
-  postgres,
-  rest,
-  sql,
-  sqlite,
-} satisfies Record<string, UserConfig>;
 
 const packagesDir = path.join(import.meta.dirname, "packages");
 
-const unlistedPackages = readdirSync(packagesDir, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && !(entry.name in packageConfigs))
-  .map((entry) => entry.name);
-
-if (unlistedPackages.length > 0) {
-  throw new Error(
-    `Add packages/${unlistedPackages.join(", packages/")} to packageConfigs in vitest.stryker.config.ts, or Stryker will not run its tests.`,
-  );
-}
+const packageConfigs = await Promise.all(
+  readdirSync(packagesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map(async (entry) => {
+      const loaded: unknown = await import(
+        pathToFileURL(path.join(packagesDir, entry.name, "vite.config.ts")).href
+      );
+      const exported: unknown =
+        typeof loaded === "object" && loaded !== null && "default" in loaded
+          ? loaded.default
+          : undefined;
+      const config: UserConfig = typeof exported === "object" && exported !== null ? exported : {};
+      return [entry.name, config] as const;
+    }),
+);
 
 const workspaceSources = [
   {
@@ -60,7 +46,7 @@ const testsInPackage = (name: string) =>
     .filter((test) => test.startsWith(`packages/${name}/`))
     .map((test) => test.slice(`packages/${name}/`.length));
 
-const projects = Object.entries(packageConfigs)
+const projects = packageConfigs
   .filter(([name]) => selectedProjects.length === 0 || selectedProjects.includes(name))
   .filter(([name]) => selectedTests.length === 0 || testsInPackage(name).length > 0)
   .map(([name, { pack: _pack, ...packageConfig }]): UserConfig => {

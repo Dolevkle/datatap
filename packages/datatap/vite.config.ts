@@ -2,16 +2,7 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   pack: {
-    entry: [
-      "src/index.ts",
-      "src/rest.ts",
-      "src/sqlite.ts",
-      "src/postgres.ts",
-      "src/clickhouse.ts",
-      "src/duckdb.ts",
-      "src/filesystem.ts",
-      "src/filesystem/s3.ts",
-    ],
+    entry: ["src/**/*.ts", "!src/**/*.test.ts"],
     format: ["esm"],
     platform: "node",
     dts: {
