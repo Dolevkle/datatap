@@ -1,0 +1,6 @@
+{
+  "shard": "fs",
+  "verifyTargets": ["filesystem", "filesystem-parquet"],
+  "verifyServiceTargets": ["s3"],
+  "formalPaths": [".agents/skills/filesystem-commit-protocol/"]
+}

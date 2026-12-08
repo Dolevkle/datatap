@@ -1,0 +1,5 @@
+{
+  "shard": "core",
+  "runsEveryVerifyTarget": true,
+  "formalPaths": [".agents/skills/rest-token-cache-protocol/"]
+}

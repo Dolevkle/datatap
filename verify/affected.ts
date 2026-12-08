@@ -2,11 +2,16 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { isObject, isString, read } from "./read.ts";
+import { isBoolean, isObject, isString, read } from "./read.ts";
 
 interface VerifyTarget {
   readonly target: string;
   readonly args: string;
+}
+
+interface VerifyService {
+  readonly target: string;
+  readonly run: boolean;
 }
 
 export interface SelectionPlan {
@@ -18,20 +23,19 @@ export interface SelectionPlan {
   readonly build: boolean;
   readonly formal: boolean;
   readonly verifyTargets: ReadonlyArray<VerifyTarget>;
-  readonly verifyPostgres: boolean;
-  readonly verifyS3: boolean;
-  readonly verifyClickhouse: boolean;
+  readonly verifyServices: ReadonlyArray<VerifyService>;
 }
 
-const CORE_SHARD: ReadonlyArray<string> = ["core", "rest", "datatap"];
-const SQL_SHARD: ReadonlyArray<string> = ["clickhouse", "duckdb", "postgres", "sqlite", "sql"];
-const FS_SHARD: ReadonlyArray<string> = ["filesystem"];
-const ALL_VERIFY_NON_DOCKER: ReadonlyArray<VerifyTarget> = [
-  { target: "sqlite", args: "--destination sqlite" },
-  { target: "duckdb", args: "--destination duckdb" },
-  { target: "filesystem", args: "--destination filesystem" },
-  { target: "filesystem-parquet", args: "--destination filesystem-parquet" },
-];
+interface PackageCi {
+  readonly dir: string;
+  readonly shard: string;
+  readonly runsEveryVerifyTarget: boolean;
+  readonly formalPaths: ReadonlyArray<string> | undefined;
+  readonly verifyTargets: ReadonlyArray<string>;
+  readonly verifyServiceTargets: ReadonlyArray<string>;
+}
+
+const SHARDS: ReadonlyArray<string> = ["core", "sql", "fs"];
 const SAFE_NON_CODE_FILES = new Set(["README.md", "LICENSE", "CLAUDE.md", "AGENTS.md"]);
 const SAFE_NON_CODE_PREFIXES: ReadonlyArray<string> = [
   "docs/",
@@ -39,38 +43,54 @@ const SAFE_NON_CODE_PREFIXES: ReadonlyArray<string> = [
   "assets/",
   "examples/",
 ];
-const FORMAL_PREFIXES: ReadonlyArray<string> = [
-  ".agents/skills/clickhouse-commit-protocol/",
-  ".agents/skills/filesystem-commit-protocol/",
-  ".agents/skills/rest-token-cache-protocol/",
-  "verify/formal/",
-];
+const FORMAL_MODELS = "verify/formal/";
+
+const isStrings = (candidate: unknown): candidate is ReadonlyArray<string> =>
+  Array.isArray(candidate) && candidate.every(isString);
+
+const readPackageCi = (packagesDir: string, dir: string): PackageCi => {
+  const ciPath = join(packagesDir, dir, "ci.json");
+  const manifest: unknown = existsSync(ciPath)
+    ? JSON.parse(readFileSync(ciPath, "utf8"))
+    : undefined;
+  const shard = read(isString, manifest, "shard");
+
+  if (shard === undefined || !SHARDS.includes(shard)) {
+    throw new Error(
+      `Add packages/${dir}/ci.json with a "shard" of ${SHARDS.map((name) => `"${name}"`).join(", ")}. Copy packages/sqlite/ci.json for a destination.`,
+    );
+  }
+
+  return {
+    dir,
+    shard,
+    runsEveryVerifyTarget: read(isBoolean, manifest, "runsEveryVerifyTarget") === true,
+    formalPaths: read(isStrings, manifest, "formalPaths"),
+    verifyTargets: read(isStrings, manifest, "verifyTargets") ?? [],
+    verifyServiceTargets: read(isStrings, manifest, "verifyServiceTargets") ?? [],
+  };
+};
 
 const depKeysOf = (manifest: unknown, field: string): ReadonlyArray<string> => {
   const section = read(isObject, manifest, field);
   return section === undefined ? [] : Object.keys(section);
 };
 
-const readWorkspaceGraph = (root: string) => {
+const readWorkspace = (root: string) => {
   const packagesDir = join(root, "packages");
-  const dirToName = new Map<string, string>();
   const nameToDir = new Map<string, string>();
   const depsByDir = new Map<string, ReadonlyArray<string>>();
 
   for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
     const pkgPath = join(packagesDir, entry.name, "package.json");
-    if (!existsSync(pkgPath)) {
-      continue;
-    }
-    const parsed: unknown = JSON.parse(readFileSync(pkgPath, "utf8"));
+    const parsed: unknown =
+      entry.isDirectory() && existsSync(pkgPath)
+        ? JSON.parse(readFileSync(pkgPath, "utf8"))
+        : undefined;
     const pkgName = read(isString, parsed, "name");
     if (pkgName === undefined) {
       continue;
     }
-    dirToName.set(entry.name, pkgName);
     nameToDir.set(pkgName, entry.name);
     depsByDir.set(entry.name, [
       ...depKeysOf(parsed, "dependencies"),
@@ -81,7 +101,7 @@ const readWorkspaceGraph = (root: string) => {
   }
 
   const reverseDeps = new Map<string, Set<string>>(
-    [...dirToName.keys()].map((dir) => [dir, new Set<string>()]),
+    [...depsByDir.keys()].map((dir) => [dir, new Set<string>()]),
   );
   for (const [dir, deps] of depsByDir) {
     for (const depName of deps) {
@@ -92,15 +112,9 @@ const readWorkspaceGraph = (root: string) => {
     }
   }
 
-  const allAssigned = new Set([...CORE_SHARD, ...SQL_SHARD, ...FS_SHARD]);
-  const unlisted = [...dirToName.keys()].filter((dir) => !allAssigned.has(dir));
-  if (unlisted.length > 0) {
-    throw new Error(
-      `Add packages/${unlisted.join(", packages/")} to CORE_SHARD, SQL_SHARD, or FS_SHARD in verify/affected.ts.`,
-    );
-  }
+  const packages = [...depsByDir.keys()].sort().map((dir) => readPackageCi(packagesDir, dir));
 
-  return { reverseDeps };
+  return { reverseDeps, packages };
 };
 
 const transitiveClosure = (
@@ -127,8 +141,37 @@ const transitiveClosure = (
 const isSafeNonCode = (file: string): boolean =>
   SAFE_NON_CODE_FILES.has(file) || SAFE_NON_CODE_PREFIXES.some((prefix) => file.startsWith(prefix));
 
-const isFormalPath = (file: string): boolean =>
-  FORMAL_PREFIXES.some((prefix) => file.startsWith(prefix));
+const planFor = (
+  packages: ReadonlyArray<PackageCi>,
+  nodeMatrix: ReadonlyArray<string>,
+  runs: {
+    readonly full: boolean;
+    readonly tests: (pkg: PackageCi) => boolean;
+    readonly verify: (pkg: PackageCi) => boolean;
+    readonly build: boolean;
+    readonly formal: boolean;
+  },
+): SelectionPlan => {
+  const shard = (name: string) =>
+    packages.flatMap((pkg) => (pkg.shard === name && runs.tests(pkg) ? [pkg.dir] : []));
+
+  return {
+    full: runs.full,
+    nodeMatrix,
+    corePackages: shard("core"),
+    sqlPackages: shard("sql"),
+    fsPackages: shard("fs"),
+    build: runs.build,
+    formal: runs.formal,
+    verifyTargets: packages
+      .filter(runs.verify)
+      .flatMap((pkg) => pkg.verifyTargets)
+      .map((target) => ({ target, args: `--destination ${target}` })),
+    verifyServices: packages.flatMap((pkg) =>
+      pkg.verifyServiceTargets.map((target) => ({ target, run: runs.verify(pkg) })),
+    ),
+  };
+};
 
 export const planSelection = ({
   event,
@@ -139,25 +182,20 @@ export const planSelection = ({
   readonly changedFiles: ReadonlyArray<string> | null;
   readonly root: string;
 }): SelectionPlan => {
-  const { reverseDeps } = readWorkspaceGraph(root);
-  const full: SelectionPlan = {
+  const { reverseDeps, packages } = readWorkspace(root);
+  const full = planFor(packages, event === "pull_request" ? ["26"] : ["22", "24", "26"], {
     full: true,
-    nodeMatrix: event === "pull_request" ? ["26"] : ["22", "24", "26"],
-    corePackages: CORE_SHARD,
-    sqlPackages: SQL_SHARD,
-    fsPackages: FS_SHARD,
+    tests: () => true,
+    verify: () => true,
     build: true,
     formal: true,
-    verifyTargets: ALL_VERIFY_NON_DOCKER,
-    verifyPostgres: true,
-    verifyS3: true,
-    verifyClickhouse: true,
-  };
+  });
 
   if (event !== "pull_request" || changedFiles === null || changedFiles.length === 0) {
     return full;
   }
 
+  const formalPaths = [FORMAL_MODELS, ...packages.flatMap((pkg) => pkg.formalPaths ?? [])];
   const directPackages = new Set<string>();
   let formalDirect = false;
 
@@ -170,7 +208,7 @@ export const planSelection = ({
       }
       return full;
     }
-    if (isFormalPath(file)) {
+    if (formalPaths.some((prefix) => file.startsWith(prefix))) {
       formalDirect = true;
       continue;
     }
@@ -181,41 +219,17 @@ export const planSelection = ({
   }
 
   const affected = transitiveClosure(directPackages, reverseDeps);
-  const corePackages = CORE_SHARD.filter((pkg) => affected.has(pkg));
-  const sqlPackages = SQL_SHARD.filter((pkg) => affected.has(pkg));
-  const fsPackages = FS_SHARD.filter((pkg) => affected.has(pkg));
-  const verifyAllDests = affected.has("core") || affected.has("rest") || affected.has("datatap");
+  const isAffected = (pkg: PackageCi) => affected.has(pkg.dir);
+  const everyVerifyTarget = packages.some((pkg) => pkg.runsEveryVerifyTarget && isAffected(pkg));
 
-  const verifyTargets = ALL_VERIFY_NON_DOCKER.filter(({ target }) => {
-    if (verifyAllDests) {
-      return true;
-    }
-    if (target === "sqlite") {
-      return affected.has("sqlite");
-    }
-    if (target === "duckdb") {
-      return affected.has("duckdb");
-    }
-    return affected.has("filesystem");
-  });
-
-  return {
+  return planFor(packages, ["26"], {
     full: false,
-    nodeMatrix: ["26"],
-    corePackages,
-    sqlPackages,
-    fsPackages,
+    tests: isAffected,
+    verify: (pkg) => everyVerifyTarget || isAffected(pkg),
     build: affected.size > 0,
     formal:
-      formalDirect ||
-      affected.has("clickhouse") ||
-      affected.has("filesystem") ||
-      affected.has("rest"),
-    verifyTargets,
-    verifyPostgres: verifyAllDests || affected.has("postgres"),
-    verifyS3: verifyAllDests || affected.has("filesystem"),
-    verifyClickhouse: verifyAllDests || affected.has("clickhouse"),
-  };
+      formalDirect || packages.some((pkg) => pkg.formalPaths !== undefined && isAffected(pkg)),
+  });
 };
 
 const testArgsFor = (packages: ReadonlyArray<string>): string => {
@@ -277,9 +291,9 @@ const main = () => {
     run_build: String(plan.build),
     run_formal: String(plan.formal),
     verify_targets: JSON.stringify(plan.verifyTargets),
-    run_verify_postgres: String(plan.verifyPostgres),
-    run_verify_s3: String(plan.verifyS3),
-    run_verify_clickhouse: String(plan.verifyClickhouse),
+    ...Object.fromEntries(
+      plan.verifyServices.map(({ target, run }) => [`run_verify_${target}`, String(run)]),
+    ),
   };
 
   const githubOutput = process.env["GITHUB_OUTPUT"];

@@ -17,7 +17,7 @@ Open-source TypeScript library for pulling data from any source (APIs, databases
 - `testing`: private `@datatap/testing` package with shared conformance tests for destinations (`describeDestinationContract`) and SQL sources (`describeSourceContract`).
 - `verify`: private harness for end-to-end verification (`node verify/pipeline.ts serve|run|dump|check`, plus `hold-moves` for ClickHouse), formal model checkers (`verify/formal/`: filesystem commit, ClickHouse commit, REST token cache), and journey/mutation scripts (`verify/scripts/`, `verify/mutations/`). Keep updated with public API changes.
 - `docs/architecture.md`: concepts, run lifecycle, design decisions, and roadmap. Read before changing the engine; update when a decision changes.
-- Package `exports` point at `src` in workspace dev; `vp pack` writes `dist` exports into `publishConfig`, so publish with pnpm. New packages copy `packages/core` as a template.
+- Package `exports` point at `src` in workspace dev; `vp pack` writes `dist` exports into `publishConfig`, so publish with pnpm. New packages copy `packages/core` as a template. Each package has a `ci.json` that declares its CI test shard, its verify targets, and the paths that trigger the formal model checks; `verify/affected.ts` reads it and fails when it is missing.
 
 ## Commands
 

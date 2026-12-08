@@ -1,0 +1,5 @@
+{
+  "shard": "sql",
+  "verifyServiceTargets": ["clickhouse"],
+  "formalPaths": [".agents/skills/clickhouse-commit-protocol/"]
+}

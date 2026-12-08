@@ -55,10 +55,22 @@ const allPlannedPackages = (plan: ReturnType<typeof planSelection>) =>
 const allPlannedVerifyTargets = (plan: ReturnType<typeof planSelection>) =>
   new Set([
     ...plan.verifyTargets.map((entry) => entry.target),
-    ...(plan.verifyPostgres ? ["postgres"] : []),
-    ...(plan.verifyS3 ? ["s3"] : []),
-    ...(plan.verifyClickhouse ? ["clickhouse"] : []),
+    ...plan.verifyServices.filter((service) => service.run).map((service) => service.target),
   ]);
+
+const workspaceWith = (root: string, ci: string | undefined) => {
+  const dir = join(root, "packages/extra");
+
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@datatap/extra" }));
+
+  if (ci !== undefined) {
+    writeFileSync(join(dir, "ci.json"), ci);
+  }
+};
+
+const Shard = Schema.Literals(["core", "sql", "fs"]);
+const TargetName = Schema.String.check(Schema.isPattern(/^[a-z]{2,10}$/));
 
 describe("affected selection planner", () => {
   it.prop(
@@ -71,9 +83,11 @@ describe("affected selection planner", () => {
       expect(plan.nodeMatrix).toStrictEqual(["22", "24", "26"]);
       expect(plan.build).toBe(true);
       expect(plan.formal).toBe(true);
-      expect(plan.verifyPostgres).toBe(true);
-      expect(plan.verifyS3).toBe(true);
-      expect(plan.verifyClickhouse).toBe(true);
+      expect(plan.verifyServices).toStrictEqual([
+        { target: "clickhouse", run: true },
+        { target: "s3", run: true },
+        { target: "postgres", run: true },
+      ]);
       expect(plan.verifyTargets).toHaveLength(4);
       expect(allPlannedPackages(plan).size).toBe(9);
     },
@@ -200,6 +214,56 @@ describe("affected selection planner", () => {
       expect(allPlannedVerifyTargets(plan).size).toBe(0);
       expect(plan.build).toBe(false);
       expect(plan.formal).toBe(false);
+    },
+  );
+});
+
+describe("a package's ci.json", () => {
+  it.prop(
+    "puts a new package in its shard and plans its verify targets with no edit to the planner",
+    [Shard, TargetName, TargetName],
+    ([shard, target, service]) => {
+      const root = mkdtempSync(join(tmpdir(), "datatap-ci-json-"));
+
+      try {
+        workspaceWith(
+          root,
+          JSON.stringify({ shard, verifyTargets: [target], verifyServiceTargets: [service] }),
+        );
+        const plan = planSelection({
+          event: "pull_request",
+          changedFiles: ["packages/extra/src/index.ts"],
+          root,
+        });
+
+        expect({
+          core: plan.corePackages,
+          sql: plan.sqlPackages,
+          fs: plan.fsPackages,
+        }).toStrictEqual({ core: [], sql: [], fs: [], [shard]: ["extra"] });
+        expect(plan.verifyTargets).toStrictEqual([{ target, args: `--destination ${target}` }]);
+        expect(plan.verifyServices).toStrictEqual([{ target: service, run: true }]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.prop(
+    "is required, and a package without a known shard fails with the file to add",
+    [Schema.Literals(["", "{}", '{ "shard": "unknown" }'])],
+    ([ci]) => {
+      const root = mkdtempSync(join(tmpdir(), "datatap-ci-json-"));
+
+      try {
+        workspaceWith(root, ci === "" ? undefined : ci);
+
+        expect(() => planSelection({ event: "push", changedFiles: null, root })).toThrow(
+          'Add packages/extra/ci.json with a "shard" of "core", "sql", "fs".',
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     },
   );
 });
