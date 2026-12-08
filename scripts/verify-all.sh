@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
 
-ALL_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet postgres s3"
+ALL_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet postgres clickhouse s3"
 NO_DOCKER_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet"
 
 usage() {
-  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|s3]... [--no-docker] [--runtime node|bun|deno]" >&2
+  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|s3]... [--no-docker] [--runtime node|bun|deno]" >&2
   exit 2
 }
 
@@ -21,7 +21,7 @@ while [ $# -gt 0 ]; do
     --destination)
       [ $# -ge 2 ] || usage
       case "$2" in
-        sqlite|duckdb|filesystem|filesystem-parquet|postgres|s3)
+        sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|s3)
           destinations="$destinations $2"
           ;;
         *)
@@ -67,7 +67,7 @@ if [ -z "$destinations" ]; then
 elif [ "$no_docker" -eq 1 ]; then
   for dest in $destinations; do
     case "$dest" in
-      postgres|s3)
+      postgres|clickhouse|s3)
         echo "verify-all: --no-docker cannot be combined with --destination $dest" >&2
         exit 2
         ;;
@@ -83,14 +83,20 @@ mkdir -p "$evidence_root"
 
 export DATATAP_VERIFY_PG="datatap-verify-pg-$$"
 export DATATAP_VERIFY_FLOCI="datatap-verify-floci-$$"
+export DATATAP_VERIFY_CH="datatap-verify-ch-$$"
 started_pg=0
+started_ch=0
 started_floci=0
 postgres_url="${DATATAP_VERIFY_PG_URL:-}"
+clickhouse_url="${DATATAP_VERIFY_CH_URL:-}"
 s3_endpoint="${DATATAP_VERIFY_S3_ENDPOINT:-}"
 
 cleanup() {
   if [ "$started_pg" -eq 1 ]; then
     "$scripts_dir/postgres.sh" down >/dev/null 2>&1 || true
+  fi
+  if [ "$started_ch" -eq 1 ]; then
+    "$scripts_dir/clickhouse.sh" down >/dev/null 2>&1 || true
   fi
   if [ "$started_floci" -eq 1 ]; then
     "$scripts_dir/floci.sh" down >/dev/null 2>&1 || true
@@ -130,6 +136,13 @@ run_destination() {
       ;;
     postgres)
       journeys --postgres "$postgres_url" --evidence "$dest_evidence"
+      ;;
+    clickhouse)
+      if [ -z "$clickhouse_url" ]; then
+        started_ch=1
+        clickhouse_url="$("$scripts_dir/clickhouse.sh" up)"
+      fi
+      journeys --clickhouse "$clickhouse_url" --evidence "$dest_evidence"
       ;;
     s3)
       if [ -z "$s3_endpoint" ]; then

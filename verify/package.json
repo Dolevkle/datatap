@@ -2,11 +2,12 @@
   "name": "@datatap/verify",
   "version": "0.0.0",
   "private": true,
-  "description": "Harness behind the verify agent skill: real datatap runs against a local fixture API and real SQLite, Postgres and DuckDB databases, local directories and S3.",
+  "description": "Harness behind the verify agent skill: real datatap runs against a local fixture API and real SQLite, Postgres, DuckDB and ClickHouse databases, local directories and S3.",
   "license": "MIT",
   "type": "module",
   "dependencies": {
     "@aws-sdk/client-s3": "catalog:",
+    "@clickhouse/client": "catalog:",
     "@duckdb/node-api": "catalog:",
     "datatap": "workspace:*",
     "hyparquet": "catalog:",

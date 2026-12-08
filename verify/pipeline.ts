@@ -55,8 +55,17 @@ const destination = async (): Promise<Destination> => {
     return duckdb({ path: options.duckdb });
   }
 
+  if (options.clickhouse !== undefined) {
+    const { clickhouseDestination, clickhouseTarget } = await import("./clickhouse/target.ts");
+    const target = clickhouseTarget(options);
+
+    if (target !== undefined) {
+      return clickhouseDestination(target);
+    }
+  }
+
   console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
   );
   return process.exit(2);
 };
@@ -306,8 +315,20 @@ const snapshot = async () => {
     return { destination: "duckdb" as const, snapshot: await snapshotDuckdb(options.duckdb) };
   }
 
+  if (options.clickhouse !== undefined) {
+    const [{ clickhouseTarget }, { snapshotClickhouse }] = await Promise.all([
+      import("./clickhouse/target.ts"),
+      import("./clickhouse/snapshot.ts"),
+    ]);
+    const target = clickhouseTarget(options);
+
+    if (target !== undefined) {
+      return { destination: "clickhouse" as const, snapshot: await snapshotClickhouse(target) };
+    }
+  }
+
   console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
   );
   return process.exit(2);
 };
@@ -321,7 +342,7 @@ const check = async (step: string | undefined) => {
 
   if (step === undefined || evidence === undefined) {
     console.error(
-      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 URL --bucket NAME)",
+      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE | --clickhouse URL [--database NAME] | --filesystem DIR | --s3 URL --bucket NAME)",
     );
     process.exit(2);
   }
@@ -348,8 +369,17 @@ const check = async (step: string | undefined) => {
     previousRows: (previous, table) => {
       const path = join(evidence, `${previous.replace("/", "-")}.dump.json`);
       const stored: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+      const rows = read(isNumber, stored, "tables", table, "rows");
 
-      return read(isNumber, stored, "tables", table, "rows");
+      return rows === undefined
+        ? undefined
+        : rows + (read(isNumber, stored, "tables", table, "pendingRows") ?? 0);
+    },
+    previousProgressLoadId: (previous, table) => {
+      const path = join(evidence, `${previous.replace("/", "-")}.dump.json`);
+      const stored: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
+
+      return read(isString, stored, "state", table, "progress", "loadId");
     },
     log: (name) => {
       const path = join(evidence, `${name}.log`);
@@ -415,13 +445,21 @@ if (command === "serve") {
   await holdCommits(options);
 } else if (command === "runtime") {
   console.log(navigator.userAgent);
+} else if (command === "hold-moves") {
+  const { holdMoves } = await import("./clickhouse/hold-moves.ts");
+
+  await holdMoves(options);
+} else if (command === "create-database") {
+  const { createDatabase } = await import("./clickhouse/target.ts");
+
+  await createDatabase(options);
 } else if (command === "create-bucket") {
   const { createBucket } = await import("./filesystem.ts");
 
   await createBucket(options);
 } else {
   console.error(
-    "Usage: node verify/pipeline.ts serve|run|seed-source|dump|check|wait-blocked|drop-idle|hold-commits|create-bucket|runtime [options]",
+    "Usage: node verify/pipeline.ts serve|run|seed-source|dump|check|wait-blocked|drop-idle|hold-commits|hold-moves|create-database|create-bucket|runtime [options]",
   );
   process.exitCode = 2;
 }

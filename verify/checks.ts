@@ -1,4 +1,5 @@
 import { Checker } from "./checker.ts";
+import { clickhouseInvariants, clickhouseSteps } from "./clickhouse/checks.ts";
 import type { Evidence } from "./checker.ts";
 import { FIRST_CURSOR, START, TOUCHED_CURSOR } from "./cursors.ts";
 import { dependentSteps } from "./dependent.checks.ts";
@@ -397,10 +398,15 @@ const STEPS = new Map<string, Step>([
 ]);
 
 const FILESYSTEM_STEPS = new Map<string, Step>(filesystemSteps);
+const CLICKHOUSE_STEPS = new Map<string, Step>(clickhouseSteps);
 
 export const checkStep = (step: string, evidence: Evidence) => {
   const filesystem = evidence.destination === "filesystem";
-  const definition = (filesystem ? FILESYSTEM_STEPS.get(step) : undefined) ?? STEPS.get(step);
+  const clickhouse = evidence.destination === "clickhouse";
+  const definition =
+    (filesystem ? FILESYSTEM_STEPS.get(step) : undefined) ??
+    (clickhouse ? CLICKHOUSE_STEPS.get(step) : undefined) ??
+    STEPS.get(step);
   const journey = step.split("/")[0] ?? step;
   const checker = new Checker(step, {
     ...evidence,
@@ -416,6 +422,10 @@ export const checkStep = (step: string, evidence: Evidence) => {
 
   if (filesystem) {
     checker.equal("no-stray-files", evidence.snapshot.strays, []);
+  }
+
+  if (clickhouse) {
+    clickhouseInvariants(step, checker);
   }
 
   return { results: checker.results, notes: checker.notes };
