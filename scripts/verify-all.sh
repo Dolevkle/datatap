@@ -5,12 +5,13 @@ ALL_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet postgres s3"
 NO_DOCKER_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet"
 
 usage() {
-  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|s3]... [--no-docker]" >&2
+  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|s3]... [--no-docker] [--runtime node|bun|deno]" >&2
   exit 2
 }
 
 destinations=""
 no_docker=0
+runtime="node"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -33,6 +34,19 @@ while [ $# -gt 0 ]; do
     --no-docker)
       no_docker=1
       shift
+      ;;
+    --runtime)
+      [ $# -ge 2 ] || usage
+      case "$2" in
+        node|bun|deno)
+          runtime="$2"
+          ;;
+        *)
+          echo "verify-all: unknown runtime '$2'" >&2
+          usage
+          ;;
+      esac
+      shift 2
       ;;
     -h|--help)
       usage
@@ -90,9 +104,9 @@ failed=""
 
 journeys() {
   if [ -n "$postgres_url" ]; then
-    "$scripts_dir/journeys.sh" --source-postgres "$postgres_url" "$@"
+    "$scripts_dir/journeys.sh" --runtime "$runtime" --source-postgres "$postgres_url" "$@"
   else
-    "$scripts_dir/journeys.sh" "$@"
+    "$scripts_dir/journeys.sh" --runtime "$runtime" "$@"
   fi
 }
 
