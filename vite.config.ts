@@ -424,7 +424,7 @@ export default defineConfig({
       },
       "verify:formal": {
         command:
-          "node verify/formal/filesystem-commit.mjs --verify-variants && node verify/formal/rest-token-cache.mjs --verify-variants",
+          "node verify/formal/filesystem-commit.mjs --verify-variants && node verify/formal/clickhouse-commit.mjs --verify-variants && node verify/formal/rest-token-cache.mjs --verify-variants",
         cache: false,
       },
     },
