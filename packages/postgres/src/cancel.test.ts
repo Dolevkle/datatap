@@ -90,16 +90,18 @@ describe("cancelling a run while Postgres commits", () => {
     const unlock = await delayCommitsUntilUnlocked(schema);
     const cancel = new AbortController();
     const committing = Promise.withResolvers<void>();
-    const run = datatap({ destination: announcingCommit(destination, committing.resolve) }).run(
-      [events, later],
-      { signal: cancel.signal },
+    const run = outcomeOf(
+      datatap({ destination: announcingCommit(destination, committing.resolve) }).run(
+        [events, later],
+        { signal: cancel.signal },
+      ),
     );
 
     await committing.promise;
     cancel.abort();
     await unlock();
 
-    const outcome = await outcomeOf(run);
+    const outcome = await run;
     const stored = await pool.query<{ readonly id: string }>(
       `SELECT id::text AS id FROM "${schema}".events ORDER BY id`,
     );
