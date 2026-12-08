@@ -17,6 +17,7 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 describeSourceContract({
   name: "duckdb",
   types: ["int64", "double", "text", "timestamp", "bool"],
+  runs: { full: 15, incremental: 15, resume: 15, keys: 20, types: 15 },
   create: async () => {
     const instance = await DuckDBInstance.create(":memory:", { threads: "1" });
     const connection = await instance.connect();
