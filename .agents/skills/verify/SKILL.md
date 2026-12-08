@@ -1,11 +1,11 @@
 ---
 name: verify
-description: Drive datatap the way an app developer does and prove behavior with real runs. Runs real REST-to-SQLite, REST-to-Postgres, REST-to-DuckDB or REST-to-files (local directory or S3 on Floci) loads against a local fixture API, and real SQLite, Postgres or DuckDB source tables (`sqliteSource`, `postgresSource`, `duckdbSource`) into any of those destinations with incremental sync and `--deadline` resume. Can SIGKILL a run mid-resource, inject a 503 or overlap two runs, and checks the stored rows, cursors and state itself (one PASS or FAIL line per check, non-zero exit on any FAIL). Use to prove a change to the engine, a destination, datatap/rest or a SQL source works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
+description: Drive datatap the way an app developer does and prove behavior with real runs. Runs real REST-to-SQLite, REST-to-Postgres, REST-to-DuckDB, REST-to-ClickHouse or REST-to-files (local directory or S3 on Floci) loads against a local fixture API, and real SQLite, Postgres or DuckDB source tables (`sqliteSource`, `postgresSource`, `duckdbSource`) into any of those destinations with incremental sync and `--deadline` resume. Can SIGKILL a run mid-resource, inject a 503 or overlap two runs, and checks the stored rows, cursors and state itself (one PASS or FAIL line per check, non-zero exit on any FAIL). Use to prove a change to the engine, a destination, datatap/rest or a SQL source works outside unit tests, to reproduce a data-loss, duplicate or cursor bug, or before claiming a run-lifecycle fix is done.
 ---
 
 # Verify datatap
 
-datatap is a library, so its user surface is a program that calls `datatap({ destination }).run(resources)`. This skill drives that program for real: a real HTTP server, a real `datatap/rest` source or a real SQL source database, a real SQLite file, DuckDB file or Postgres 17 database, real process kills. Unit tests (MSW, `memory()`) are not proof of the run lifecycle; this is.
+datatap is a library, so its user surface is a program that calls `datatap({ destination }).run(resources)`. This skill drives that program for real: a real HTTP server, a real `datatap/rest` source or a real SQL source database, a real SQLite file, DuckDB file, Postgres 17 database or ClickHouse server, real process kills. Unit tests (MSW, `memory()`) are not proof of the run lifecycle; this is.
 
 Paths below are relative to the repo root. Run everything from the repo root.
 
@@ -13,7 +13,7 @@ Paths below are relative to the repo root. Run everything from the repo root.
 
 | Piece                                        | What it does                                                                                                                                                                                                                                  |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `seed-source`, `dump`, `check`, `create-bucket`, `wait-blocked`, `drop-idle`, `hold-commits`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
+| `verify/pipeline.ts`                | The harness, type-checked by `vp check` so it tracks the public API. Commands: `serve`, `run`, `seed-source`, `dump`, `check`, `create-bucket`, `create-database`, `wait-blocked`, `drop-idle`, `hold-commits`, `hold-moves`. Run it with plain `node` (Node 26 strips types), not `vpx`, so the PID you kill is the pipeline process itself. |
 | `verify/checks.ts`                  | The expected end state of every journey step, as code (`resume.checks.ts`, `windows.checks.ts`, `dependent.checks.ts` and `search.checks.ts` hold the steps of those journeys). `check <journey>/<step>` runs these against the database and the step's logs.                                                                                                          |
 | `verify/server.ts`, `verify/options.ts` | The fixture server (`serve`) and the shared option table. |
 | `verify/sql-source/`                | The SQL sources: `database.ts` (`seed-source`: creates and changes the source tables with the plain `node:sqlite`, `pg` and `@duckdb/node-api` clients, never datatap, and counts the rows of every source table for the untouched-source checks) and `checks.ts` (the steps of the three `sql-source-*` journeys).                                                                                                          |
@@ -23,6 +23,8 @@ Paths below are relative to the repo root. Run everything from the repo root.
 | `verify/scripts/mutate.sh`    | Proves the journeys catch bugs: applies each patch in `mutations/` to a throwaway copy of the repo, runs `journeys.sh`, and records CAUGHT or MISSED in `matrix.json`.                                                                          |
 | `verify/scripts/postgres.sh`  | Starts, checks and removes a disposable `postgres:17-alpine` container named `datatap-verify-pg` on a random localhost port.                                                                                                                  |
 | `verify/scripts/floci.sh`     | Starts, prints the URL of and removes a disposable `floci/floci:2.6.0` S3 emulator named `datatap-verify-floci` on a random localhost port.                                                                                                   |
+| `verify/scripts/clickhouse.sh` | Starts, checks and removes a disposable `clickhouse/clickhouse-server:25.8-alpine` container named `datatap-verify-ch` on a random localhost port with the password `verify`. `up` is ready only once a real `SELECT` over HTTP answers (`/ping` answers while the image still runs its init scripts). |
+| `verify/clickhouse/` | The ClickHouse destination: `--clickhouse URL [--database NAME]` (`target.ts`, `query.ts`), the snapshot (`snapshot.ts`), the ClickHouse-only steps and the `no-leftover-stages` invariant (`checks.ts`) and `hold-moves` (`hold-moves.ts`). The snapshot reads merge tables with `FINAL`, reads each table's state from the comment of its newest `_datatap_state__<table>__v<n>` marker, and lists `strays`: stage tables (`stage:`), a pending commit (`pending:`), unknown tables (`unknown:`) and rows that no state accounts for (`rows-ahead-of-state:`, `rows-without-state:`). |
 | `verify/filesystem.ts`, `verify/filesystem.checks.ts` | The files destination: `--filesystem DIR` (`localDirectory`) or `--s3 URL --bucket NAME` (`s3()` on Floci, or on real S3 with `--s3 aws`), with `--format jsonl|parquet` (default `jsonl`). The snapshot reads each table's state object (`_datatap/<table>.json`) and decodes each file its manifest lists as JSON Lines or Parquet based on file extension, and lists every data file that no manifest lists (`strays`). |
 
 The harness builds two resources from one `rest()` source:
@@ -41,6 +43,8 @@ With `run --source-sqlite FILE`, `--source-postgres URL [--source-schema NAME]` 
 - `customers`: 5 rows, `write: "replace"`, `primaryKey: "id"`, flat columns (`address_city`, `address_zip`).
 - `orders`: 250 rows by default, `write: "merge"`, `primaryKey: "id"`, `cursor: { field: "updated_at", start: "2026-01-01T00:00:00.000Z" }`, and a `json` `items` column (a text column on SQLite). `updated_at` is `timestamptz` on Postgres and DuckDB and ISO text on SQLite. Both tables read in keyset pages of `--page-size` rows (default 25), so with `--batch-size 50` the engine checkpoints after every second page. `seed-source --touch K` gives orders 1..K a newer `updated_at` and `status: "refunded"`, and `--grow K` inserts K newer orders, as `serve --touch` does for the API (`serve --grow` only grows notes). The harness never opens the source database for writing during `run`, and the `check` of these journeys fails if the source gained a table such as `_datatap_state`.
 
+ClickHouse is driven through one database per journey (`verify_<epoch>_<pid>_<journey>`, made with `create-database`). The marker tables, stage tables and target tables all live in it, so the snapshot and the leftover check see the whole destination. `hold-moves` is an HTTP proxy in front of the server: it withholds the next `ALTER TABLE <stage> MOVE PARTITION` (or `REPLACE PARTITION`) statement of one table and never forwards it, so a run is blocked after its state marker was recorded and before its rows moved. The journey then `SIGKILL`s the run, which leaves a pending commit for the next run to finish.
+
 Files destinations support `write: "merge"` by rewriting overlapping files by primary key and deleting replaced files after committing the new manifest. Every files step also checks `no-stray-files`: no data file outside the manifest.
 
 The run uses `batchSize: 50` (override with `run --batch-size N`). `orders` yields a position after each 25-row page, so the engine commits after every second page, and the crash at page 4 lands after the first checkpoint: 50 rows and a `progress` position that names page 3 are committed. `run --no-checkpoints` drops the positions of `orders`, so its transaction stays open while the source hangs (the lock journeys need that), and `run --deadline <ms>` stops a resource at the first position after the budget. `serve --page-delay-ms N` delays every `/orders` page. A resumed run follows the stored absolute URL, so the rerun's server must listen on the same port (`serve --port`). Client retries are off (`maxRetries: 0`), so an injected failure fails the run at once.
@@ -57,6 +61,14 @@ verify/scripts/postgres.sh up      # prints the connection URL once Postgres acc
 
 `up` waits for `pg_isready` over TCP inside the container. The image's init phase listens only on a Unix socket, so this does not report ready until init has finished. `up` refuses if the container already exists: another agent may be using it. Set `DATATAP_VERIFY_PG=<other-name>` to run a second one side by side. `journeys.sh` gives each journey its own schema (`verify_<epoch>_<pid>_<journey>`), so runs in one container do not interfere either.
 
+ClickHouse needs Docker running:
+
+```sh
+verify/scripts/clickhouse.sh up      # prints the connection URL once a query over HTTP is answered
+```
+
+`up` refuses if the container already exists. Set `DATATAP_VERIFY_CH=<other-name>` to run a second one side by side. The URL carries the password: `http://default:verify@127.0.0.1:<port>`.
+
 ## Doctor
 
 Run this first whenever anything looks off:
@@ -64,6 +76,7 @@ Run this first whenever anything looks off:
 ```sh
 node verify/pipeline.ts nope; echo "exit=$?"     # prints usage and exit=2: imports resolve and Node can run the harness
 verify/scripts/postgres.sh doctor         # container status, image, server version, URL
+verify/scripts/clickhouse.sh doctor       # container status, image, server version, URL
 docker info --format '{{.ServerVersion}}'                # Docker is up (Postgres and S3 on Floci)
 ```
 
@@ -77,6 +90,7 @@ All journeys, one command per destination:
 verify/scripts/journeys.sh --sqlite "$SCRATCH/verify/verify.db"
 verify/scripts/journeys.sh --postgres "$(verify/scripts/postgres.sh url)"
 verify/scripts/journeys.sh --duckdb "$SCRATCH/verify/verify.duckdb"
+verify/scripts/journeys.sh --clickhouse "$(verify/scripts/clickhouse.sh url)"
 verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files"
 verify/scripts/journeys.sh --filesystem "$SCRATCH/verify/files-parquet" --format parquet
 verify/scripts/journeys.sh --s3 "$(verify/scripts/floci.sh up)"
@@ -99,6 +113,10 @@ verify/scripts/journeys.sh --sqlite "$SCRATCH/verify/verify.db" --source-postgre
 
 Options: `--source-postgres URL` (the server the `sql-source-postgres` journey reads, default the `--postgres` URL, then `$DATATAP_VERIFY_PG_URL`; each journey makes its own schema `verify_<epoch>_<pid>_sql_source_postgres_src` and refuses an existing table), `--format jsonl|parquet` (default `jsonl`, forwarded to `run` for `--filesystem` and `--s3`), `--journey NAME` (repeatable; default all), `--evidence DIR` (default `.verify-evidence/journeys-<timestamp>/`). With `--sqlite` or `--duckdb`, each journey gets its own file next to the one you name (`verify-crash.db`, `verify-incremental.db`, ... for SQLite, `verify-crash.duckdb`, ... for DuckDB), and the script refuses a path that already exists.
 
+ClickHouse runs every journey except `cancel-lock` (the destination takes no lock, so a second run has nothing to wait on) and adds `pending-apply` and `pending-final`, which no other destination has. `overlap-locked` and `overlap-concurrent` end in one winning run and one loser that fails with the transient hint that its stage was dropped by another run of the same table. Every ClickHouse step that ends cleanly also checks `no-leftover-stages`: no `_datatap_stage__*` table is left behind. `crash-open-stage` (a kill with an open stage, then two plain runs) is not in the default list because it fails that check on purpose: see [crash recovery](features/crash-recovery.md#gotchas). Run it with `--journey crash-open-stage`.
+
+Options: `--format jsonl|parquet` (default `jsonl`, forwarded to `run` for `--filesystem` and `--s3`), `--journey NAME` (repeatable; default all), `--evidence DIR` (default `.verify-evidence/journeys-<timestamp>/`). With `--sqlite` or `--duckdb`, each journey gets its own file next to the one you name (`verify-crash.db`, `verify-incremental.db`, ... for SQLite, `verify-crash.duckdb`, ... for DuckDB), and the script refuses a path that already exists.
+
 | Journey              | Steps                  | What it drives                                                                                                                         |
 | -------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `crash`              | `kill`, `rerun`        | `kill -9` while orders page 4 hangs, after one checkpoint; then a rerun on the same port that resumes at page 3.                       |
@@ -119,6 +137,9 @@ Options: `--source-postgres URL` (the server the `sql-source-postgres` journey r
 | `dependent-concurrent` | `run`                | `rest({ concurrency: 3 })` against a server that holds notes requests until three are open (`--gate-notes 3`); every note is stored once with its parent id. |
 | `search`             | `seed`, `touch`, `bad-secret`, `cancel-token` | `orders` read through `POST /orders/search` with the cursor and page in the JSON body, behind OAuth2 client credentials: a token revoked mid-run (`--revoke-after 3`) is refetched and the request resent; a changed order; a wrong secret; `SIGTERM` while the token request hangs (`--hang-token`). |
 | `sql-source-sqlite`, `sql-source-duckdb`, `sql-source-postgres` | `load`, `touch`, `repeat`, `resume` | `orders` and `customers` read from a SQLite, DuckDB or Postgres source database into the destination you passed. `load`: 250 orders in pages of 25, batch 50, five checkpoints. `touch`: after `seed-source --touch 3 --grow 2` the run loads exactly the 5 changed orders. `repeat`: nothing changed, 0 loaded. `resume`: a fresh destination and `run --page-size 5 --deadline <ms>` until `loaded`, the deadline starting at 10 ms and growing by 10 ms after every run that loaded nothing, with at least one `partial` run. The source database is made fresh per journey and kept in the evidence folder. `sql-source-postgres` prints `skipped` when no Postgres URL is given. |
+| `pending-apply`      | `kill`, `rerun`        | ClickHouse only. `hold-moves` withholds the first `orders` move, so the run is blocked with its first batch recorded in the state marker (`pending`) and nothing moved; `kill -9`; the rerun's claim applies the pending stage, then resumes at page 3 and loads the other 200. |
+| `pending-final`      | `kill`, `rerun`        | ClickHouse only. `hold-moves --skip 4` lets four moves land and withholds the fifth (the last commit): the cursor is recorded, 200 rows are visible, 50 wait in a stage; `kill -9`; the rerun's claim finishes the move and the run loads nothing new. |
+| `crash-open-stage`   | `kill`, `rerun`, `settle` | ClickHouse only, opt-in. `kill -9` of a `--no-checkpoints` run while its one `orders` stage is open (no commit recorded); a `--no-checkpoints` rerun; a plain run. The first rerun leaves the dead run's stage table behind and the next claim drops it. |
 | `windows`            | `kill`, `rerun`, `incremental`, `backfill-windowed`, `backfill-sequential` | `orders` backfilled in parallel 30-day windows (`--windows --concurrency 4`, 100 ms page delay): `kill -9` mid-backfill keeps committed pages and a composite window position; rerun loads the rest; incremental ignores windows; full-refresh compares windowed vs sequential wall-clock. |
 
 After each step, `journeys.sh` runs `check <journey>/<step>`, which prints one line per check and exits 1 on any FAIL:
@@ -170,12 +191,12 @@ The [feature map](features/README.md) lists every journey and the end state that
 `mutate.sh` reintroduces one known bug at a time and shows which check catches it:
 
 ```sh
-verify/scripts/mutate.sh --out "$SCRATCH/verify-trust" [--postgres URL] [--mutation NAME]...
+verify/scripts/mutate.sh --out "$SCRATCH/verify-trust" [--postgres URL] [--clickhouse URL] [--mutation NAME]...
 ```
 
 `mutations/` keeps only cross-process, real-database, crash, lock, and signal patches that single-process unit tests and Stryker cannot observe (transaction durability, process-level lock contention, lock-wait interruption, connection drops, and filesystem lock cleanup). Single-process logic belongs in Vitest property/unit tests guarded by Stryker (`vp run mutate`).
 
-Pass `--destination filesystem` or `--destination duckdb` (repeatable, with `sqlite` and `postgres`) to run a `filesystem-*` or `duckdb-*` patch against those journeys; by default only SQLite (and Postgres with `--postgres`) run. It copies the repo (without `.git` and with `node_modules` linked) to a temporary directory, runs `journeys.sh` on the unmutated copy first and stops if that fails, then for each `mutations/<name>.patch` applies the patch with `git apply -p1`, runs `journeys.sh` on SQLite (and Postgres with `--postgres`), restores the copy's `packages/` from the repo and checks it matches again. Only `packages/` is restored, so a mutation patch must touch only files under `packages/`. It writes `matrix.json` (mutation, description, `file:line`, CAUGHT or MISSED, the first FAIL line per destination: sqlite, postgres, duckdb, filesystem), `runs/<mutation>.log`, and `baseline.log`, a final unmutated run. Your working tree is never patched. A patch that no longer applies is reported `STALE`: regenerate it against the current source.
+Pass `--destination filesystem`, `--destination duckdb` or `--destination clickhouse` (repeatable, with `sqlite` and `postgres`; `clickhouse` needs `--clickhouse URL`) to run a `filesystem-*`, `duckdb-*` or `clickhouse-*` patch against those journeys; by default only SQLite (and Postgres with `--postgres`) run. It copies the repo (without `.git` and with `node_modules` linked) to a temporary directory, runs `journeys.sh` on the unmutated copy first and stops if that fails, then for each `mutations/<name>.patch` applies the patch with `git apply -p1`, runs `journeys.sh` on SQLite (and Postgres with `--postgres`), restores the copy's `packages/` from the repo and checks it matches again. Only `packages/` is restored, so a mutation patch must touch only files under `packages/`. It writes `matrix.json` (mutation, description, `file:line`, CAUGHT or MISSED, the first FAIL line per destination: sqlite, postgres, duckdb, clickhouse, filesystem), `runs/<mutation>.log`, and `baseline.log`, a final unmutated run. Your working tree is never patched. A patch that no longer applies is reported `STALE`: regenerate it against the current source.
 
 When you change a check, rerun `mutate.sh`. When you fix a cross-process, crash, lock, or real-database bug that unit tests cannot observe and the journeys did not catch, add a journey step that fails without the fix, and add the bug as a patch in `mutations/`.
 
@@ -191,6 +212,7 @@ A proof is the command, the run output, the database after it, and the check lin
 
 ```sh
 verify/scripts/postgres.sh down     # removes only the datatap-verify-pg container (or $DATATAP_VERIFY_PG)
+verify/scripts/clickhouse.sh down   # removes only the datatap-verify-ch container (or $DATATAP_VERIFY_CH)
 verify/scripts/floci.sh down        # removes only the datatap-verify-floci container (or $DATATAP_VERIFY_FLOCI)
 rm -rf "$SCRATCH"/verify
 ```
