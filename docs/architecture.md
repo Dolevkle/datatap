@@ -8,7 +8,7 @@ datatap is a TypeScript library that moves data from sources (APIs, databases, f
 2. **Correct incremental sync.** A run either commits its data and its sync state together, or commits neither.
 3. **Automatic schemas.** Tables and columns are inferred from the data and evolve without breaking existing rows.
 4. **Library, not platform.** It runs in your process and stores its state in your database. There is no service to deploy.
-5. **Runs anywhere.** `@datatap/core` has no Node.js imports. Runtime-specific code lives in destination and source packages. Users install one package, `datatap`, and import `datatap`, `datatap/rest`, `datatap/sqlite`, `datatap/postgres`, `datatap/duckdb`, `datatap/filesystem` or `datatap/filesystem/s3`.
+5. **Runs anywhere.** `@datatap/core` has no Node.js imports. Runtime-specific code lives in destination and source packages. Users install one package, `datatap`, and import `datatap`, `datatap/rest`, `datatap/sqlite`, `datatap/postgres`, `datatap/duckdb`, `datatap/filesystem` or `datatap/filesystem/s3`. CI checks this on every change to a package: `vp run verify:packed` installs the packed tarballs into a new app and runs a REST load on Node, Bun and Cloudflare Workers with Node built-ins turned off, and `vp run verify:all -- --runtime bun` runs the journeys of every destination on Bun.
 6. **Easy to extend.** Connectors are plain async generators, and destinations implement a small Promise interface. Neither needs Effect, so humans and AI agents can write them. datatap's own sources and destinations use Effect inside, but present the same Promise interfaces.
 
 Non-goals for now: data-warehouse destinations, transformations (dbt-style), a hosted UI, and OAuth flows for end users.
