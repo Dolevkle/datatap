@@ -1,0 +1,78 @@
+{
+  "module": "SqlTransaction",
+  "invariants": [
+    "NoLeakedTransaction",
+    "NoLeakedLock",
+    "CommitReportedHonestly",
+    "ClaimReadsLatestCommit",
+    "CancelledRunNotBlocked"
+  ],
+  "configs": [
+    {
+      "name": "sqlite",
+      "constants": {
+        "Runs": "{1, 2}",
+        "Driver": "\"sqlite\"",
+        "Transactions": "2"
+      }
+    },
+    {
+      "name": "postgres",
+      "constants": {
+        "Runs": "{1, 2}",
+        "Driver": "\"postgres\"",
+        "Transactions": "2"
+      }
+    },
+    {
+      "name": "duckdb",
+      "constants": {
+        "Runs": "{1, 2}",
+        "Driver": "\"duckdb\"",
+        "Transactions": "2"
+      }
+    }
+  ],
+  "variants": {
+    "baseline": {
+      "description": "Faithful model of one engine transaction per run through fromEffect, sqlConnection and the open, commit and rollback of each SqlDriver.",
+      "expected": null
+    },
+    "sqlite-no-rollback-on-failed-open": {
+      "description": "sqliteDriver open does not ROLLBACK when createStateTable fails after BEGIN IMMEDIATE.",
+      "expected": "NoLeakedTransaction"
+    },
+    "commit-closes-before-driver-commit": {
+      "description": "sqlConnection finish sets the phase to closed before the driver's commit succeeds.",
+      "expected": "NoLeakedTransaction"
+    },
+    "rollback-without-settling": {
+      "description": "untilSettled does not wait for the call in flight before the engine rolls back.",
+      "expected": "NoLeakedTransaction"
+    },
+    "duckdb-keep-lock-on-failed-begin": {
+      "description": "duckdbDriver open does not close the lock scope when BEGIN TRANSACTION fails.",
+      "expected": "NoLeakedLock"
+    },
+    "duckdb-begin-before-lock": {
+      "description": "duckdbDriver open runs BEGIN TRANSACTION before it takes the table lock.",
+      "expected": "ClaimReadsLatestCommit"
+    },
+    "postgres-no-destroy-on-interrupt": {
+      "description": "postgresDriver open does not destroy the connection when the lock wait is interrupted.",
+      "expected": "CancelledRunNotBlocked"
+    },
+    "interruptible-commit": {
+      "description": "fromEffect runs commit in an interruptible fiber, so the signal abandons a COMMIT in flight.",
+      "expected": "CommitReportedHonestly"
+    },
+    "postgres-keep-connection-after-failed-setup": {
+      "description": "PostgresClient returns the connection to the pool, instead of destroying it, when the driver's setup transaction fails or is interrupted.",
+      "expected": "NoLeakedTransaction"
+    },
+    "duckdb-keep-setup-permit-on-failure": {
+      "description": "duckdbDriver does not release the setup permit when creating the state table fails.",
+      "expected": "NoLeakedLock"
+    }
+  }
+}
