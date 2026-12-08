@@ -40,7 +40,7 @@ node verify/formal/clickhouse-commit.mjs
 node verify/formal/clickhouse-commit.mjs --verify-variants
 ```
 
-The first prints `PASS [baseline] configs=5 states=684977 transitions=2267927` (about 25 seconds) and exits `0`. `vp run verify:formal` runs the second next to the filesystem and REST token-cache checkers. It runs `baseline` (must pass) and eight broken variants (each must fail on the invariant it names, with a shortest counterexample):
+The first prints `PASS [baseline] configs=5 states=1325458 transitions=4597866` (about 50 seconds) and exits `0`. `vp run verify:formal` runs the second next to the filesystem and REST token-cache checkers. It runs `baseline` (must pass) and eight broken variants (each must fail on the invariant it names, with a shortest counterexample):
 
 | Variant | Injected break | Predicted violation |
 | --- | --- | --- |
@@ -51,6 +51,7 @@ The first prints `PASS [baseline] configs=5 states=684977 transitions=2267927` (
 | `copy-instead-of-move` | apply copies the stage and leaves it, so a second apply duplicates | `NoDuplicateRow` |
 | `verify-conflict-is-definite` | the `StateConflict` raised after the verify step is reported as a definite conflict | `ConflictImpliesNotCommitted` |
 | `ambiguous-reported-as-success` | an ambiguous marker write is reported as success | `SuccessImpliesCommitted` |
+| `commit-sweeps-stages-above-own` | after its commit a writer drops every other listed stage, including the stage of a writer that claimed the version this commit just created | `QuiescentTargetEqualsChain` |
 | `rollback-drops-stage-after-record` | when apply runs out of retries (`CommitNotApplied`), rollback drops the recorded commit's stage | `QuiescentTargetEqualsChain` |
 
 A variant passes the proof when the invariant it names is among the ones violated at its first counterexample. If a variant expected to fail passes, that is a finding about the protocol or the model. Report it. Never tune the model until it fails.
@@ -77,6 +78,7 @@ One transition is one ClickHouse statement. A statement's reads and writes happe
 | `apply: MOVE PARTITION` / `REPLACE PARTITION` | `movePartition`, `replacePartition` | `MOVE` appends the stage's rows to the target and empties the stage. `REPLACE` swaps them in and keeps the stage. Both fail when the stage is missing. A fault makes either statement fail without effect. |
 | `apply: is the stage still pending?` | `stillPending` | After an error: the stage exists and either replaces or still has rows. Open means retry (bounded), closed means done. The two queries are one transition: a stage that vanishes between them makes the second query fail, which only costs one more retry that then finds the stage gone. |
 | `DROP TABLE <stage>` after apply | `settle`, `commit` | `DROP TABLE IF EXISTS` of the applied stage. In a commit, exhausting the retries is `CommitNotApplied`: the commit is recorded, the stage stays, and the next claim finishes it. |
+| `DROP TABLE <other stage>` before `reports success` | `commit` | After its own stage is applied and dropped, the commit drops every other stage it listed in its verify step at or below its own version, one statement each. None of them can commit any more. A stage above its version belongs to a run that claimed this commit and survives. |
 | `crashes before <pc>` | `SIGKILL` | The writer vanishes before any statement. No `rollback` runs. |
 | `limbo: ... lands / never lands` | a request the client already sent | A delayed ambiguous marker request, resolved by the server at any time between other statements. |
 

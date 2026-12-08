@@ -15,7 +15,6 @@ FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurre
 DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
 CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final crash-open-stage"
 CLICKHOUSE_ONLY_JOURNEYS="pending-apply pending-final crash-open-stage"
-CLICKHOUSE_KNOWN_FAILING_JOURNEYS="crash-open-stage"
 SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
@@ -114,12 +113,7 @@ if [ -z "$journeys" ]; then
   if [ -n "$files" ]; then
     journeys="$FILE_JOURNEYS"
   elif [ -n "$clickhouse_url" ]; then
-    for candidate in $CLICKHOUSE_JOURNEYS; do
-      case " $CLICKHOUSE_KNOWN_FAILING_JOURNEYS " in
-        *" $candidate "*) ;;
-        *) journeys="$journeys $candidate" ;;
-      esac
-    done
+    journeys="$CLICKHOUSE_JOURNEYS"
   else
     journeys="$ALL_JOURNEYS"
   fi

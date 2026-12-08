@@ -53,6 +53,11 @@ const VARIANTS = {
       "Broken variant: apply copies the stage into the target and leaves the stage in place, so an apply that runs twice duplicates the rows.",
     expectedFailure: "NoDuplicateRow",
   },
+  "commit-sweeps-stages-above-own": {
+    description:
+      "Broken variant: after its commit a writer drops every other listed stage, including the stage of a writer that has claimed the version this commit just created.",
+    expectedFailure: "QuiescentTargetEqualsChain",
+  },
   "verify-conflict-is-definite": {
     description:
       "Broken variant: the StateConflict that commit raises after its verify step is reported as a definite conflict, although a later run may already have applied this writer's recorded commit.",
@@ -171,7 +176,7 @@ const land = (s, version, request) => {
 const die = (w) => {
   w.pc = "dead";
 
-  for (const field of ["base", "todo", "ap", "rows", "ins", "tr", "then"]) {
+  for (const field of ["base", "todo", "ap", "rows", "ins", "tr", "then", "sweep"]) {
     delete w[field];
   }
 };
@@ -181,7 +186,7 @@ const finish = (w, kind) => {
   w.round += 1;
   w.pc = w.round < w.wl.length ? "claim" : "done";
 
-  for (const field of ["base", "todo", "ap", "rows", "ins", "tr", "then"]) {
+  for (const field of ["base", "todo", "ap", "rows", "ins", "tr", "then", "sweep"]) {
     delete w[field];
   }
 };
@@ -405,7 +410,8 @@ const steps = (s, variant) => {
 
         if (variant === "skip-verify") {
           m.ap = { stage: stageOf(m), t: m.tr, ctx: "commit", left: c.retries };
-          m.pc = hasStage ? "ap-create" : "success";
+          m.sweep = [];
+          m.pc = hasStage ? "ap-create" : "sweep";
         } else {
           m.pc = "verify";
         }
@@ -436,6 +442,14 @@ const steps = (s, variant) => {
         const m = me(c);
         const hasStage = m.wl[m.round] !== "noop";
 
+        m.sweep = Object.entries(c.g)
+          .filter(
+            ([name, g]) =>
+              name !== stageOf(m) &&
+              (variant === "commit-sweeps-stages-above-own" || g.v <= m.base + 1),
+          )
+          .map(([name]) => name);
+
         if (maxVersion(c) > m.base + 1) {
           const kind = variant === "verify-conflict-is-definite" ? "conflict" : "superseded";
 
@@ -445,7 +459,7 @@ const steps = (s, variant) => {
             finish(m, kind);
           }
         } else if (!hasStage) {
-          m.pc = "success";
+          m.pc = "sweep";
         } else if (variant === "apply-before-cas") {
           m.ap = { stage: stageOf(m), t: m.tr, ctx: "commit", left: 0 };
           m.pc = "ap-drop";
@@ -454,9 +468,18 @@ const steps = (s, variant) => {
           m.pc = "ap-create";
         }
       });
-    } else if (w.pc === "success") {
-      push(`${tag} reports success`, (c) => {
-        finish(me(c), "success");
+    } else if (w.pc === "sweep") {
+      const doomed = w.sweep[0];
+
+      push(doomed === undefined ? `${tag} reports success` : `${tag} DROP TABLE ${doomed}`, (c) => {
+        const m = me(c);
+
+        if (doomed === undefined) {
+          finish(m, "success");
+        } else {
+          m.sweep.shift();
+          delete c.g[doomed];
+        }
       });
     } else if (w.pc === "drop-then") {
       push(`${tag} DROP TABLE stage, then ${w.then}`, (c) => {
@@ -520,7 +543,8 @@ const steps = (s, variant) => {
         delete c.g[m.ap.stage];
 
         if (m.ap.ctx === "commit") {
-          finish(m, "success");
+          delete m.ap;
+          m.pc = "sweep";
         } else {
           delete m.ap;
           advanceSettle(m, c.retries);

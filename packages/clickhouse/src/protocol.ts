@@ -264,7 +264,7 @@ const transaction = (client: Client): EffectTransaction => {
         ),
       );
 
-    const { latest } = yield* listObjects(client, current.table);
+    const { latest, stages } = yield* listObjects(client, current.table);
 
     if (latest !== undefined && latest.version > next) {
       yield* abandon;
@@ -286,6 +286,13 @@ const transaction = (client: Client): EffectTransaction => {
         ),
       );
     }
+
+    yield* Effect.forEach(
+      stages.filter((stage) => stage.version <= next && stage.name !== pending?.stage),
+      (stage) =>
+        dropQuietly(client, stage.name, "Could not drop a stage that can no longer commit"),
+      { discard: true },
+    );
   });
 
   return {

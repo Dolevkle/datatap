@@ -86,6 +86,12 @@ describe("a run that dies while it commits", () => {
 
         await next.transaction.commit(signal);
 
+        expect(
+          (await tableNames(client)).filter((name) =>
+            name.startsWith(`_datatap_stage__${table.name}__`),
+          ),
+        ).toStrictEqual([]);
+
         const last = await stageWrites(connection, table, true, [], "last");
 
         await last.transaction.rollback();

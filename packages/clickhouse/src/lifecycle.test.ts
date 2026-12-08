@@ -9,6 +9,7 @@ import {
   useDatabase,
 } from "./clickhouse.test-utils.ts";
 import { clickhouse } from "./clickhouse.ts";
+import { stageName } from "./names.ts";
 import { commitRound, readItems, signal, stageWrites, tableOf } from "./transactions.test-utils.ts";
 
 const items = [[{ id: 1, v: "a" }], [{ id: 2, v: "b" }]];
@@ -47,6 +48,46 @@ describe("a ClickHouse transaction's lifecycle", () => {
         await running.close();
 
         expect(await readItems(client, table)).toHaveLength(4);
+      }),
+  );
+
+  it.effect(
+    "drops the stages that can no longer commit at a claim and after a commit, and keeps the ones above",
+    () =>
+      Effect.promise(async () => {
+        const { client, destination } = database();
+        const table = tableOf(freshName("doomed"), "append");
+        const [behind, level, ahead] = [1, 2, 3].map((version) =>
+          stageName(table.name, version, String(version).repeat(12)),
+        );
+        const left = async () =>
+          (await tableNames(client))
+            .filter((name) => name.startsWith(`_datatap_stage__${table.name}__`))
+            .toSorted();
+
+        await commitRound(destination(), table, false, items, "one");
+
+        for (const stage of [behind, level, ahead]) {
+          await client.command({ query: `CREATE TABLE \`${stage}\` AS \`${table.name}\`` });
+        }
+
+        const connection = await destination().connect();
+        const transaction = await connection.begin();
+
+        expect(await transaction.claim(table.name, signal)).toBe("one");
+        expect(await left()).toStrictEqual([level, ahead]);
+
+        await transaction.writeState(table.name, "two");
+        await transaction.commit(signal);
+
+        const next = await connection.begin();
+
+        expect(await next.claim(table.name, signal)).toBe("two");
+        await next.rollback();
+        await connection.close();
+
+        expect(await left()).toStrictEqual([ahead]);
+        expect(await readItems(client, table)).toHaveLength(2);
       }),
   );
 
