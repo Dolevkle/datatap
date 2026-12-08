@@ -337,6 +337,49 @@ jobs:
           label: Verify (s3)
           max-seconds: "120"
 
+  verify-runtimes:
+    name: Verify runtimes (Bun, Workers)
+    needs: plan
+    if: needs.plan.outputs.run_build == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: verify
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+      floci:
+        image: floci/floci:2.6.0
+        ports:
+          - 4566:4566
+    env:
+      DATATAP_VERIFY_PG_URL: postgres://postgres:verify@127.0.0.1:5432/postgres
+      DATATAP_VERIFY_S3_ENDPOINT: http://127.0.0.1:4566
+    steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: useblacksmith/checkout@v1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-repo
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+      - run: vp run verify:packed
+      - run: vp run verify:all -- --runtime bun
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Verify runtimes (Bun, Workers)
+          max-seconds: "360"
+
   ci:
     name: CI gate
     if: always()
@@ -351,6 +394,7 @@ jobs:
       - verify
       - verify-postgres
       - verify-s3
+      - verify-runtimes
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 2
     steps:
