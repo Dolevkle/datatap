@@ -2,16 +2,19 @@
 set -eu
 
 usage() {
-  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--source-postgres URL] [--format jsonl|parquet] [--evidence DIR] [--journey NAME]..." >&2
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --clickhouse URL | --filesystem DIR | --s3 ENDPOINT [--source-postgres URL] [--format jsonl|parquet] [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
   echo "filesystem and s3 runs these and skips the rest with a reason: $FILE_JOURNEYS" >&2
   echo "duckdb runs these and skips the rest with a reason: $DUCKDB_JOURNEYS" >&2
+  echo "clickhouse runs these and skips the rest with a reason: $CLICKHOUSE_JOURNEYS" >&2
   exit 2
 }
 
-ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
+ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final"
 FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
 DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
+CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final"
+CLICKHOUSE_ONLY_JOURNEYS="pending-apply pending-final"
 SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
@@ -19,6 +22,19 @@ duckdb_skip_reason() {
     cancel-commit) echo "a DuckDB COMMIT never waits for another transaction, so no commit can be held and cancelled" ;;
     *) echo "DuckDB lets one process open a database file for writing, so a journey that starts a second process on the same file cannot run" ;;
   esac
+}
+clickhouse_skip_reason() {
+  case "$1" in
+    cancel-lock)
+      echo "the ClickHouse destination takes no lock, so a second run has nothing to wait on and cancel"
+      ;;
+    *)
+      echo "not supported on the ClickHouse destination"
+      ;;
+  esac
+}
+clickhouse_only_reason() {
+  echo "this journey kills a run between a ClickHouse commit's state marker and the move of its rows, which no other destination has"
 }
 files_skip_reason() {
   case "$1" in
@@ -38,6 +54,8 @@ harness="$root/verify/pipeline.ts"
 sqlite_base=""
 postgres_url=""
 duckdb_base=""
+clickhouse_url=""
+ch_database=""
 filesystem_base=""
 s3_endpoint=""
 source_postgres_url=""
@@ -52,6 +70,7 @@ while [ $# -gt 0 ]; do
     --sqlite) sqlite_base="$2" ;;
     --postgres) postgres_url="$2" ;;
     --duckdb) duckdb_base="$2" ;;
+    --clickhouse) clickhouse_url="$2" ;;
     --filesystem) filesystem_base="$2" ;;
     --s3) s3_endpoint="$2" ;;
     --source-postgres) source_postgres_url="$2" ;;
@@ -70,7 +89,7 @@ case "$format" in
     ;;
 esac
 targets=0
-for value in "$sqlite_base" "$postgres_url" "$duckdb_base" "$filesystem_base" "$s3_endpoint"; do
+for value in "$sqlite_base" "$postgres_url" "$duckdb_base" "$clickhouse_url" "$filesystem_base" "$s3_endpoint"; do
   [ -z "$value" ] || targets=$((targets + 1))
 done
 [ "$targets" -eq 1 ] || usage
@@ -138,6 +157,10 @@ use_database() {
     fi
     mkdir -p "$(dirname "$db")"
     target="--duckdb $db"
+  elif [ -n "$clickhouse_url" ]; then
+    ch_database="${schema_prefix}_$(echo "$1" | tr - _)"
+    node "$harness" create-database --clickhouse "$clickhouse_url" --database "$ch_database" >/dev/null
+    target="--clickhouse $clickhouse_url --database $ch_database"
   elif [ -n "$filesystem_base" ]; then
     directory="$filesystem_base/$1"
     if [ -e "$directory" ]; then
@@ -300,6 +323,23 @@ journey_overlap_subset() {
 }
 
 journey_overlap_locked() {
+  if [ -n "$clickhouse_url" ]; then
+    serve overlap-locked-race.server-b --hang-on-page 4
+    server_b=$server_pid
+    api_b=$api
+    run_later overlap-locked-race.run-b "$api_b" --no-checkpoints
+    holder_pid=$run_pid
+    wait_for "$evidence/overlap-locked-race.server-b.log" '^hanging /orders' "$holder_pid" || true
+    serve overlap-locked-race.server-a
+    run_now overlap-locked-race.run-a "$api"
+    release "$api_b"
+    finish "$holder_pid" overlap-locked-race.run-b
+    stop "$server_pid"
+    stop "$server_b"
+    check overlap-locked/race
+    plain_step overlap-locked settle
+    return
+  fi
   if [ -n "$duckdb_base" ]; then
     hold_in_process overlap-locked-race
     wait_for_orders_lock overlap-locked-race
@@ -436,6 +476,18 @@ journey_cancel_lock() {
 }
 
 journey_cancel_commit() {
+  if [ -n "$clickhouse_url" ]; then
+    serve cancel-commit-race.server
+    run_through_move_holder cancel-commit-race customers 0
+    kill -TERM "$run_pid" 2>/dev/null || true
+    wait_for "$evidence/cancel-commit-race.run.log" '^cancel-requested' "$run_pid" || true
+    stop "$holder_pid"
+    finish "$run_pid" cancel-commit-race.run
+    stop "$server_pid"
+    check cancel-commit/race
+    plain_step cancel-commit settle
+    return
+  fi
   plain_step cancel-commit seed
   holder_log="$evidence/cancel-commit-race.holder.log"
   # shellcheck disable=SC2086
@@ -472,7 +524,13 @@ failing_destination_run() {
 }
 
 journey_destination_failure() {
-  if [ -n "$filesystem_base" ]; then
+  if [ -n "$clickhouse_url" ]; then
+    bad_password_url="$(echo "$clickhouse_url" | sed 's#^\(http://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
+    refused_url="$(echo "$clickhouse_url" | sed 's#@\([^:/]*\):[0-9]*#@\1:1#')"
+    failing_destination_run auth "--clickhouse $bad_password_url --database $ch_database"
+    failing_destination_run refused "--clickhouse $refused_url --database $ch_database"
+    plain_step destination-failure recover
+  elif [ -n "$filesystem_base" ]; then
     mkdir -p "$directory/_datatap"
     : >"$directory/_datatap/customers.json.lock"
     plain_step destination-failure locked
@@ -620,6 +678,44 @@ journey_sql_source_postgres() {
   sql_source_journey postgres
 }
 
+run_through_move_holder() {
+  held_run="$1"
+  table="$2"
+  skip="$3"
+  holder_log="$evidence/$held_run.holder.log"
+  node "$harness" hold-moves --clickhouse "$clickhouse_url" --table "$table" --skip "$skip" >"$holder_log" 2>&1 &
+  holder_pid=$!
+  pids="$pids $holder_pid"
+  wait_for "$holder_log" '^listening ' "$holder_pid"
+  proxy_url="$(sed -n 's/^listening //p' "$holder_log")"
+  proxied_target="$target"
+  target="--clickhouse $proxy_url --database $ch_database"
+  run_later "$held_run.run" "$api"
+  target="$proxied_target"
+  wait_for "$holder_log" '^holding moves' "$run_pid" || true
+}
+
+pending_then_rerun() {
+  prefix="$1"
+  serve "$prefix-kill.server"
+  port="${api##*:}"
+  run_through_move_holder "$prefix-kill" orders "$2"
+  kill -9 "$run_pid" 2>/dev/null || true
+  finish "$run_pid" "$prefix-kill.run"
+  stop "$holder_pid"
+  stop "$server_pid"
+  check "$prefix/kill"
+  plain_step "$prefix" rerun --port "$port"
+}
+
+journey_pending_apply() {
+  pending_then_rerun pending-apply 0
+}
+
+journey_pending_final() {
+  pending_then_rerun pending-final 4
+}
+
 journey_windows() {
   windowed="--spread-hours 32 --page-size 10 --page-delay-ms 100"
   # shellcheck disable=SC2086
@@ -660,6 +756,23 @@ for journey in $journeys; do
   if [ "$journey" = sql-source-postgres ] && [ -z "$source_postgres_url" ]; then
     echo "== $journey (skipped: it reads a Postgres source; pass --source-postgres URL, or run against --postgres)"
     continue
+  fi
+  if [ -z "$clickhouse_url" ]; then
+    case " $CLICKHOUSE_ONLY_JOURNEYS " in
+      *" $journey "*)
+        echo "== $journey (skipped: $(clickhouse_only_reason))"
+        continue
+        ;;
+    esac
+  fi
+  if [ -n "$clickhouse_url" ]; then
+    case " $CLICKHOUSE_JOURNEYS " in
+      *" $journey "*) ;;
+      *)
+        echo "== $journey (skipped: $(clickhouse_skip_reason "$journey"))"
+        continue
+        ;;
+    esac
   fi
   if [ -n "$duckdb_base" ]; then
     case " $DUCKDB_JOURNEYS " in

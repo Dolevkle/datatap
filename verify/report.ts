@@ -3,6 +3,8 @@ import { isBoolean, isNumber, isObject, isString, read } from "./read.ts";
 export interface TableStats {
   readonly rows: number;
   readonly distinctIds: number;
+  readonly physicalRows?: number;
+  readonly pendingRows?: number;
   readonly loadIds: ReadonlyArray<string | null>;
   readonly loadRows: Readonly<Record<string, number>>;
   readonly maxCursor: string | number | null;
