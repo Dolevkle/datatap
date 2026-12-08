@@ -1,0 +1,88 @@
+{
+  "module": "MCRestTokenCache",
+  "invariants": [
+    "SingleFlight",
+    "NoOrphanFetchingState",
+    "NoStuckWaiters",
+    "NoStaleDiscard",
+    "NoExpiredTokenServedFromCache",
+    "NoSpuriousWaiterInterrupt"
+  ],
+  "configs": [
+    {
+      "name": "cold cache, token lifetime 1, clock 0..2",
+      "constants": {
+        "Fibers": "{f1, f2, f3}",
+        "Warm": "FALSE",
+        "Lifetime": "1",
+        "MaxClock": "2",
+        "NoFiber": "NoFiber"
+      }
+    },
+    {
+      "name": "cached token that expires at 1, token lifetime 1, clock 0..2",
+      "constants": {
+        "Fibers": "{f1, f2, f3}",
+        "Warm": "TRUE",
+        "Lifetime": "1",
+        "MaxClock": "2",
+        "NoFiber": "NoFiber"
+      }
+    },
+    {
+      "name": "cold cache, token lifetime 0, clock 0..1",
+      "constants": {
+        "Fibers": "{f1, f2, f3}",
+        "Warm": "FALSE",
+        "Lifetime": "0",
+        "MaxClock": "1",
+        "NoFiber": "NoFiber"
+      }
+    },
+    {
+      "name": "cold cache, token that never expires",
+      "constants": {
+        "Fibers": "{f1, f2, f3}",
+        "Warm": "FALSE",
+        "Lifetime": "99",
+        "MaxClock": "0",
+        "NoFiber": "NoFiber"
+      }
+    }
+  ],
+  "variants": {
+    "baseline": {
+      "description": "Faithful model of accessToken, settle and discardToken in packages/rest/src/token-cache.ts and the 401 retry in packages/rest/src/client.ts.",
+      "expected": null
+    },
+    "interruptible-claim-before-settle": {
+      "description": "Ref.modify runs outside uninterruptibleMask, so an interrupt can land between claiming the fetch and attaching onExit(settle) (the bug fixed in 89614c4).",
+      "expected": "NoOrphanFetchingState"
+    },
+    "skip-deferred-done-on-failure": {
+      "description": "settle resets the cache on a failed or interrupted fetch without completing the Deferred.",
+      "expected": "NoStuckWaiters"
+    },
+    "unconditional-discard": {
+      "description": "discardToken resets a fresh state without checking state.token === token.",
+      "expected": "NoStaleDiscard"
+    },
+    "discard-during-fetch": {
+      "description": "discardToken resets the cache without checking state.kind === \"fresh\".",
+      "expected": "NoStaleDiscard"
+    },
+    "no-waiter-retry-on-interrupt": {
+      "description": "A waiter returns the shared exit without looping when the fetcher was interrupted.",
+      "expected": "NoSpuriousWaiterInterrupt"
+    },
+    "allow-concurrent-fetch": {
+      "description": "stepOf starts a second fetch instead of waiting when the state is fetching.",
+      "expected": "SingleFlight"
+    },
+    "inclusive-expiry-check": {
+      "description": "stepOf checks now <= state.expiresAt instead of now < state.expiresAt.",
+      "expected": "NoExpiredTokenServedFromCache"
+    }
+  },
+  "symmetry": "FiberSymmetry"
+}

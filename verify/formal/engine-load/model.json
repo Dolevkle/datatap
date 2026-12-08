@@ -1,0 +1,139 @@
+{
+  "module": "EngineLoad",
+  "invariants": [
+    "NoRowMissing",
+    "NoRowLoadedTwice",
+    "TakeoverOnlyByOthers",
+    "OutcomeMatchesStore",
+    "LockReleased"
+  ],
+  "configs": [
+    {
+      "name": "two overlapping runs",
+      "constants": {
+        "Runs": "{1, 2}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"sorted\""
+      }
+    },
+    {
+      "name": "three overlapping runs",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"sorted\""
+      }
+    },
+    {
+      "name": "a fullRefresh run overlaps",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{2}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"sorted\""
+      }
+    },
+    {
+      "name": "a restart run overlaps",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{2}",
+        "Segments": "3",
+        "Order": "\"sorted\""
+      }
+    },
+    {
+      "name": "records share the cursor value",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"shared\""
+      }
+    },
+    {
+      "name": "the source is not sorted by the cursor",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"unsorted\""
+      }
+    },
+    {
+      "name": "a restart run overlaps, the source is not sorted by the cursor",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{2}",
+        "Segments": "3",
+        "Order": "\"unsorted\""
+      }
+    },
+    {
+      "name": "four overlapping runs, two segments",
+      "deep": true,
+      "constants": {
+        "Runs": "{1, 2, 3, 4}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{}",
+        "Segments": "2",
+        "Order": "\"sorted\""
+      }
+    }
+  ],
+  "variants": {
+    "baseline": {
+      "description": "Faithful model of loadResource in packages/core/src/engine/load.ts and transaction in packages/core/src/engine/client.ts.",
+      "expected": null
+    },
+    "skip-ownership-check": {
+      "description": "claimTable does not compare the stored progress with carry.progress.",
+      "expected": "NoRowLoadedTwice"
+    },
+    "compare-load-id-only": {
+      "description": "sameProgress compares loadId and ignores position.",
+      "expected": "NoRowLoadedTwice"
+    },
+    "continue-after-takeover": {
+      "description": "loadInTransactions starts another transaction after TableTakenOver instead of returning partial.",
+      "expected": "NoRowLoadedTwice"
+    },
+    "state-in-separate-transaction": {
+      "description": "The rows commit first and writeState commits in a second transaction.",
+      "expected": "NoRowLoadedTwice"
+    },
+    "drop-rest-of-chunk": {
+      "description": "checkpoint does not call items.unread with the items after the position.",
+      "expected": "NoRowMissing"
+    },
+    "stale-carry-progress": {
+      "description": "carryAfter keeps the hint progress instead of the checkpoint this run just wrote.",
+      "expected": "TakeoverOnlyByOthers"
+    },
+    "race-commit-with-cancel": {
+      "description": "transaction races the commit against the signal like the rest of the work.",
+      "expected": "OutcomeMatchesStore"
+    },
+    "ignore-boundary-keys": {
+      "description": "The cursor tracker does not skip a record that has the stored cursor value and a key in the stored boundary.",
+      "expected": "NoRowLoadedTwice"
+    },
+    "cursor-is-last-value": {
+      "description": "The cursor tracker stores the last record's value as the cursor instead of the highest value.",
+      "expected": "NoRowLoadedTwice"
+    },
+    "resume-forgets-high": {
+      "description": "A resumed run starts its high-water mark at the stored cursor instead of progress.high.",
+      "expected": "NoRowLoadedTwice"
+    }
+  }
+}

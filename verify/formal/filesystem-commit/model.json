@@ -1,0 +1,73 @@
+{
+  "module": "FilesystemCommit",
+  "invariants": [
+    "NoInvisibleManifest",
+    "NoDanglingManifest",
+    "NoLostCommittedWrite",
+    "NoStrayAfterCleanAbortOrConflict"
+  ],
+  "configs": [
+    {
+      "name": "two writers, every pair of six workloads, a new table or one with a committed file",
+      "constants": {
+        "Writers": "{1, 2}",
+        "Choices": "{1, 2, 3, 4, 5, 6}",
+        "Existing": "{FALSE, TRUE}"
+      }
+    }
+  ],
+  "variants": {
+    "baseline": {
+      "description": "Faithful model of packages/filesystem/src/filesystem.ts: claim, truncate, insert, completeFiles, concurrent merge rewrites, the conditional state write, the re-read after an ambiguous write, obsolete and orphan cleanup, rollback and SIGKILL.",
+      "expected": null
+    },
+    "delete-on-ambiguous-write": {
+      "description": "writeManifest deletes runKeys() on any storage.write error without reading the state object again.",
+      "expected": "NoDanglingManifest"
+    },
+    "recover-deletes-all-run-keys": {
+      "description": "confirmWritten counts a write as landed only when the state object lists every new file, and otherwise deletes all runKeys() (the code before d296e17).",
+      "expected": "NoDanglingManifest"
+    },
+    "cleanup-keeps-own-manifest": {
+      "description": "removeOrphans keeps this run's own manifest instead of the state object read again after the listing (the code before d296e17).",
+      "expected": "NoDanglingManifest"
+    },
+    "cleanup-ignores-age": {
+      "description": "removeOrphans deletes unlisted files of writers that are still running, as with a minAgeMs shorter than a run.",
+      "expected": "NoDanglingManifest"
+    },
+    "delete-old-before-state-write": {
+      "description": "A replace deletes base.files before storage.write succeeds.",
+      "expected": "NoDanglingManifest"
+    },
+    "write-state-before-complete": {
+      "description": "commit writes the state object before completeFiles makes the uploads visible.",
+      "expected": "NoInvisibleManifest"
+    },
+    "unconditional-state-write": {
+      "description": "writeManifest calls storage.write without ifVersion.",
+      "expected": "NoLostCommittedWrite"
+    },
+    "skip-rewrite-abort": {
+      "description": "storeRewrite does not abort the upload of a rewritten copy when part or complete fails.",
+      "expected": "NoStrayAfterCleanAbortOrConflict"
+    },
+    "skip-conflict-cleanup": {
+      "description": "writeManifest does not remove runKeys() on StateConflict.",
+      "expected": "NoStrayAfterCleanAbortOrConflict"
+    },
+    "skip-locked-cleanup": {
+      "description": "writeManifest does not remove runKeys() on StateLocked.",
+      "expected": "NoStrayAfterCleanAbortOrConflict"
+    },
+    "skip-failed-commit-cleanup": {
+      "description": "commit does not remove completedKeys() when completeFiles or manifestOf fails.",
+      "expected": "NoStrayAfterCleanAbortOrConflict"
+    },
+    "interruptible-commit": {
+      "description": "fromEffect runs commit interruptibly, so manifestOf abandons a rewrite whose upload is in flight when another file's merge fails, and its complete lands after commit removed completedKeys().",
+      "expected": "NoStrayAfterCleanAbortOrConflict"
+    }
+  }
+}

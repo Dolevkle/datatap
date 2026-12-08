@@ -1,137 +1,104 @@
 ---
 name: rest-token-cache-protocol
-description: Formally verify the OAuth2 single-flight token cache, interruption, expiry, and 401 discard/retry protocol in packages/rest/src/token-cache.ts and packages/rest/src/client.ts with a deterministic explicit-state BFS model checker. Use whenever changing packages/rest/src/token-cache.ts or the credentialsFor/sendOnce/send 401 token-refresh path in packages/rest/src/client.ts, or when investigating stuck waiters, orphan fetching states, concurrent token fetches, stale 401 discards, or expiry boundary races.
+description: Formally verify the OAuth2 single-flight token cache, interruption, expiry, and 401 discard/retry protocol in packages/rest/src/token-cache.ts and packages/rest/src/client.ts with a TLA+ model checked by TLC. Use whenever changing packages/rest/src/token-cache.ts or the credentialsFor/sendOnce/send 401 token-refresh path in packages/rest/src/client.ts, or when investigating stuck waiters, orphan fetching states, concurrent token fetches, stale 401 discards, or expiry boundary races.
 ---
 
-# REST Token Cache Protocol Verification
+# REST token cache protocol verification
 
-`packages/rest` shares a single OAuth2 client-credentials token across concurrent page requests using an Effect `Ref` (`TokenCache`) and `Deferred` single-flight handoff, with `Effect.uninterruptibleMask` protecting fetch claiming and `onExit(settle)` installation (introduced in commit `89614c4`), waiter retry when a fetcher is interrupted, skew-adjusted expiry checks, and 401 discard-and-retry in `RestClient`. Unit and property tests sample specific schedules; this skill exhaustively checks every reachable interleaving of 3 concurrent request fibers in a bounded model of the protocol.
+`packages/rest` shares one OAuth2 client-credentials token between concurrent page requests. A `Ref` holds the cache (`none`, `fresh` or `fetching`), a `Deferred` hands the result of one fetch to the requests that wait for it, `Effect.uninterruptibleMask` protects the claim of a fetch and the attaching of `onExit(settle)`, a waiter tries again when the fetcher was interrupted, and a 401 discards the token it was sent with and retries once. Unit and property tests sample schedules. This check explores every interleaving of three request fibers.
 
 ## Tool choice
 
-This skill runs a zero-dependency deterministic explicit-state BFS model checker in Node.js: [scripts/model-check.mjs](scripts/model-check.mjs).
-
-Neither a JVM/TLC (TLA+) nor Quint is installed on local dev machines or CI runners in this repository, while Node 22, 24, and 26 are already required everywhere. A standalone Node `.mjs` BFS checker runs in ~1.1s with zero installs, explores every reachable state in the bound using exact canonical $S_3$ fiber symmetry and live-ID renumbering, and reconstructs shortest counterexample traces using `token-cache.ts` and `client.ts`'s own function names.
+A TLA+ specification, `verify/formal/rest-token-cache/RestTokenCache.tla`, checked with TLC. The question is whether steps of several fibers can happen in a bad order, which is what a model checker over a small model of the design answers, and TLA+ with TLC is the usual tool for that. `verify/formal/tlc.mjs` runs it: it uses `java` from the `PATH` when there is one, and otherwise downloads a Temurin JRE, and it downloads a pinned, checksummed `tla2tools.jar`, both into `node_modules/.cache/tlc`. Nothing has to be installed by hand. `model.json` next to the spec lists the invariants, the configurations and the broken variants. TLC checks `MCRestTokenCache.tla`, which adds only the symmetry of the three fibers.
 
 ## Properties and harms
 
-Every reachable state is checked against six invariants:
-
 1. **SingleFlight**
-   - *Property:* At most one `fetchGrant` call is in flight at any reachable state.
-   - *Harm if broken:* Concurrent requests stampede the OAuth2 token endpoint with duplicate `POST` grant requests, risking rate limits and racing cache updates.
-2. **NoStuckWaiters**
-   - *Property:* Whenever a live fiber is awaiting a `Deferred` that has not completed, a live owner fiber is actively executing or settling that exact `Deferred`; no reachable state deadlocks with a waiter blocked on an unresolved `Deferred`.
-   - *Harm if broken:* Request fibers hang forever waiting on an unsettled `Deferred` after a fetch fails or is interrupted.
-3. **NoStaleDiscard**
-   - *Property:* A `discardToken(cache, sentToken)` call from an earlier 401 never evicts a newer fresh token (`state.token !== sentToken`) and never clears an active `fetching` state.
-   - *Harm if broken:* A delayed 401 from an old token wipes out a freshly rotated token or destroys an in-flight fetch, causing unnecessary refetches or concurrent fetches.
-4. **NoExpiredTokenServedFromCache**
-   - *Property:* A fiber receiving a cache hit (`step.kind === "use"` from `stepOf`) only observes a cached token whose `expiresAt > now` at the moment `stepOf` ran.
-   - *Harm if broken:* Requests reuse a token that has already reached or passed its skew-adjusted expiry boundary, triggering avoidable 401 failures.
-5. **NoOrphanFetchingState**
-   - *Property:* Whenever `cache.kind === "fetching"`, a live owner fiber is actively claiming, fetching, or running `onExit(settle)` for that exact `Deferred`, never already terminated without settling.
-   - *Harm if broken:* The cache stays permanently wedged in `fetching(claim)` (the exact race fixed in commit `89614c4`), causing every future request in the run to block forever.
+   - _Property:_ At most one `fetchGrant` call is in flight.
+   - _Harm if broken:_ Concurrent requests send duplicate grant requests to the token endpoint, which risks rate limits and racing cache updates.
+2. **NoOrphanFetchingState**
+   - _Property:_ Whenever the cache is `fetching`, the fiber that claimed the fetch is still claiming, fetching or settling it.
+   - _Harm if broken:_ The cache stays `fetching` forever (the race fixed in commit `89614c4`), and every later request of the run blocks.
+3. **NoStuckWaiters**
+   - _Property:_ Whenever a fiber waits on a `Deferred` that is not completed, the fiber that owns it is still running toward `Deferred.done`.
+   - _Harm if broken:_ Requests hang forever after a fetch fails or is interrupted.
+4. **NoStaleDiscard**
+   - _Property:_ `discardToken` from an earlier 401 never removes a newer token and never clears a fetch in flight.
+   - _Harm if broken:_ A late 401 for an old token throws away a fresh token or a running fetch, which causes extra or concurrent fetches.
+5. **NoExpiredTokenServedFromCache**
+   - _Property:_ A cache hit returns a token whose `expiresAt` is after the time `stepOf` ran with.
+   - _Harm if broken:_ Requests reuse a token at or past its expiry and get avoidable 401s.
 6. **NoSpuriousWaiterInterrupt**
-   - *Property:* A fiber that was not itself externally interrupted never terminates with an `Interrupt` exit; a fetcher's interruption causes uninterrupted waiters to loop and retry.
-   - *Harm if broken:* Aborting one request fiber's `AbortSignal` kills unrelated concurrent requests that happened to share its in-flight token fetch.
+   - _Property:_ A fiber ends interrupted only when it was interrupted itself.
+   - _Harm if broken:_ Aborting one request kills unrelated requests that shared its token fetch.
+
+TLC also checks that no state is stuck (deadlock).
 
 ## Run the check
 
-Run from the repository root:
+From the repository root:
 
 ```sh
-node verify/formal/rest-token-cache.mjs
+node verify/formal/tlc.mjs rest-token-cache
+node verify/formal/tlc.mjs rest-token-cache --verify-variants
 ```
 
-Expected output for the baseline model:
+The first prints `PASS [baseline] configs=4 states=125069` and exits `0`, in about 3 s. The second also runs seven broken variants, and each must fail on the invariant it names (about 4 s). `vp run verify:formal` runs the second form for every protocol check. `--variant <name>` runs one variant, and `--list-variants` lists them. A failure prints the invariant, the shortest path as a list of the spec's actions, and the last state.
 
-- Exits `0`, prints `PASS [baseline] configs=4 states=80202 transitions=352651` (~1.1s).
+Read every result with the pstack `/statechart` skill. It shows each violated invariant as its shortest path in plain words, and when the check passes it draws how the system moves between states. `node verify/formal/tlc.mjs --env` prints the environment settings that point `/statechart` at the TLC and Java this repo already has. Give `/statechart` `RestTokenCache.tla`, not the `MC` module: its script cannot read a spec that extends `TLC`. `chart-2.cfg` is a configuration small enough to draw (two fibers, a token that does not expire, no 401), and `cache.view.mjs` labels it as the life of the cache.
 
-To prove the checker catches regressions across all six invariants:
-
-```sh
-node verify/formal/rest-token-cache.mjs --verify-variants
-```
-
-This runs `baseline` (must pass) plus seven broken protocol variants (each must fail on its predicted invariant with a shortest counterexample trace):
-
-| Variant | Injected break | Predicted violation |
-| --- | --- | --- |
-| `interruptible-claim-before-settle` | Pre-`89614c4` bug: `Ref.modify` runs outside `uninterruptibleMask`, leaving an interruptible gap before `onExit(settle)` attaches | `NoOrphanFetchingState` |
-| `skip-deferred-done-on-failure` | `settle` resets `cache` to `NONE` on non-success exit without completing `Deferred.done(claim, exit)` | `NoStuckWaiters` |
-| `unconditional-discard` | `discardToken` resets `fresh` state to `NONE` without checking `state.token === token` | `NoStaleDiscard` |
-| `discard-during-fetch` | `discardToken` resets `cache` to `NONE` unconditionally without checking `state.kind === "fresh"` | `NoStaleDiscard` |
-| `no-waiter-retry-on-interrupt` | Waiter returns `yield* shared` without looping when `Exit.hasInterrupts(shared)` | `NoSpuriousWaiterInterrupt` |
-| `allow-concurrent-fetch` | `stepOf` launches a second fetch instead of returning `wait` when `state.kind === "fetching"` | `SingleFlight` |
-| `inclusive-expiry-check` | `stepOf` checks `now <= state.expiresAt` instead of `now < state.expiresAt` | `NoExpiredTokenServedFromCache` |
-
-Run a single variant or list all variants with:
-
-```sh
-node verify/formal/rest-token-cache.mjs --variant <name>
-node verify/formal/rest-token-cache.mjs --list-variants
-```
+| Variant                             | Injected break                                                                                              | Caught as                       |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `interruptible-claim-before-settle` | `Ref.modify` runs outside `uninterruptibleMask`, so a fiber can be interrupted before `onExit(settle)` attaches (the bug before `89614c4`) | `NoOrphanFetchingState`         |
+| `skip-deferred-done-on-failure`     | `settle` resets the cache on a failed or interrupted fetch without `Deferred.done`                          | `NoStuckWaiters`                |
+| `unconditional-discard`             | `discardToken` clears a `fresh` cache without comparing the token                                           | `NoStaleDiscard`                |
+| `discard-during-fetch`              | `discardToken` clears the cache whatever its state                                                          | `NoStaleDiscard`                |
+| `no-waiter-retry-on-interrupt`      | A waiter returns the shared exit without looping when it has interrupts                                     | `NoSpuriousWaiterInterrupt`     |
+| `allow-concurrent-fetch`            | `stepOf` starts a second fetch instead of waiting when the cache is `fetching`                              | `SingleFlight`                  |
+| `inclusive-expiry-check`            | `stepOf` checks `now <= expiresAt` instead of `now < expiresAt`                                             | `NoExpiredTokenServedFromCache` |
 
 ## Code-to-model mapping
 
-Each atomic transition in `scripts/model-check.mjs` corresponds directly to code in `packages/rest/src/token-cache.ts` and `packages/rest/src/client.ts`:
-
-| Model state / step | Code location | What it models |
-| --- | --- | --- |
-| `ACCESS_STEP`: interrupt before mask | `packages/rest/src/token-cache.ts:68-71` | Fiber interruption before `Effect.uninterruptibleMask` enters; leaves `cache` untouched. |
-| `ACCESS_STEP`: `stepOf(now, claim)` -> `use` / `wait` / `fetch` | `packages/rest/src/token-cache.ts:38-48`, `:69-77` | Atomic `Ref.modify(cache, stepOf(now, claim))` reading current clock `now`. Cache hit (`now < state.expiresAt`) moves to `SEND_HTTP`; `fetching` moves to `AWAIT_DEFERRED`; `none` or expired `fresh` transitions cache to `fetching(d)` and enters `FETCH_GRANT` inside `uninterruptibleMask` with `onExit(settle)` attached. |
-| `PRE_FETCH_UNMASKED` (broken variant only) | Pre-`89614c4` `token-cache.ts` | Models the historical interruptible point between `Ref.modify` claiming `fetching` and attaching `Effect.onExit(settle)`. |
-| `FETCH_GRANT`: `restore(fetchGrant)` | `packages/rest/src/token-cache.ts:79`; `packages/rest/src/client.ts:208-214` | Interruptible OAuth2 token POST (`grantOf` with `signal.aborted` mapped to `Effect.interrupt`). Exits with `success` (fresh token), `fail` (`FetchError`), or `interrupt`, always entering uninterruptible `SETTLE_REF`. |
-| `SETTLE_REF`: `onExit(settle) -> Ref.set` | `packages/rest/src/token-cache.ts:50-62` | First uninterruptible step of `settle`: writes `fresh(token, expiryOf(fetchedAt, expiresIn))` on success or `NONE` on failure/interrupt. |
-| `SETTLE_DEFERRED`: `onExit(settle) -> Deferred.done` | `packages/rest/src/token-cache.ts:62`, `:81`, `:85-86` | Second uninterruptible step of `settle`: completes `claim` with mapped `Exit`. Fetcher proceeds to `SEND_HTTP` on success, `FAILED` on failure, or `INTERRUPTED` on interrupt. |
-| `AWAIT_DEFERRED`: `Effect.exit(Deferred.await(step.outcome))` | `packages/rest/src/token-cache.ts:89-93` | Interruptible wait on `step.outcome`. External interruption terminates the waiter cleanly. On `Deferred` completion: `success` moves to `SEND_HTTP`, `fail` moves to `FAILED`, and `interrupt` loops back to `ACCESS_STEP` because `!Exit.hasInterrupts(shared)` is `false`. |
-| `SEND_HTTP`: `sendOnce` -> 200 or 401 | `packages/rest/src/client.ts:224-270` | Interruptible API request carrying `sent.token`. Non-401 (or 401 on the second attempt) ends in `DONE`; first 401 moves to `DISCARD_TOKEN`. |
-| `DISCARD_TOKEN`: `discardToken(tokens, sent.token)` | `packages/rest/src/token-cache.ts:97-98`; `packages/rest/src/client.ts:266-269` | Interruptible before `Ref.update`. Atomically resets `cache` to `NONE` iff `state.kind === "fresh" && state.token === sent.token`, marks `retried = true`, and re-enters `ACCESS_STEP` for the single retry. |
-| `clock: tick` | `packages/rest/src/token-cache.ts:69` | Advances discrete `Clock.currentTimeMillis` by 1 tick to exercise `now < expiresAt`, `now === expiresAt`, and `now > expiresAt` both before cache reads and during in-flight fetches. |
+| Action in `RestTokenCache.tla`                                        | Code                                              | What it models                                                                                                                                                                             |
+| --------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Interrupted`                                                         | `token-cache.ts:68-71`, `:89`, `client.ts:224-270` | The fiber is interrupted where it can be: before the mask, while it waits on the `Deferred`, while it sends the request, or before `discardToken`. The cache is not touched.               |
+| `UseCachedToken`, `WaitForFetch`, `ClaimFetch`                        | `token-cache.ts:38-48`, `:69-77`                  | One `Ref.modify(cache, stepOf(now, claim))` with the clock value read just before: a hit, a wait on the fetch in flight, or the claim of a new fetch.                                      |
+| `AttachSettle`                                                        | the code before `89614c4`                         | Only in `interruptible-claim-before-settle`: the gap between the claim and `onExit(settle)`.                                                                                               |
+| `FetchGrantSucceeds`, `FetchGrantFails`, `FetchGrantInterrupted`      | `token-cache.ts:79`, `client.ts:208-214`          | `restore(fetchGrant)`: the grant request, the only interruptible part inside the mask. Every way it ends goes on to `settle`.                                                              |
+| `SettleRef`                                                           | `token-cache.ts:50-62`                            | The first step of `settle`: the cache becomes `fresh` with the expiry counted from the time the fetch started, or `none`.                                                                  |
+| `SettleDeferred`                                                      | `token-cache.ts:62`, `:81`                        | The second step of `settle`: `Deferred.done` gives the exit to every fiber that waits on it. The fetcher goes on with the token, or ends as failed or interrupted.                         |
+| `AwaitReturns`                                                        | `token-cache.ts:89-93`                            | The waiter gets the shared exit: it uses the token, fails with the fetch's error, or loops back to `stepOf` when the exit has interrupts.                                                  |
+| `SendReturns`, `SendGets401`                                          | `client.ts:224-270`                               | The API request with the token. A first 401 goes to `discardToken`, anything else ends the request.                                                                                        |
+| `DiscardToken`                                                        | `token-cache.ts:97-98`, `client.ts:266-269`       | `Ref.update` clears the cache only when it is `fresh` with the token that was sent, then the request tries once more.                                                                      |
+| `Tick`                                                                | `token-cache.ts:69`                               | The clock moves one step, so a token can expire before a read and while a fetch is in flight.                                                                                              |
 
 ## Bounds and assumptions
 
-**Verified bound:**
-
-- 3 concurrent request fibers (`r1`, `r2`, `r3`), each running `RestClient.send` (up to one 401 discard-and-retry per fiber, unbounded `accessToken` waiter retries on fetcher interruption).
-- 4 initial configurations:
-  1. Cold cache (`none`), finite token lifetime (`lifetime=1`), discrete clock `0..2`.
-  2. Pre-warmed cache (`fresh(T0, expiresAt=1)`), finite token lifetime (`lifetime=1`), discrete clock `0..2`.
-  3. Cold cache (`none`), zero token lifetime (`expiresIn=0 -> lifetime=0`), discrete clock `0..1`.
-  4. Cold cache (`none`), non-expiring token (`expiresIn=undefined -> lifetime=Infinity`), clock `0`.
-- Total explored state space (under exact $S_3$ fiber symmetry + canonical live token/Deferred renumbering): 80,202 states, 352,651 transitions.
-
-**Assumptions and what is NOT covered:**
-
-- **Same-tick `Clock` and `Ref.modify`:** Reading `Clock.currentTimeMillis` (`token-cache.ts:69`) and executing `Ref.modify(cache, stepOf(now, claim))` (`token-cache.ts:73`) are modeled as observing the same discrete clock tick. No async I/O separates those two lines; wall-clock drift between cache lookup and HTTP transmission is absorbed by `MAX_SKEW_MS` and the 401 retry path.
-- **Effect v4 runtime primitives:** Assumes Effect v4 guarantees atomic `Ref.modify` / `Ref.update` / `Ref.set`, non-interruption inside `Effect.uninterruptibleMask` (outside `restore`) and inside `Effect.onExit`, and clean waiter termination when externally interrupted during `Effect.exit(Deferred.await(...))` (Effect v4 keeps `_interruptedCause` armed and re-interrupts at `setInterruptibleTrue` / `restore`).
-- **Distinct minted tokens:** Assumes each successful `fetchGrant` returns a fresh token identifier (`T1`, `T2`, ...). If an OAuth2 server re-issues the exact same token string across two grants, a delayed 401 for that string legitimately identifies the same token.
-- **Out of scope:** 4+ concurrent fibers, `expiryOf` skew arithmetic (`token-cache.property.test.ts`), `RestClient` outer retry schedules (`Effect.retry`), request throttling (`nextSlot`), redirect handling, cross-origin credential stripping (`client.oauth2.test.ts`), token response schema decoding, and secret redaction.
+- Three request fibers, each running `RestClient.send` with at most one 401 retry and any number of waiter retries.
+- Four configurations: a cold cache with a token lifetime of 1 and the clock from 0 to 2, a warm cache with the same, a cold cache with a lifetime of 0, and a cold cache with a token that does not expire.
+- Reading the clock and `Ref.modify` see the same tick: no I/O separates `token-cache.ts:69` and `:73`.
+- Effect v4 does what its documentation says: `Ref.modify`, `Ref.update` and `Ref.set` are atomic, nothing interrupts inside `uninterruptibleMask` outside `restore` or inside `onExit`, and an interrupted waiter ends without changing the cache.
+- Each successful grant returns a token that no earlier grant returned. If a server issues the same string twice, a late 401 for it does name the cached token.
+- Not covered: four or more fibers, the skew arithmetic of `expiryOf` (`token-cache.property.test.ts`), the outer retry schedule, throttling, redirects, credential stripping across origins, decoding the token response, and secret redaction.
 
 ## Workflow when changing covered code
 
-1. **Check whether your change touches covered files (committed or uncommitted):**
+1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff e2a80355447195abd4cf2ea4f40d928ebd37764d -- \
+   git diff e4ba350c99a749dd3343e114884f3b855a9860d2 -- \
      packages/rest/src/token-cache.ts \
      packages/rest/src/client.ts
    ```
-2. **Sync the model to your code change:** If you changed `TokenState`, `stepOf`, `settle`, `accessToken`, `discardToken`, `credentialsFor`, or the 401 retry path in `send`, update `scripts/model-check.mjs` so every atomic step, interruptibility boundary, and branch matches the new code.
-3. **Run the checker and variant proofs:**
-   ```sh
-   node verify/formal/rest-token-cache.mjs
-   node verify/formal/rest-token-cache.mjs --verify-variants
-   ```
-4. **Tell a real bug from a modeling error:**
-   - Walk the shortest counterexample step by step against the real lines in `packages/rest/src/token-cache.ts` and `packages/rest/src/client.ts`.
-   - If every step in the trace can happen in real execution, it is a real protocol bug: add a failing test in `packages/rest/src/token-cache.property.test.ts`, `packages/rest/src/client.token-sharing.property.test.ts`, or `packages/rest/src/client.oauth2.test.ts` and fix the implementation. Never weaken an invariant to make a real bug pass.
-   - If a step in the trace is impossible in the real code (an over-approximation in the model), tighten that transition guard in `scripts/model-check.mjs` and note the exact code line that forbids it.
-5. **Update the sync commit:** Only move the `Sync commit` below forward after confirming `scripts/model-check.mjs` accurately models the covered files at the new commit and both commands above exit `0`. Use `/maintain-formal-verification-skill` to reconcile drift after changes that skipped this check.
+2. If you changed `TokenState`, `stepOf`, `settle`, `accessToken`, `discardToken`, `credentialsFor` or the 401 retry in `send`, change the actions in `verify/formal/rest-token-cache/RestTokenCache.tla` to match. Keep one action for one indivisible step of the code, and keep every point where a fiber can be interrupted. A broken variant is a branch on `Is("<name>")` in the spec plus an entry in `model.json`. If the change removes the code a variant breaks, replace the variant with one that breaks the new code.
+3. Run both commands above. Both must exit `0`.
+4. Tell a bug from a modeling error. Read the result with `/statechart`, then walk the shortest path against the real lines in the mapping.
+   - If every step can happen, it is a bug in the code. Reproduce it as a test in `packages/rest/src/token-cache.property.test.ts`, `client.token-sharing.property.test.ts` or `client.oauth2.test.ts`, then fix the code. Never weaken an invariant to make it pass.
+   - If a step cannot happen, the model is too loose. Tighten that step's guard and name the line that forbids it.
+5. Move the sync commit below forward only after you confirmed that the model describes the covered files at the new commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
 
 ## Coverage record
 
-- **Sync commit:** `e2a80355447195abd4cf2ea4f40d928ebd37764d`
+- **Sync commit:** `e4ba350c99a749dd3343e114884f3b855a9860d2`
 - **Covered files and functions:**
   - `packages/rest/src/token-cache.ts`: `TokenState` (`:8-11`), `Step` (`:13-16`), `expiryOf` (`:26-34`), `stepOf` (`:38-48`), `settle` (`:50-62`), `accessToken` (`:64-95`), `discardToken` (`:97-98`).
   - `packages/rest/src/client.ts`: `credentialsFor` (`:197-217`), `sendOnce` (`:224-257`), `send` (`:259-270`).
