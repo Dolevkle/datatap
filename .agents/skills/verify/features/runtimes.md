@@ -24,5 +24,6 @@ Preconditions:
 ## Gotchas
 
 - The packed app runs `memory()` only. No destination is checked on Workers. A run by hand loaded the fixture into Postgres from a Worker with `nodejs_compat`, and the S3 storage failed there inside `@aws-sdk/client-s3` (`DOMParser is not defined`): neither is gated.
+- CI runs `verify:packed` only. The Bun journeys are run by hand: all six destinations passed on Bun 1.4.5 when they were added.
 - `--runtime deno` works in both scripts and CI does not run it. On Deno 2.9 the journeys of every destination pass except 12 lock checks on SQLite (`overlap-locked`, `overlap-concurrent`, `cancel-lock`, `cancel-commit`, `destination-failure`): Deno's `node:sqlite` leaves `errcode` off the errors `exec()` throws, so `datatap/sqlite` does not see that the database is busy and fails with `database is locked` without waiting.
 - The `wrangler` version is pinned in `packed.sh`, outside the workspace lockfile, so Dependabot does not raise it.

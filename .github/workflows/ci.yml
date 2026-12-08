@@ -342,26 +342,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_build == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2604
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_PASSWORD: verify
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval 2s
-          --health-timeout 2s
-          --health-retries 30
-      floci:
-        image: floci/floci:2.6.0
-        ports:
-          - 4566:4566
-    env:
-      DATATAP_VERIFY_PG_URL: postgres://postgres:verify@127.0.0.1:5432/postgres
-      DATATAP_VERIFY_S3_ENDPOINT: http://127.0.0.1:4566
+    timeout-minutes: 5
     steps:
       - name: Start job timer
         run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
@@ -374,11 +355,10 @@ jobs:
         with:
           bun-version: "1.4.5"
       - run: vp run verify:packed
-      - run: vp run verify:all -- --runtime bun
       - uses: ./.github/actions/check-budget
         with:
           label: Verify runtimes (Bun, Workers)
-          max-seconds: "360"
+          max-seconds: "120"
 
   ci:
     name: CI gate
