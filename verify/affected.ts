@@ -20,6 +20,7 @@ export interface SelectionPlan {
   readonly verifyTargets: ReadonlyArray<VerifyTarget>;
   readonly verifyPostgres: boolean;
   readonly verifyS3: boolean;
+  readonly verifyClickhouse: boolean;
 }
 
 const CORE_SHARD: ReadonlyArray<string> = ["core", "rest", "datatap"];
@@ -150,6 +151,7 @@ export const planSelection = ({
     verifyTargets: ALL_VERIFY_NON_DOCKER,
     verifyPostgres: true,
     verifyS3: true,
+    verifyClickhouse: true,
   };
 
   if (event !== "pull_request" || changedFiles === null || changedFiles.length === 0) {
@@ -212,6 +214,7 @@ export const planSelection = ({
     verifyTargets,
     verifyPostgres: verifyAllDests || affected.has("postgres"),
     verifyS3: verifyAllDests || affected.has("filesystem"),
+    verifyClickhouse: verifyAllDests || affected.has("clickhouse"),
   };
 };
 
@@ -276,6 +279,7 @@ const main = () => {
     verify_targets: JSON.stringify(plan.verifyTargets),
     run_verify_postgres: String(plan.verifyPostgres),
     run_verify_s3: String(plan.verifyS3),
+    run_verify_clickhouse: String(plan.verifyClickhouse),
   };
 
   const githubOutput = process.env["GITHUB_OUTPUT"];
