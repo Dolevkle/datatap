@@ -398,6 +398,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["packages/*/src/**"],
+      exclude: ["packages/*/src/container.test-utils.ts"],
       thresholds: {
         lines: 80,
         functions: 80,
