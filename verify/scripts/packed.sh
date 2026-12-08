@@ -3,7 +3,7 @@ set -eu
 
 usage() {
   echo "usage: packed.sh [--runtime node|bun|deno|workers]..." >&2
-  echo "default runtimes: node bun workers" >&2
+  echo "default runtimes: node workers" >&2
   exit 2
 }
 
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
     *) usage ;;
   esac
 done
-runtimes="${runtimes:-node bun workers}"
+runtimes="${runtimes:-node workers}"
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 app="$(mktemp -d "${TMPDIR:-/tmp}/datatap-packed.XXXXXX")"

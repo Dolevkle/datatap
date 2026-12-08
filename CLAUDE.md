@@ -20,22 +20,22 @@ Open-source TypeScript library for pulling data from any source (APIs, databases
 
 ## Commands
 
-| Task                                  | Command                                           |
-| ------------------------------------- | ------------------------------------------------- |
-| Install                               | `vp install`                                      |
-| Format, lint, and type check          | `vp check` (`vp check --fix` to autofix)          |
-| Full test suite                       | `vp test` (`vp test --coverage` for the 80% gate) |
-| Inner-loop changed tests              | `vp test --since-last-run`                        |
-| Stryker mutation test (single file)   | `vp run mutate --mutate <file>`                   |
-| Stryker across changed source files   | `vp run mutate:diff`                              |
-| End-to-end verify journeys            | `vp run verify:all`                               |
-| Verify journeys on Bun                | `vp run verify:all -- --runtime bun`              |
-| Packed tarballs on Node, Bun, Workers | `vp run verify:packed`                            |
-| Formal protocol model checks          | `vp run verify:formal`                            |
-| Dead code and unused dependencies     | `vp run knip`                                     |
-| Monorepo `package.json` consistency   | `vp run sherif`                                   |
-| Build packages (publint + attw)       | `vp run -r build`                                 |
-| Record a user-facing change           | `vp run changeset`                                |
+| Task                                | Command                                           |
+| ----------------------------------- | ------------------------------------------------- |
+| Install                             | `vp install`                                      |
+| Format, lint, and type check        | `vp check` (`vp check --fix` to autofix)          |
+| Full test suite                     | `vp test` (`vp test --coverage` for the 80% gate) |
+| Inner-loop changed tests            | `vp test --since-last-run`                        |
+| Stryker mutation test (single file) | `vp run mutate --mutate <file>`                   |
+| Stryker across changed source files | `vp run mutate:diff`                              |
+| End-to-end verify journeys          | `vp run verify:all`                               |
+| Verify journeys on Bun              | `vp run verify:all -- --runtime bun`              |
+| Packed tarballs on Node and Workers | `vp run verify:packed`                            |
+| Formal protocol model checks        | `vp run verify:formal`                            |
+| Dead code and unused dependencies   | `vp run knip`                                     |
+| Monorepo `package.json` consistency | `vp run sherif`                                   |
+| Build packages (publint + attw)     | `vp run -r build`                                 |
+| Record a user-facing change         | `vp run changeset`                                |
 
 ## Project skills
 
