@@ -1,0 +1,52 @@
+import { datatap, memory, RunError } from "datatap";
+import { rest } from "datatap/rest";
+
+export const smoke = async (api: string) => {
+  const shop = rest({ baseUrl: api, paginate: "link-header", retry: { maxRetries: 0 } });
+  const resources = [
+    shop.resource("customers", { write: "replace", primaryKey: "id" }),
+    shop.resource("orders", {
+      write: "merge",
+      primaryKey: "id",
+      cursor: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00.000Z" },
+    }),
+  ];
+  const destination = memory();
+  const pipeline = datatap({ destination, batchSize: 50 });
+  const run = async () => {
+    const result = await pipeline.run(resources);
+
+    return result.resources.map(({ table, status, rowCount }) => `${table}:${status}:${rowCount}`);
+  };
+  const checks: ReadonlyArray<readonly [name: string, expected: unknown, observed: unknown]> = [
+    ["first-run", ["customers:loaded:5", "orders:loaded:250"], await run()],
+    ["second-run", ["customers:loaded:5", "orders:loaded:0"], await run()],
+    ["orders-distinct-ids", 250, new Set(destination.rows("orders").map((row) => row["id"])).size],
+    [
+      "customers-columns",
+      ["_datatap_load_id", "id", "name", "address__city", "address__zip"],
+      destination
+        .tables()
+        .find((table) => table.name === "customers")
+        ?.columns.map((column) => column.name),
+    ],
+    [
+      "aborted-run",
+      "cancelled",
+      await pipeline.run(resources, { signal: AbortSignal.abort() }).then(
+        () => "resolved",
+        (error: unknown) => (error instanceof RunError ? error.kind : String(error)),
+      ),
+    ],
+  ];
+  const lines = checks.map(([name, expected, observed]) => {
+    const want = JSON.stringify(expected);
+    const got = JSON.stringify(observed);
+
+    return want === got
+      ? `PASS ${navigator.userAgent} ${name}`
+      : `FAIL ${navigator.userAgent} ${name}: expected ${want}, got ${got}`;
+  });
+
+  return { lines, failed: lines.some((line) => line.startsWith("FAIL")) };
+};
