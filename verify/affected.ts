@@ -39,6 +39,7 @@ const SAFE_NON_CODE_PREFIXES: ReadonlyArray<string> = [
   "examples/",
 ];
 const FORMAL_PREFIXES: ReadonlyArray<string> = [
+  ".agents/skills/clickhouse-commit-protocol/",
   ".agents/skills/filesystem-commit-protocol/",
   ".agents/skills/rest-token-cache-protocol/",
   ".agents/skills/engine-load-protocol/",
@@ -206,7 +207,11 @@ export const planSelection = ({
     fsPackages,
     build: affected.size > 0,
     formal:
-      formalDirect || affected.has("filesystem") || affected.has("rest") || sqlPackages.length > 0,
+      formalDirect ||
+      affected.has("clickhouse") ||
+      affected.has("filesystem") ||
+      affected.has("rest") ||
+      sqlPackages.length > 0,
     verifyTargets,
     verifyPostgres: verifyAllDests || affected.has("postgres"),
     verifyS3: verifyAllDests || affected.has("filesystem"),
