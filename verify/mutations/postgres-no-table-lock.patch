@@ -1,7 +1,7 @@
 description: The Postgres destination's open takes no lock on the table.
 --- a/packages/postgres/src/driver.ts
 +++ b/packages/postgres/src/driver.ts
-@@ -89,8 +89,6 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
+@@ -49,8 +49,6 @@ export const postgresDriver = (location: PostgresLocation, schema: string) =>
              );
            }
  
@@ -9,4 +9,4 @@ description: The Postgres destination's open takes no lock on the table.
 -
            return transaction;
          },
-         Effect.onInterrupt(() => Effect.sync(() => release(client, true))),
+         Effect.onInterrupt(() => destroy),

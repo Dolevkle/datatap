@@ -1,11 +1,11 @@
 description: The Postgres destination keeps waiting on a lock after the wait is interrupted, so a cancelled run keeps its connection until the other run commits.
 --- a/packages/postgres/src/driver.ts
 +++ b/packages/postgres/src/driver.ts
-@@ -93,7 +93,6 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
+@@ -53,7 +53,6 @@ export const postgresDriver = (location: PostgresLocation, schema: string) =>
  
            return transaction;
          },
--        Effect.onInterrupt(() => Effect.sync(() => release(client, true))),
+-        Effect.onInterrupt(() => destroy),
          Effect.onError(() =>
-           released === "destroyed"
-             ? Effect.void
+           Effect.flatMap(destroyed, (gone) =>
+             gone
