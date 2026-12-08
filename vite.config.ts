@@ -173,7 +173,7 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["*.config.ts", "packages/*/*.config.ts"],
+        files: ["*.config.ts", "packages/*/*.config.ts", "verify/packed/worker.ts"],
         rules: {
           "import/no-default-export": "off",
         },
@@ -421,6 +421,10 @@ export default defineConfig({
       },
       "verify:all": {
         command: "sh scripts/verify-all.sh",
+        cache: false,
+      },
+      "verify:packed": {
+        command: "sh verify/scripts/packed.sh",
         cache: false,
       },
       "verify:formal": {

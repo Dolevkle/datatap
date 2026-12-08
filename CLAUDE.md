@@ -14,7 +14,7 @@ Open-source TypeScript library for pulling data from any source (APIs, databases
 - `packages/rest`: runtime-agnostic declarative REST source (`rest().resource()`). Effect `RestClient` handles fetch, auth, retries, and throttling. Tests use MSW (`src/msw.test-utils.ts`).
 - `examples`: runnable programs against real APIs/files (`vpx examples/<name>.ts`), type-checked and linted but not run in tests. Update when a public API changes, and add one for each new source or destination (`workspace.contract.test.ts` fails when an umbrella subpath has no example).
 - `testing`: private `@datatap/testing` package with shared conformance tests for destinations (`describeDestinationContract`) and SQL sources (`describeSourceContract`).
-- `verify`: private harness for end-to-end verification (`node verify/pipeline.ts serve|run|dump|check`), formal model checkers (`verify/formal/`), and journey/mutation scripts (`verify/scripts/`, `verify/mutations/`). Keep updated with public API changes.
+- `verify`: private harness for end-to-end verification (`node verify/pipeline.ts serve|run|dump|check`), formal model checkers (`verify/formal/`), the app that runs the packed tarballs on Node, Bun and Workers (`verify/packed/`), and journey/mutation scripts (`verify/scripts/`, `verify/mutations/`). Keep updated with public API changes.
 - `docs/architecture.md`: concepts, run lifecycle, design decisions, and roadmap. Read before changing the engine; update when a decision changes.
 - Package `exports` point at `src` in workspace dev; `vp pack` writes `dist` exports into `publishConfig`, so publish with pnpm. New packages copy `packages/core` as a template.
 
@@ -29,6 +29,8 @@ Open-source TypeScript library for pulling data from any source (APIs, databases
 | Stryker mutation test (single file) | `vp run mutate --mutate <file>`                   |
 | Stryker across changed source files | `vp run mutate:diff`                              |
 | End-to-end verify journeys          | `vp run verify:all`                               |
+| Verify journeys on Bun              | `vp run verify:all -- --runtime bun`              |
+| Packed tarballs on Node and Workers | `vp run verify:packed`                            |
 | Formal protocol model checks        | `vp run verify:formal`                            |
 | Dead code and unused dependencies   | `vp run knip`                                     |
 | Monorepo `package.json` consistency | `vp run sherif`                                   |

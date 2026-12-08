@@ -413,13 +413,15 @@ if (command === "serve") {
   const { holdCommits } = await import("./hold-commits.ts");
 
   await holdCommits(options);
+} else if (command === "runtime") {
+  console.log(navigator.userAgent);
 } else if (command === "create-bucket") {
   const { createBucket } = await import("./filesystem.ts");
 
   await createBucket(options);
 } else {
   console.error(
-    "Usage: node verify/pipeline.ts serve|run|seed-source|dump|check|wait-blocked|drop-idle|hold-commits|create-bucket [options]",
+    "Usage: node verify/pipeline.ts serve|run|seed-source|dump|check|wait-blocked|drop-idle|hold-commits|create-bucket|runtime [options]",
   );
   process.exitCode = 2;
 }

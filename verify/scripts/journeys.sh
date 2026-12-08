@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--source-postgres URL] [--format jsonl|parquet] [--evidence DIR] [--journey NAME]..." >&2
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --filesystem DIR | --s3 ENDPOINT [--source-postgres URL] [--format jsonl|parquet] [--runtime node|bun|deno] [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
   echo "filesystem and s3 runs these and skips the rest with a reason: $FILE_JOURNEYS" >&2
   echo "duckdb runs these and skips the rest with a reason: $DUCKDB_JOURNEYS" >&2
@@ -35,6 +35,7 @@ files_skip_reason() {
 }
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 harness="$root/verify/pipeline.ts"
+runtime_name="node"
 sqlite_base=""
 postgres_url=""
 duckdb_base=""
@@ -56,6 +57,7 @@ while [ $# -gt 0 ]; do
     --s3) s3_endpoint="$2" ;;
     --source-postgres) source_postgres_url="$2" ;;
     --format) format="$2" ;;
+    --runtime) runtime_name="$2" ;;
     --evidence) evidence="$2" ;;
     --journey) journeys="$journeys $2" ;;
     *) usage ;;
@@ -66,6 +68,15 @@ case "$format" in
   jsonl | parquet) ;;
   *)
     echo "journeys.sh: --format must be jsonl or parquet, got '$format'" >&2
+    usage
+    ;;
+esac
+case "$runtime_name" in
+  node) runtime="node" agent="Node.js" ;;
+  bun) runtime="bun" agent="Bun" ;;
+  deno) runtime="deno run --allow-all" agent="Deno" ;;
+  *)
+    echo "journeys.sh: --runtime must be node, bun or deno, got '$runtime_name'" >&2
     usage
     ;;
 esac
@@ -82,6 +93,15 @@ format_args=""
 if [ -z "$journeys" ]; then
   if [ -n "$files" ]; then journeys="$FILE_JOURNEYS"; else journeys="$ALL_JOURNEYS"; fi
 fi
+
+running_on="$($runtime "$harness" runtime)"
+case "$running_on" in
+  "$agent"/*) echo "runtime: $running_on" ;;
+  *)
+    echo "journeys.sh: --runtime $runtime_name ran the harness on '$running_on'" >&2
+    exit 2
+    ;;
+esac
 
 mkdir -p "$evidence"
 checks_log="$evidence/checks.log"
@@ -179,7 +199,7 @@ run_now() {
   url="$2"
   shift 2
   # shellcheck disable=SC2086
-  node "$harness" run --api "$url" $target $format_args "$@" >"$log" 2>&1 && status=0 || status=$?
+  $runtime "$harness" run --api "$url" $target $format_args "$@" >"$log" 2>&1 && status=0 || status=$?
   echo "exit-status $status" >>"$log"
 }
 
@@ -188,7 +208,7 @@ run_later() {
   url="$2"
   shift 2
   # shellcheck disable=SC2086
-  node "$harness" run --api "$url" $target $format_args "$@" >"$log" 2>&1 &
+  $runtime "$harness" run --api "$url" $target $format_args "$@" >"$log" 2>&1 &
   run_pid=$!
   pids="$pids $run_pid"
 }
@@ -563,7 +583,7 @@ run_source() {
   log="$evidence/$1.log"
   shift
   # shellcheck disable=SC2086
-  node "$harness" run $source_target $target $format_args "$@" >"$log" 2>&1 && status=0 || status=$?
+  $runtime "$harness" run $source_target $target $format_args "$@" >"$log" 2>&1 && status=0 || status=$?
   echo "exit-status $status" >>"$log"
 }
 

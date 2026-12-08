@@ -337,6 +337,26 @@ jobs:
           label: Verify (s3)
           max-seconds: "120"
 
+  verify-runtimes:
+    name: Verify runtimes (Node, Workers)
+    needs: plan
+    if: needs.plan.outputs.run_build == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 5
+    steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: useblacksmith/checkout@v1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-repo
+      - run: vp run verify:packed
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Verify runtimes (Node, Workers)
+          max-seconds: "120"
+
   ci:
     name: CI gate
     if: always()
@@ -351,6 +371,7 @@ jobs:
       - verify
       - verify-postgres
       - verify-s3
+      - verify-runtimes
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 2
     steps:
