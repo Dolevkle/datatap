@@ -1,12 +1,11 @@
 import { Checker } from "./checker.ts";
-import { clickhouseInvariants, clickhouseSteps } from "./clickhouse/checks.ts";
 import type { Evidence } from "./checker.ts";
 import { FIRST_CURSOR, START, TOUCHED_CURSOR } from "./cursors.ts";
 import { dependentSteps } from "./dependent.checks.ts";
 import { resumeSteps, servedOrders } from "./resume.checks.ts";
 import { searchSteps } from "./search.checks.ts";
 import { sqlSourceSteps } from "./sql-source/checks.ts";
-import { filesystemSteps } from "./filesystem.checks.ts";
+import type { VerifyTarget } from "./targets/target.ts";
 import { windowSteps } from "./windows.checks.ts";
 
 const CUSTOMER_COLUMNS = [
@@ -397,16 +396,12 @@ const STEPS = new Map<string, Step>([
   ...windowSteps,
 ]);
 
-const FILESYSTEM_STEPS = new Map<string, Step>(filesystemSteps);
-const CLICKHOUSE_STEPS = new Map<string, Step>(clickhouseSteps);
-
-export const checkStep = (step: string, evidence: Evidence) => {
-  const filesystem = evidence.destination === "filesystem";
-  const clickhouse = evidence.destination === "clickhouse";
-  const definition =
-    (filesystem ? FILESYSTEM_STEPS.get(step) : undefined) ??
-    (clickhouse ? CLICKHOUSE_STEPS.get(step) : undefined) ??
-    STEPS.get(step);
+export const checkStep = (
+  target: Pick<VerifyTarget, "steps" | "afterStep">,
+  step: string,
+  evidence: Evidence,
+) => {
+  const definition = new Map(target.steps).get(step) ?? STEPS.get(step);
   const journey = step.split("/")[0] ?? step;
   const checker = new Checker(step, {
     ...evidence,
@@ -420,13 +415,7 @@ export const checkStep = (step: string, evidence: Evidence) => {
     definition(checker);
   }
 
-  if (filesystem) {
-    checker.equal("no-stray-files", evidence.snapshot.strays, []);
-  }
-
-  if (clickhouse) {
-    clickhouseInvariants(step, checker);
-  }
+  target.afterStep?.(step, checker);
 
   return { results: checker.results, notes: checker.notes };
 };

@@ -1,11 +1,18 @@
 #!/bin/sh
 set -eu
 
-ALL_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet postgres clickhouse s3"
-NO_DOCKER_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+runs="$(node "$root/verify/pipeline.ts" targets)"
+
+names_of() {
+  printf '%s\n' "$1" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//'
+}
+
+ALL_DESTINATIONS="$(names_of "$runs")"
+NO_DOCKER_DESTINATIONS="$(names_of "$(printf '%s\n' "$runs" | grep '^[^|]*||')")"
 
 usage() {
-  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|s3]... [--no-docker]" >&2
+  echo "usage: verify-all.sh [--destination $(echo "$ALL_DESTINATIONS" | tr ' ' '|')]... [--no-docker]" >&2
   exit 2
 }
 
@@ -19,8 +26,8 @@ while [ $# -gt 0 ]; do
       ;;
     --destination)
       [ $# -ge 2 ] || usage
-      case "$2" in
-        sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|s3)
+      case " $ALL_DESTINATIONS " in
+        *" $2 "*)
           destinations="$destinations $2"
           ;;
         *)
@@ -52,8 +59,9 @@ if [ -z "$destinations" ]; then
   fi
 elif [ "$no_docker" -eq 1 ]; then
   for dest in $destinations; do
-    case "$dest" in
-      postgres|clickhouse|s3)
+    case " $NO_DOCKER_DESTINATIONS " in
+      *" $dest "*) ;;
+      *)
         echo "verify-all: --no-docker cannot be combined with --destination $dest" >&2
         exit 2
         ;;
@@ -61,7 +69,6 @@ elif [ "$no_docker" -eq 1 ]; then
   done
 fi
 
-root="$(cd "$(dirname "$0")/.." && pwd)"
 scripts_dir="$root/verify/scripts"
 tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/datatap-verify-all.XXXXXX")"
 evidence_root="$root/.verify-evidence/verify-all-$(date +%Y%m%d-%H%M%S)-$$"
@@ -70,84 +77,53 @@ mkdir -p "$evidence_root"
 export DATATAP_VERIFY_PG="datatap-verify-pg-$$"
 export DATATAP_VERIFY_FLOCI="datatap-verify-floci-$$"
 export DATATAP_VERIFY_CH="datatap-verify-ch-$$"
-started_pg=0
-started_ch=0
-started_floci=0
-postgres_url="${DATATAP_VERIFY_PG_URL:-}"
-clickhouse_url="${DATATAP_VERIFY_CH_URL:-}"
-s3_endpoint="${DATATAP_VERIFY_S3_ENDPOINT:-}"
 
 cleanup() {
-  if [ "$started_pg" -eq 1 ]; then
-    "$scripts_dir/postgres.sh" down >/dev/null 2>&1 || true
-  fi
-  if [ "$started_ch" -eq 1 ]; then
-    "$scripts_dir/clickhouse.sh" down >/dev/null 2>&1 || true
-  fi
-  if [ "$started_floci" -eq 1 ]; then
-    "$scripts_dir/floci.sh" down >/dev/null 2>&1 || true
-  fi
+  for started in "$tmpdir"/started.*; do
+    [ -e "$started" ] || continue
+    "$scripts_dir/${started##*/started.}" down >/dev/null 2>&1 || true
+  done
   rm -rf "$tmpdir"
 }
 trap cleanup EXIT INT TERM
 
+service_url() {
+  if [ ! -e "$tmpdir/url.$1" ]; then
+    eval "url=\${$2:-}"
+    if [ -z "$url" ]; then
+      : >"$tmpdir/started.$1"
+      url="$("$scripts_dir/$1" up)"
+    fi
+    printf '%s' "$url" >"$tmpdir/url.$1"
+  fi
+  cat "$tmpdir/url.$1"
+}
+
 passed=""
 failed=""
 
-journeys() {
-  if [ -n "$postgres_url" ]; then
-    "$scripts_dir/journeys.sh" --source-postgres "$postgres_url" "$@"
-  else
-    "$scripts_dir/journeys.sh" "$@"
-  fi
-}
+source_postgres_url="${DATATAP_VERIFY_PG_URL:-}"
+case " $destinations " in
+  *" postgres "*) source_postgres_url="$(service_url postgres.sh DATATAP_VERIFY_PG_URL)" ;;
+esac
 
 run_destination() {
-  dest="$1"
-  dest_evidence="$evidence_root/$dest"
+  IFS='|' read -r dest service url_env flag file extra <<EOF
+$(printf '%s\n' "$runs" | grep "^$1|")
+EOF
   echo "=== verify-all: $dest ==="
 
-  case "$dest" in
-    sqlite)
-      journeys --sqlite "$tmpdir/sqlite.db" --evidence "$dest_evidence"
-      ;;
-    duckdb)
-      journeys --duckdb "$tmpdir/duckdb.duckdb" --evidence "$dest_evidence"
-      ;;
-    filesystem)
-      journeys --filesystem "$tmpdir/filesystem" --format jsonl --evidence "$dest_evidence"
-      ;;
-    filesystem-parquet)
-      journeys --filesystem "$tmpdir/filesystem-parquet" --format parquet --evidence "$dest_evidence"
-      ;;
-    postgres)
-      journeys --postgres "$postgres_url" --evidence "$dest_evidence"
-      ;;
-    clickhouse)
-      if [ -z "$clickhouse_url" ]; then
-        started_ch=1
-        clickhouse_url="$("$scripts_dir/clickhouse.sh" up)"
-      fi
-      "$scripts_dir/journeys.sh" --clickhouse "$clickhouse_url" --evidence "$dest_evidence"
-      ;;
-    s3)
-      if [ -z "$s3_endpoint" ]; then
-        started_floci=1
-        s3_endpoint="$("$scripts_dir/floci.sh" up)"
-      fi
-      journeys --s3 "$s3_endpoint" --evidence "$dest_evidence"
-      ;;
-  esac
-}
+  if [ -n "$service" ]; then
+    location="$(service_url "$service" "$url_env")"
+  else
+    location="$tmpdir/$file"
+  fi
 
-case " $destinations " in
-  *" postgres "*)
-    if [ -z "$postgres_url" ]; then
-      started_pg=1
-      postgres_url="$("$scripts_dir/postgres.sh" up)"
-    fi
-    ;;
-esac
+  set -- "$flag" "$location" --evidence "$evidence_root/$dest"
+  [ -z "$source_postgres_url" ] || set -- "$@" --source-postgres "$source_postgres_url"
+  # shellcheck disable=SC2086
+  "$scripts_dir/journeys.sh" "$@" $extra
+}
 
 for dest in $destinations; do
   if run_destination "$dest"; then

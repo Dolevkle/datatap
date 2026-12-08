@@ -1,14 +1,16 @@
-import type { Destination, Resource } from "datatap";
+import type { Resource } from "datatap";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { fileFormat, integer, options, positionals } from "./options.ts";
+import { integer, options, positionals } from "./options.ts";
 import { isNumber, isString, read } from "./read.ts";
 import { seedSource, sourceRowCounts, sourceTarget } from "./sql-source/database.ts";
 import type { SourceTarget } from "./sql-source/database.ts";
 import { START } from "./shop.fixture.ts";
+import { targets } from "./targets/index.ts";
 
 const POSITION = Symbol.for("@datatap/core/position");
+const DESTINATION_USAGE = targets.map((target) => target.usage).join(" | ");
 
 const withoutCheckpoints = (source: Resource): Resource => ({
   ...source,
@@ -21,52 +23,16 @@ const withoutCheckpoints = (source: Resource): Resource => ({
   },
 });
 
-const destination = async (): Promise<Destination> => {
-  if (options.filesystem !== undefined || options.s3 !== undefined) {
-    const { filesystemDestination, filesystemTarget } = await import("./filesystem.ts");
-    const target = filesystemTarget(options);
+const openTarget = async () => {
+  for (const target of targets) {
+    const opened = await target.open(options);
 
-    if (target !== undefined) {
-      return filesystemDestination(target, fileFormat(options.format));
+    if (opened !== undefined) {
+      return { target, ...opened };
     }
   }
 
-  if (options.sqlite !== undefined) {
-    const { sqlite } = await import("datatap/sqlite");
-
-    return sqlite({
-      path: options.sqlite,
-      busyTimeoutMs:
-        options["busy-timeout-ms"] === undefined
-          ? undefined
-          : integer("busy-timeout-ms", options["busy-timeout-ms"]),
-    });
-  }
-
-  if (options.postgres !== undefined) {
-    const { postgres } = await import("datatap/postgres");
-
-    return postgres({ connectionString: options.postgres, schema: options.schema });
-  }
-
-  if (options.duckdb !== undefined) {
-    const { duckdb } = await import("datatap/duckdb");
-
-    return duckdb({ path: options.duckdb });
-  }
-
-  if (options.clickhouse !== undefined) {
-    const { clickhouseDestination, clickhouseTarget } = await import("./clickhouse/target.ts");
-    const target = clickhouseTarget(options);
-
-    if (target !== undefined) {
-      return clickhouseDestination(target);
-    }
-  }
-
-  console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
-  );
+  console.error(`Pass ${DESTINATION_USAGE}`);
   return process.exit(2);
 };
 
@@ -209,7 +175,7 @@ const run = async () => {
 
     try {
       const result = await datatap({
-        destination: await destination(),
+        destination: await (await openTarget()).destination(),
         batchSize: integer("batch-size", options["batch-size"]),
       }).run(resources, {
         signal,
@@ -285,52 +251,9 @@ const run = async () => {
 };
 
 const snapshot = async () => {
-  if (options.filesystem !== undefined || options.s3 !== undefined) {
-    const { filesystemTarget, snapshotFilesystem } = await import("./filesystem.ts");
-    const target = filesystemTarget(options);
+  const { target, snapshot: take } = await openTarget();
 
-    if (target !== undefined) {
-      return { destination: "filesystem" as const, snapshot: await snapshotFilesystem(target) };
-    }
-  }
-
-  if (options.sqlite !== undefined) {
-    const { snapshotSqlite } = await import("./snapshot.ts");
-
-    return { destination: "sqlite" as const, snapshot: snapshotSqlite(options.sqlite) };
-  }
-
-  if (options.postgres !== undefined) {
-    const { snapshotPostgres } = await import("./snapshot.ts");
-
-    return {
-      destination: "postgres" as const,
-      snapshot: await snapshotPostgres(options.postgres, options.schema),
-    };
-  }
-
-  if (options.duckdb !== undefined) {
-    const { snapshotDuckdb } = await import("./snapshot.ts");
-
-    return { destination: "duckdb" as const, snapshot: await snapshotDuckdb(options.duckdb) };
-  }
-
-  if (options.clickhouse !== undefined) {
-    const [{ clickhouseTarget }, { snapshotClickhouse }] = await Promise.all([
-      import("./clickhouse/target.ts"),
-      import("./clickhouse/snapshot.ts"),
-    ]);
-    const target = clickhouseTarget(options);
-
-    if (target !== undefined) {
-      return { destination: "clickhouse" as const, snapshot: await snapshotClickhouse(target) };
-    }
-  }
-
-  console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
-  );
-  return process.exit(2);
+  return { target, snapshot: await take() };
 };
 
 const dump = async () => {
@@ -341,9 +264,7 @@ const check = async (step: string | undefined) => {
   const evidence = options.evidence;
 
   if (step === undefined || evidence === undefined) {
-    console.error(
-      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE | --clickhouse URL [--database NAME] | --filesystem DIR | --s3 URL --bucket NAME)",
-    );
+    console.error(`Usage: check <journey>/<step> --evidence DIR (${DESTINATION_USAGE})`);
     process.exit(2);
   }
 
@@ -357,8 +278,9 @@ const check = async (step: string | undefined) => {
     `${JSON.stringify(taken.snapshot, null, 2)}\n`,
   );
 
-  const { results, notes } = checkStep(step, {
-    ...taken,
+  const { results, notes } = checkStep(taken.target, step, {
+    destination: taken.target.name,
+    snapshot: taken.snapshot,
     sourceTables,
     previousLoadIds: (previous, table) => {
       const path = join(evidence, `${previous.replace("/", "-")}.dump.json`);
@@ -427,6 +349,20 @@ if (command === "serve") {
     integer("touch", options.touch),
     integer("grow", options.grow),
   );
+} else if (command === "targets") {
+  const runs = targets.flatMap((target) => target.runs);
+
+  for (const { name, flag, at, extra = "" } of [
+    ...runs.filter((run) => "file" in run.at),
+    ...runs.filter((run) => "service" in run.at),
+  ]) {
+    console.log(
+      ("file" in at
+        ? [name, "", "", flag, at.file, extra]
+        : [name, at.service, at.urlEnv, flag, "", extra]
+      ).join("|"),
+    );
+  }
 } else if (command === "dump") {
   await dump();
 } else if (command === "check") {
@@ -457,7 +393,7 @@ if (command === "serve") {
   await createBucket(options);
 } else {
   console.error(
-    "Usage: node verify/pipeline.ts serve|run|seed-source|dump|check|wait-blocked|drop-idle|hold-commits|hold-moves|create-database|create-bucket [options]",
+    "Usage: node verify/pipeline.ts serve|run|seed-source|targets|dump|check|wait-blocked|drop-idle|hold-commits|hold-moves|create-database|create-bucket [options]",
   );
   process.exitCode = 2;
 }

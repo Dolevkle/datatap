@@ -1,8 +1,9 @@
 import { parseRun } from "./report.ts";
 import type { CursorState, Snapshot } from "./report.ts";
+import type { TargetName } from "./targets/index.ts";
 
 export interface Evidence {
-  readonly destination: "sqlite" | "postgres" | "duckdb" | "clickhouse" | "filesystem";
+  readonly destination: TargetName;
   readonly snapshot: Snapshot;
   readonly sourceTables: Readonly<Record<string, number>> | undefined;
   readonly log: (name: string) => ReadonlyArray<string>;
