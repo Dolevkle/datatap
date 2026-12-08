@@ -32,3 +32,4 @@ Preconditions:
 - Windows run up to the time of the run, so a run months after the fixture's last order requests more empty windows. The checks do not depend on their number, and the request count is printed, not asserted.
 - The position holds absolute URLs, so the rerun's server listens on the killed run's port, as in [resumable runs](./resumable-runs.md).
 - The speedup is bound by the number of windows that hold data and by the rate limit, not by `concurrency` alone.
+- On ClickHouse a `SIGKILL` can land inside a commit window, after the state marker recorded a batch and before its rows moved, so the rows visible at the kill can trail the stored state by one batch (`pendingRows` in the snapshot). `windows/rerun` counts the pending rows as already stored, and the rerun's claim applies them.

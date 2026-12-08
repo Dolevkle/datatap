@@ -124,6 +124,35 @@ const settledAfterCancel: Step = (check) => {
   check.equal("pending-apply", pendingOf(check), []);
 };
 
+const killedWithAnOpenStage: Step = (check) => {
+  check.exit("run", check.run("run"), 137);
+  check.rows("customers", 5);
+  check.missing("orders");
+  check.equal("rows-wait-in-one-stage", stagesOf(check).length, 1);
+  check.equal("pending-apply", pendingOf(check), []);
+  check.stateTables(["customers"]);
+};
+
+const afterAnOpenStage: Step = (check) => {
+  const run = check.run("run");
+
+  check.exit("run", run, 0);
+  check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:loaded:250"]);
+  check.healthyOrders(FIRST_CURSOR);
+  physicalOrders(check);
+  check.loadIds("orders", [run.loadId]);
+  check.rows("customers", 5);
+};
+
+const nextClaimCleans: Step = (check) => {
+  const run = check.run("run");
+
+  check.exit("run", run, 0);
+  check.equal("outcomes", run.outcomes, ["customers:loaded:5", "orders:loaded:0"]);
+  check.healthyOrders(FIRST_CURSOR);
+  physicalOrders(check);
+};
+
 const killedBeforeFirstMove: Step = (check) => {
   heldMove(check);
   check.rows("orders", 0);
@@ -191,6 +220,9 @@ export const clickhouseSteps: ReadonlyArray<readonly [string, Step]> = [
   ["destination-failure/refused", refusedConnection],
   ["cancel-commit/race", cancelledWhileMoving],
   ["cancel-commit/settle", settledAfterCancel],
+  ["crash-open-stage/kill", killedWithAnOpenStage],
+  ["crash-open-stage/rerun", afterAnOpenStage],
+  ["crash-open-stage/settle", nextClaimCleans],
   ["pending-apply/kill", killedBeforeFirstMove],
   ["pending-apply/rerun", finishedByTheNextRun("pending-apply/kill", true)],
   ["pending-final/kill", killedBeforeFinalMove],

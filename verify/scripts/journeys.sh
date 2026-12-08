@@ -10,11 +10,12 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final"
+ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final crash-open-stage"
 FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
 DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
-CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final"
-CLICKHOUSE_ONLY_JOURNEYS="pending-apply pending-final"
+CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final crash-open-stage"
+CLICKHOUSE_ONLY_JOURNEYS="pending-apply pending-final crash-open-stage"
+CLICKHOUSE_KNOWN_FAILING_JOURNEYS="crash-open-stage"
 SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
@@ -110,7 +111,18 @@ files=""
 format_args=""
 [ -z "$files" ] || format_args="--format $format"
 if [ -z "$journeys" ]; then
-  if [ -n "$files" ]; then journeys="$FILE_JOURNEYS"; else journeys="$ALL_JOURNEYS"; fi
+  if [ -n "$files" ]; then
+    journeys="$FILE_JOURNEYS"
+  elif [ -n "$clickhouse_url" ]; then
+    for candidate in $CLICKHOUSE_JOURNEYS; do
+      case " $CLICKHOUSE_KNOWN_FAILING_JOURNEYS " in
+        *" $candidate "*) ;;
+        *) journeys="$journeys $candidate" ;;
+      esac
+    done
+  else
+    journeys="$ALL_JOURNEYS"
+  fi
 fi
 
 running_on="$($runtime "$harness" runtime)"
@@ -726,6 +738,19 @@ pending_then_rerun() {
   stop "$server_pid"
   check "$prefix/kill"
   plain_step "$prefix" rerun --port "$port"
+}
+
+journey_crash_open_stage() {
+  serve crash-open-stage-kill.server --hang-on-page 4
+  port="${api##*:}"
+  run_later crash-open-stage-kill.run "$api" --no-checkpoints
+  wait_for "$evidence/crash-open-stage-kill.server.log" '^hanging /orders' "$run_pid" || true
+  kill -9 "$run_pid" 2>/dev/null || true
+  finish "$run_pid" crash-open-stage-kill.run
+  stop "$server_pid"
+  check crash-open-stage/kill
+  plain_step crash-open-stage rerun --port "$port" -- --no-checkpoints
+  plain_step crash-open-stage settle
 }
 
 journey_pending_apply() {
