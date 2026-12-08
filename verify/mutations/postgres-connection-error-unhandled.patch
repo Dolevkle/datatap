@@ -1,12 +1,12 @@
 description: The Postgres session never listens for error on its pool client, so a dropped connection crashes the app.
---- a/packages/postgres/src/driver.ts
-+++ b/packages/postgres/src/driver.ts
-@@ -44,7 +44,7 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
-         attemptPromise(() => pool.connect()).pipe(
-           Effect.tap((connected) =>
-             Effect.sync(() => {
--              connected.on("error", recordConnectionError);
-+              connected.listenerCount("error");
-             }),
+--- a/packages/postgres/src/connection.ts
++++ b/packages/postgres/src/connection.ts
+@@ -47,7 +47,7 @@ export class PostgresClient extends Context.Service<
+           attemptPromise(() => pool.connect()).pipe(
+             Effect.tap((connected) =>
+               Effect.sync(() => {
+-                connected.on("error", recordConnectionError);
++                connected.listenerCount("error");
+               }),
+             ),
            ),
-         ),

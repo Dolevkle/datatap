@@ -1,7 +1,7 @@
 description: The SQLite destination never retries a busy database.
 --- a/packages/sqlite/src/busy.ts
 +++ b/packages/sqlite/src/busy.ts
-@@ -24,9 +24,4 @@ const waitingFor = (timeoutMs: number) =>
+@@ -24,12 +24,7 @@ const waitingFor = (timeoutMs: number) =>
  export const retryWhileBusy =
    (timeoutMs: number) =>
    <A>(operation: Effect.Effect<A, DriverError>) =>
@@ -12,3 +12,6 @@ description: The SQLite destination never retries a busy database.
 -      }),
 -    );
 +    operation;
+ 
+ const DEFAULT_BUSY_TIMEOUT_MS = 5000;
+ 

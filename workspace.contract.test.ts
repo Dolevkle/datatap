@@ -2,11 +2,13 @@ import { execFileSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -507,6 +509,40 @@ const findEffectLeaksInDtsGraph = (
   return leaks;
 };
 
+const findStalePatches = (root: string, patchDir: string): ReadonlyArray<string> =>
+  readdirSync(path.join(root, patchDir))
+    .filter((file) => file.endsWith(".patch"))
+    .sort()
+    .flatMap((file) => {
+      const patchPath = path.join(root, patchDir, file);
+
+      try {
+        execFileSync("git", ["apply", "--check", patchPath], { cwd: root, stdio: "pipe" });
+
+        return [];
+      } catch {
+        const targets = Array.from(
+          readFileSync(patchPath, "utf8").matchAll(/^\+\+\+ b\/(.+)$/gm),
+          (match) => match[1],
+        ).join(", ");
+
+        return [
+          `${patchDir}/${file} no longer applies to ${targets}. Regenerate it against the current source.`,
+        ];
+      }
+    });
+
+const patchRemoving = (line: string) =>
+  [
+    "description: removes one line",
+    "--- a/source.ts",
+    "+++ b/source.ts",
+    "@@ -1,2 +1,1 @@",
+    " const kept = 1;",
+    `-${line}`,
+    "",
+  ].join("\n");
+
 const ForbiddenEffectTypeName = Schema.Literals([
   "Effect",
   "Layer",
@@ -755,6 +791,44 @@ describe("workspace architecture contracts", () => {
         expect(leaks).toStrictEqual([]);
       },
     );
+  });
+
+  describe("verify mutation patches", () => {
+    let stale: ReadonlyArray<string> = [];
+    let seeded: ReadonlyArray<string> = [];
+    let seededRoot = "";
+
+    beforeAll(() => {
+      stale = findStalePatches(repoRoot, "verify/mutations");
+      seededRoot = mkdtempSync(path.join(tmpdir(), "datatap-stale-patch-"));
+      mkdirSync(path.join(seededRoot, "mutations"));
+      writeFileSync(path.join(seededRoot, "source.ts"), "const kept = 1;\nconst removed = 2;\n");
+      writeFileSync(
+        path.join(seededRoot, "mutations/fresh.patch"),
+        patchRemoving("const removed = 2;"),
+      );
+      writeFileSync(
+        path.join(seededRoot, "mutations/stale.patch"),
+        patchRemoving("const renamed = 2;"),
+      );
+      seeded = findStalePatches(seededRoot, "mutations");
+    });
+
+    afterAll(() => {
+      if (seededRoot.length > 0) {
+        rmSync(seededRoot, { recursive: true, force: true });
+      }
+    });
+
+    it("all apply to the current source", () => {
+      expect(stale).toStrictEqual([]);
+    });
+
+    it("are reported with the patch and the source file once the line they remove is gone", () => {
+      expect(seeded).toStrictEqual([
+        "mutations/stale.patch no longer applies to source.ts. Regenerate it against the current source.",
+      ]);
+    });
   });
 
   it("keeps .agents/skills and .claude/skills symlinks valid and in sync", () => {
