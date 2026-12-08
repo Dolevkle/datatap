@@ -33,7 +33,7 @@ export interface EffectConnection {
   readonly begin: Operation<EffectTransaction>;
 }
 
-const run = <A>(operation: Operation<A>) =>
+export const run = <A>(operation: Operation<A>) =>
   Effect.runPromise(operation.pipe(Effect.mapError(({ cause }) => cause)));
 
 const untilAborted = async <A>(

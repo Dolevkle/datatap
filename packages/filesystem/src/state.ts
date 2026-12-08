@@ -1,4 +1,4 @@
-import { DriverError, attemptPromise } from "@datatap/core/internal";
+import { DriverError, attemptPromise, run } from "@datatap/core/internal";
 import { Effect, Predicate, Schema } from "effect";
 
 import { InvalidStateObject } from "./errors.ts";
@@ -67,9 +67,7 @@ export const committedFiles = async (
   storage: Storage,
   table: string,
 ): Promise<ReadonlyArray<CommittedFile> | undefined> => {
-  const loaded = await Effect.runPromise(
-    loadState(storage, table).pipe(Effect.mapError((error) => error.cause)),
-  );
+  const loaded = await run(loadState(storage, table));
 
   return loaded.version === null
     ? undefined

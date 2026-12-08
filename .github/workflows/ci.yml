@@ -72,6 +72,11 @@ jobs:
       - run: vp test --project verify
       - run: vp run knip
       - run: vp run sherif
+      - name: Require a changeset when a published package changes
+        if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: vp exec changeset status --since="origin/$BASE_REF"
       - uses: ./.github/actions/check-budget
         with:
           label: Check job
