@@ -1,0 +1,37 @@
+# SQL sources
+
+An app developer pulls tables out of a SQLite, Postgres or DuckDB database with `sqliteSource`, `postgresSource` or `duckdbSource` and `.table(name, { primaryKey, cursor, write, table, pageSize })`, and loads them into any datatap destination. The source reads in keyset pages ordered by the cursor field and the primary key, never writes to the database it reads, loads only the rows that changed since the stored cursor, and continues a stopped run from the stored position instead of starting over.
+
+## Sub-features
+
+- `sqlsrc-full-load` a first run reads `customers` (`replace`) and `orders` (`merge`, cursor `updated_at`) in pages of 25 and stores each row once, with five checkpoints at batch size 50 and no `progress` left behind.
+- `sqlsrc-incremental` after `seed-source --touch 3 --grow 2` a run loads exactly the 5 changed orders, the stored rows show the new `status` and `updated_at`, and the cursor moves to the newest source row.
+- `sqlsrc-repeat` a run with nothing new loads 0 orders and leaves rows, load ids and cursor as they were.
+- `sqlsrc-resume` a run stopped by `--deadline` ends `partial` at a position, the next run continues after it, and the runs together end in the state of one uninterrupted run, each row stored once.
+- `sqlsrc-source-untouched` the source database holds only the tables `seed-source` made, with their row counts, and has no `_datatap_state` table.
+
+## How to get to it (user POV)
+
+- The app keeps its data in SQLite, Postgres or DuckDB and runs `datatap({ destination }).run([source.table("orders", { primaryKey: "id", cursor: { field: "updated_at" }, write: "merge" })])` on a schedule, or from a function with a time limit, and again while a resource is `partial`.
+
+## Driving it with verify/pipeline.ts
+
+Preconditions:
+
+- Any destination (SQLite or DuckDB path that does not exist yet, a Postgres URL from `postgres.sh up`, a directory or Floci bucket). `sql-source-postgres` also needs a Postgres server for the source: `journeys.sh` uses `--source-postgres URL`, else the `--postgres` URL, else `$DATATAP_VERIFY_PG_URL`, and prints `skipped` with the reason when there is none. No fixture API runs: the source databases are made by `seed-source` and stay in the evidence folder (`<journey>.source.db`, `<journey>.source.duckdb`) or, on Postgres, in the schema `verify_<epoch>_<pid>_sql_source_postgres_src`.
+
+- **Whole journeys.** `verify/scripts/journeys.sh --journey sql-source-sqlite --journey sql-source-duckdb --journey sql-source-postgres --sqlite <file> [--source-postgres <url>]`, or `--duckdb <file>`, `--postgres <url>`, `--filesystem <dir>`, `--s3 <endpoint>`.
+- **`load`.** `seed-source`, then `run` with `--page-size 25 --batch-size 50`. Checks: `outcomes` `customers:loaded:5`, `orders:loaded:250`, `orders-checkpoints` 5, 250 distinct orders and 5 customers, one load id each, `orders-progress` and `customers-progress` `none`, `orders-state-cursor` `2026-01-01T02:04:00.000Z` with boundary `["[249]","[250]"]` (compared as instants, because Postgres and DuckDB print `+00:00`), `orders-cursor-matches-max-row`, `state-tables` `customers` and `orders`, six-digit UTC timestamps on SQLite, `source-has-no-datatap-state`, `source-tables` and `source-rows` (5 and 250).
+- **`touch`.** `seed-source --touch 3 --grow 2`, then `run`. Checks: `outcomes` `orders:loaded:5`, 252 distinct orders, `orders-rows-per-load` 247 for the first run and 5 for this one, `refunded-ids` `[1,2,3]`, `changed-rows-stored` (the first three rows are `refunded` with `updated_at` `2026-06-01 00:0N`), cursor `2026-09-01T00:02:00.000Z` with boundary `["[252]"]`, and `source-rows` 252.
+- **`repeat`.** `run` again. Checks: `outcomes` `orders:loaded:0`, the same 252 rows, the same two order load ids, the same cursor.
+- **`resume`.** A fresh destination (`<journey>-resume`) against the touched source, then `run --page-size 5 --deadline <ms>` repeated at most 80 times until no outcome is `partial` or `skipped`. The deadline starts at 10 ms and grows by 10 ms after every run that loaded nothing. Checks: more than one run, every exit 0, `a-run-ended-partial`, `the-last-run-loaded`, `orders-rows-loaded-across-runs` 252, `more-than-one-load-wrote-rows`, `orders-load-ids` one per run that wrote rows, then the same end state as `touch` (252 distinct orders, `refunded-ids`, `changed-rows-stored`, cursor, no `progress`, source untouched).
+- **By hand.** `node verify/pipeline.ts seed-source --source-sqlite /tmp/x/src.db`, `node verify/pipeline.ts run --source-sqlite /tmp/x/src.db --sqlite /tmp/x/dst.db [--deadline 80 --page-size 5]`, `seed-source ... --touch 3 --grow 2`, `run` again, then `dump --sqlite /tmp/x/dst.db`.
+
+## Gotchas
+
+- There is no way to hang a SQL source mid-read, because the source is a database and not an HTTP server the harness owns. The crash-by-`SIGKILL` path (`crash`, `resume`, `windows`) and the cancel path are covered for REST only, and `sql-source-*/resume` is driven by `run --deadline`. A SQL source has no resumable kill test here.
+- `--deadline` is wall-clock time against a source that answers in milliseconds, so the number of runs and which runs end `partial` depend on the machine. The loop raises the deadline after runs that loaded nothing, and the checks do not depend on the run count. On a machine fast enough to finish in the first run that loads anything, `a-run-ended-partial` fails: that is a harness limit, not a product bug, so rerun with `--journey` once and report both.
+- The stored `progress` of a SQL source is a keyset position (`{ "version": 1, "after": [...] }`), not a URL. `parseState` reads no page from it, so `progress` checks only prove that it exists or is gone. They cannot show which row a run stopped after.
+- Only the destination's stored state is read. The checks do not compare the source's rows with the destination's column by column, and the `items` column is a `json` column on Postgres and DuckDB sources and text on SQLite. No journey covers a table without a primary key, composite keys, a cursor field with NULLs, `bigint` keys past 2^53 or microsecond timestamps: the unit and property tests in `packages/sql` and each database package own those.
+- `touch` rewrites orders 1 to 3 at `2026-06-01T00:0N` and `grow` adds orders at `2026-09-01T00:0N`, so the cursor does not stop at the boundary pair (`[249]`, `[250]`) the REST journeys end on.
+- `sql-source-postgres` writes its source tables to a schema it creates and never drops. `postgres.sh down` removes them with the container.

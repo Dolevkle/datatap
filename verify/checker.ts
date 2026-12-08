@@ -4,6 +4,7 @@ import type { CursorState, Snapshot } from "./report.ts";
 export interface Evidence {
   readonly destination: "sqlite" | "postgres" | "duckdb" | "filesystem";
   readonly snapshot: Snapshot;
+  readonly sourceTables: Readonly<Record<string, number>> | undefined;
   readonly log: (name: string) => ReadonlyArray<string>;
   readonly previousLoadIds: (step: string, table: string) => ReadonlyArray<string>;
   readonly previousRows: (step: string, table: string) => number | undefined;
@@ -172,6 +173,24 @@ export class Checker {
     this.equal(
       `${name}-state-cursor`,
       this.state === "missing" ? "missing" : this.state[name]?.cursor,
+      expected,
+    );
+    this.equal(
+      `${name}-cursor-matches-max-row`,
+      stats === "missing" ? "missing" : toInstant(stats.maxCursor),
+      expected.value,
+    );
+  }
+
+  instantCursor(expected: CursorState, name = "orders") {
+    const stats = this.table(name);
+    const stored = this.state === "missing" ? undefined : this.state[name]?.cursor;
+
+    this.equal(
+      `${name}-state-cursor`,
+      stored === undefined || stored === null
+        ? stored
+        : { ...stored, value: toInstant(stored.value ?? null) },
       expected,
     );
     this.equal(

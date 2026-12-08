@@ -5,3 +5,4 @@ export type {
   DestinationHarness,
   TimestampColumnReading,
 } from "./contract.ts";
+export * from "./source/index.ts";

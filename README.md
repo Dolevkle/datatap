@@ -155,6 +155,39 @@ const tap = datatap({ destination: duckdb({ path: "orders.duckdb" }) });
 
 Pass `{ instance }` instead of `{ path }` to write to a `DuckDBInstance` you own, in memory or on disk. Tables get native types (`BIGINT`, `DOUBLE`, `BOOLEAN`, `TIMESTAMPTZ`, `JSON`), `merge` upserts by `primaryKey`, and the sync state is queryable `JSON` in `_datatap_state`. DuckDB lets one process write a file at a time, so a run in a second process on the same file fails with a `transient` error until the first process closes it. `duckdb({ path })` closes the file once no run in your process uses it, so another process can open it after `run()` resolves. To read the file in the same process while datatap runs, open one `DuckDBInstance` yourself and pass it with `{ instance }`. datatap never closes an instance you pass, and a second `DuckDBInstance.create` on the same file opens a separate database that does not see datatap's writes. Runs of one table in one process wait for each other, and runs of different tables do not. [examples/products-duckdb.ts](examples/products-duckdb.ts) loads DummyJSON into a file and queries it.
 
+### Databases as sources
+
+`sqliteSource`, `postgresSource` and `duckdbSource` read tables out of a database, so you can copy your app's Postgres into DuckDB for analytics, or a SQLite file into Postgres. Each takes the same options as the destination of its package and returns a source whose `table(name, options)` is a resource:
+
+```ts
+import { datatap } from "datatap";
+import { duckdb } from "datatap/duckdb";
+import { postgresSource } from "datatap/postgres";
+
+const app = postgresSource({ connectionString: process.env.DATABASE_URL, schema: "public" });
+
+const orders = app.table("orders", {
+  primaryKey: "id",
+  cursor: { field: "updated_at" },
+  write: "merge",
+});
+
+await datatap({ destination: duckdb({ path: "analytics.duckdb" }) }).run([
+  app.table("customers", { primaryKey: "id", write: "replace" }),
+  orders,
+]);
+```
+
+- `name` is the table to read and the resource's name. `table` renames the table it is stored in. `primaryKey` and `cursor.field` are column names as the database spells them.
+- With a `cursor`, a run asks the database only for rows at or after the last loaded value (`WHERE updated_at >= ...`), and the engine drops the rows it already has at exactly that value.
+- With a `primaryKey`, the table is read in pages of `pageSize` rows (1,000 by default), ordered by the cursor and the key. Each page is one query and no transaction stays open on the source between pages. After each full page the run can checkpoint, so a run that fails or hits its `deadline` continues after the last stored row. `primaryKey` must be unique in the source table.
+- Without a `primaryKey`, the table is read in one query and held in memory, so give large tables one.
+- A source only runs `SELECT`. It creates no table and takes no lock in the database it reads, so a read-only user is enough. Each load opens its own connection and closes it when the load ends, fails or is cancelled.
+- Values keep their precision: 64-bit integers past 2^53 stay exact, `timestamptz` keeps its microseconds and becomes a `timestamp` column, and `numeric` becomes a number when it has at most 15 significant digits and stays exact text when it is wider (in a `<column>__v_text` column when the column already holds numbers). JSON objects are flattened into columns and arrays are stored as JSON, like records from an API. Dates and timestamps without a time zone are stored as the text the database prints.
+- A row whose cursor column is `NULL` has no place in the order. A first load without `cursor.start` fails on it with a `data` error. A load bounded by a cursor value does not see it.
+
+[examples/sqlite-to-duckdb.ts](examples/sqlite-to-duckdb.ts) copies a SQLite table into DuckDB and loads only the changed rows on the second run.
+
 ### Files and S3
 
 `datatap/filesystem` writes JSON Lines or Parquet files instead of database rows, to a local directory or to any S3-compatible object storage:
@@ -381,6 +414,7 @@ try {
 - **Long transactions.** A resource's transaction stays open while its data is extracted, up to its next checkpoint when its `load` yields positions. On SQLite the transaction takes the file's write lock when the first batch is written, and holds it until the commit. A second run on the same file waits for the lock for up to `busyTimeoutMs` (5000 by default, set with `sqlite({ path, busyTimeoutMs })`), then fails with a `transient` error. `0` fails at once. The wait does not block your app's event loop. On Postgres it is one long transaction. On DuckDB a run takes an in-process lock for its table when the first batch is written and holds it until the commit, so another run of the same table in the process waits for it, and a run in another process cannot open the file.
 - **State per table.** Each table keeps its own row in `_datatap_state`, and a run locks that row from its first write until its commit. Two runs that load different tables never touch each other's cursor. On Postgres and DuckDB they also never wait for each other. On SQLite the file's single write lock still makes the second writer wait.
 - **Deletes are not detected.** A record deleted at the source stays in your table with `append` and `merge`. Use `write: "replace"` or `fullRefresh` for sources where deletions matter.
+- **Pages of a SQL source are separate queries.** A row that changes while a table is being read can be read in its old or its new state, and a row inserted behind the page being read waits for the next run. With a `cursor` that only grows, no row is lost.
 - **One resource at a time.** Resources in a run load one after another.
 - **Nested arrays stay JSON.** They are stored as `json` or `jsonb` columns, not as child tables.
 - **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite` stores timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order. Postgres and DuckDB use `timestamptz`. All three keep microseconds and drop any digits past them.

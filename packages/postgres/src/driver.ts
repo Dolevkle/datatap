@@ -1,14 +1,11 @@
-import { DriverError, attemptPromise } from "@datatap/core/internal";
 import { SqlDriver, createStateTable } from "@datatap/sql";
-import type { OpenTransaction, SqlValue } from "@datatap/sql";
-import { Effect, Exit, Layer } from "effect";
-import { Pool } from "pg";
-import type { PoolClient, QueryResultRow } from "pg";
+import type { OpenTransaction } from "@datatap/sql";
+import { Effect, Layer } from "effect";
 
+import { PostgresClient } from "./connection.ts";
+import type { PostgresLocation } from "./connection.ts";
 import { postgresDialect } from "./dialect.ts";
 import { quote } from "./identifiers.ts";
-
-export type PostgresSource = { readonly connectionString: string } | { readonly pool: Pool };
 
 const CLOSED_CONNECTION_CHECK_INTERVAL = "1s";
 
@@ -16,49 +13,12 @@ const FIRST_VERSION_CHECKING_CLOSED_CONNECTIONS = 140_000;
 
 const LOCK = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 
-export const postgresDriver = (source: PostgresSource, schema: string) =>
+export const postgresDriver = (location: PostgresLocation, schema: string) =>
   Layer.effect(
     SqlDriver,
     Effect.gen(function* () {
       const dialect = postgresDialect(schema);
-      const pool =
-        "pool" in source
-          ? source.pool
-          : yield* Effect.acquireRelease(
-              Effect.sync(() => new Pool({ connectionString: source.connectionString, max: 1 })),
-              (owned) => Effect.promise(() => owned.end()),
-            );
-      let released: "no" | "returned" | "destroyed" = "no";
-      let connectionError: Error | undefined;
-      const recordConnectionError = (error: Error) => {
-        connectionError ??= error;
-      };
-      const release = (connected: PoolClient, destroy: boolean) => {
-        if (released === "no") {
-          released = destroy ? "destroyed" : "returned";
-          connected.off("error", recordConnectionError);
-          connected.release(destroy);
-        }
-      };
-      const client = yield* Effect.acquireRelease(
-        attemptPromise(() => pool.connect()).pipe(
-          Effect.tap((connected) =>
-            Effect.sync(() => {
-              connected.on("error", recordConnectionError);
-            }),
-          ),
-        ),
-        (connected, exit) => Effect.sync(() => release(connected, Exit.isFailure(exit))),
-      );
-      const run = <R extends QueryResultRow = QueryResultRow>(
-        sql: string,
-        values: ReadonlyArray<SqlValue> = [],
-      ) =>
-        attemptPromise(() => client.query<R>(sql, [...values])).pipe(
-          Effect.mapError((error) =>
-            connectionError === undefined ? error : new DriverError({ cause: connectionError }),
-          ),
-        );
+      const { run, destroy, destroyed } = yield* PostgresClient;
 
       const version = yield* run<{ readonly version: number }>(
         "SELECT current_setting('server_version_num')::int AS version",
@@ -74,8 +34,8 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
 
       const transaction: OpenTransaction = {
         commit: Effect.asVoid(run("COMMIT")),
-        rollback: Effect.suspend(() =>
-          released === "destroyed" ? Effect.void : Effect.asVoid(run("ROLLBACK")),
+        rollback: Effect.flatMap(destroyed, (gone) =>
+          gone ? Effect.void : Effect.asVoid(run("ROLLBACK")),
         ),
       };
 
@@ -93,16 +53,18 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
 
           return transaction;
         },
-        Effect.onInterrupt(() => Effect.sync(() => release(client, true))),
+        Effect.onInterrupt(() => destroy),
         Effect.onError(() =>
-          released === "destroyed"
-            ? Effect.void
-            : run("ROLLBACK").pipe(
-                Effect.ignore({
-                  log: "Warn",
-                  message: "Rolling back the transaction that failed to open failed",
-                }),
-              ),
+          Effect.flatMap(destroyed, (gone) =>
+            gone
+              ? Effect.void
+              : run("ROLLBACK").pipe(
+                  Effect.ignore({
+                    log: "Warn",
+                    message: "Rolling back the transaction that failed to open failed",
+                  }),
+                ),
+          ),
         ),
       );
 
@@ -114,4 +76,4 @@ export const postgresDriver = (source: PostgresSource, schema: string) =>
         open,
       });
     }),
-  );
+  ).pipe(Layer.provide(PostgresClient.layer(location)));

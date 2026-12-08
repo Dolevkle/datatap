@@ -23,7 +23,7 @@ const REJECTED_CREDENTIALS: FailureClassification = {
 
 const MISSING_PRIVILEGE: FailureClassification = {
   kind: "auth",
-  hint: "The user in the connection string lacks a privilege this run needs. Grant it CREATE on the schema and the table privileges, or connect as another user.",
+  hint: "The user in the connection string lacks a privilege this run needs. Grant it the privileges it needs (SELECT on the table to read it; CREATE on the schema and the table privileges to write it), or connect as another user.",
 };
 
 const REJECTED_VALUE: FailureClassification = {

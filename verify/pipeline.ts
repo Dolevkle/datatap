@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { fileFormat, integer, options, positionals } from "./options.ts";
 import { isNumber, isString, read } from "./read.ts";
+import { seedSource, sourceRowCounts, sourceTarget } from "./sql-source/database.ts";
+import type { SourceTarget } from "./sql-source/database.ts";
 import { START } from "./shop.fixture.ts";
 
 const POSITION = Symbol.for("@datatap/core/position");
@@ -59,9 +61,41 @@ const destination = async (): Promise<Destination> => {
   return process.exit(2);
 };
 
+const sqlResources = async (target: SourceTarget): Promise<ReadonlyArray<Resource>> => {
+  const pageSize = integer("page-size", options["page-size"]);
+  const source =
+    target.kind === "sqlite"
+      ? (await import("datatap/sqlite")).sqliteSource({ path: target.path })
+      : target.kind === "duckdb"
+        ? (await import("datatap/duckdb")).duckdbSource({ path: target.path })
+        : (await import("datatap/postgres")).postgresSource({
+            connectionString: target.url,
+            schema: target.schema,
+          });
+  const customers = source.table("customers", {
+    write: "replace",
+    primaryKey: "id",
+    pageSize,
+  });
+  const orders = source.table("orders", {
+    write: "merge",
+    primaryKey: "id",
+    cursor: { field: "updated_at", start: new Date(START).toISOString() },
+    pageSize,
+  });
+
+  return [customers, options["no-checkpoints"] ? withoutCheckpoints(orders) : orders].filter(
+    (resource) => options.only === undefined || resource.name === options.only,
+  );
+};
+
 const run = async () => {
-  if (options.api === undefined) {
-    console.error("Pass --api <url printed by serve>");
+  const sqlSource = sourceTarget();
+
+  if (options.api === undefined && sqlSource === undefined) {
+    console.error(
+      "Pass --api <url printed by serve>, or --source-sqlite <file>, --source-postgres <url> or --source-duckdb <file>",
+    );
     process.exit(2);
   }
 
@@ -155,7 +189,7 @@ const run = async () => {
   };
 
   interface Attempt {
-    readonly resources: ReturnType<typeof mainResources>;
+    readonly resources: ReadonlyArray<Resource>;
     readonly signal: AbortSignal;
     readonly tag: "" | "holder-";
     readonly onProgress: (event: { readonly kind: string; readonly resource: string }) => void;
@@ -204,9 +238,10 @@ const run = async () => {
     controller.abort();
   });
 
-  const mainAttempt = () =>
+  const mainAttempt = async () =>
     attempt({
-      resources: mainResources(options.api ?? ""),
+      resources:
+        sqlSource === undefined ? mainResources(options.api ?? "") : await sqlResources(sqlSource),
       signal: controller.signal,
       tag: "",
       onProgress: () => {},
@@ -292,6 +327,8 @@ const check = async (step: string | undefined) => {
   }
 
   const [taken, { checkStep }] = await Promise.all([snapshot(), import("./checks.ts")]);
+  const source = sourceTarget();
+  const sourceTables = source === undefined ? undefined : await sourceRowCounts(source);
   const prefix = step.replace("/", "-");
 
   writeFileSync(
@@ -301,6 +338,7 @@ const check = async (step: string | undefined) => {
 
   const { results, notes } = checkStep(step, {
     ...taken,
+    sourceTables,
     previousLoadIds: (previous, table) => {
       const path = join(evidence, `${previous.replace("/", "-")}.dump.json`);
       const stored: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
@@ -343,6 +381,22 @@ if (command === "serve") {
   serve();
 } else if (command === "run") {
   await run();
+} else if (command === "seed-source") {
+  const target = sourceTarget();
+
+  if (target === undefined) {
+    console.error(
+      "Usage: seed-source (--source-sqlite FILE | --source-postgres URL [--source-schema NAME] | --source-duckdb FILE) [--orders N] [--touch K] [--grow K]",
+    );
+    process.exit(2);
+  }
+
+  await seedSource(
+    target,
+    integer("orders", options.orders),
+    integer("touch", options.touch),
+    integer("grow", options.grow),
+  );
 } else if (command === "dump") {
   await dump();
 } else if (command === "check") {
@@ -365,7 +419,7 @@ if (command === "serve") {
   await createBucket(options);
 } else {
   console.error(
-    "Usage: node verify/pipeline.ts serve|run|dump|check|wait-blocked|drop-idle|hold-commits|create-bucket [options]",
+    "Usage: node verify/pipeline.ts serve|run|seed-source|dump|check|wait-blocked|drop-idle|hold-commits|create-bucket [options]",
   );
   process.exitCode = 2;
 }
