@@ -4,6 +4,8 @@
 
 Tap into any data source from TypeScript. datatap pulls data from APIs, databases and files into your own database, with incremental sync, schema inference and typed tables.
 
+**[Documentation](https://datatap.mintlify.site/)**
+
 > Early development. Nothing is published yet.
 
 ## Quick start
