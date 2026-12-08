@@ -29,6 +29,12 @@
     "allowUnusedLabels": false,
     "noUncheckedSideEffectImports": true,
 
-    "plugins": [{ "name": "@effect/language-service", "diagnostics": false }]
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": false,
+        "effectFn": ["untraced", "span"]
+      }
+    ]
   }
 }

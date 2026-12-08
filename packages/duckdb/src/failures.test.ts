@@ -40,18 +40,17 @@ const rejection = async (run: Promise<unknown>) =>
     (error: unknown) => error,
   );
 
-const failureKind = (statement: string, setup?: string) =>
-  Effect.gen(function* () {
-    const { connection } = yield* memoryDatabase;
+const failureKind = Effect.fnUntraced(function* (statement: string, setup?: string) {
+  const { connection } = yield* memoryDatabase;
 
-    if (setup !== undefined) {
-      yield* Effect.promise(() => connection.run(setup));
-    }
+  if (setup !== undefined) {
+    yield* Effect.promise(() => connection.run(setup));
+  }
 
-    const error = yield* Effect.promise(() => rejection(connection.run(statement)));
+  const error = yield* Effect.promise(() => rejection(connection.run(statement)));
 
-    return classifyDuckdbError(error)?.kind;
-  });
+  return classifyDuckdbError(error)?.kind;
+});
 
 describe("classifying the errors DuckDB raises", () => {
   it.effect("treats a NOT NULL violation as data", () =>

@@ -19,13 +19,15 @@ afterAll(async () => {
   await pool.end();
 });
 
-const valueOf = (sql: string, values: ReadonlyArray<SqlValue>) =>
-  Effect.gen(function* () {
+const valueOf = Effect.fnUntraced(
+  function* (sql: string, values: ReadonlyArray<SqlValue>) {
     const reader = yield* SqlReader;
     const rows = yield* reader.query({ sql, values });
 
     return rows[0]?.["v"];
-  }).pipe(Effect.provide(postgresReader({ pool }, "public")));
+  },
+  (effect) => Effect.provide(effect, postgresReader({ pool }, "public")),
+);
 
 const intBetween = (minimum: number, maximum: number) =>
   Schema.Int.check(Schema.isBetween({ minimum, maximum }));

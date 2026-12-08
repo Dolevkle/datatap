@@ -14,18 +14,17 @@ import {
 
 const Kind = Schema.Literals(["instance", "path"]);
 
-const openDatabase = (kind: typeof Kind.Type) =>
-  Effect.gen(function* () {
-    if (kind === "instance") {
-      const { instance, connection } = yield* memoryDatabase;
+const openDatabase = Effect.fnUntraced(function* (kind: typeof Kind.Type) {
+  if (kind === "instance") {
+    const { instance, connection } = yield* memoryDatabase;
 
-      return { destination: () => duckdb({ instance }), connection };
-    }
+    return { destination: () => duckdb({ instance }), connection };
+  }
 
-    const { path, connection } = yield* fileDatabase;
+  const { path, connection } = yield* fileDatabase;
 
-    return { destination: () => duckdb({ path }), connection };
-  });
+  return { destination: () => duckdb({ path }), connection };
+});
 
 const eventsOf = (id: number) => resource("events", { load: () => [{ id }] });
 

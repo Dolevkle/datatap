@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -507,6 +507,18 @@ const findEffectLeaksInDtsGraph = (
   return leaks;
 };
 
+const LintReport = Schema.fromJsonString(
+  Schema.Struct({
+    diagnostics: Schema.Array(Schema.Struct({ filename: Schema.String, code: Schema.String })),
+  }),
+);
+
+const ruleOfCanary = (file: string): string => {
+  const [plugin = "", rule = ""] = file.split(".");
+
+  return `${plugin}(${rule})`;
+};
+
 const ForbiddenEffectTypeName = Schema.Literals([
   "Effect",
   "Layer",
@@ -755,6 +767,35 @@ describe("workspace architecture contracts", () => {
         expect(leaks).toStrictEqual([]);
       },
     );
+  });
+
+  describe("lint canaries", () => {
+    const canaryDir = "lint-canaries";
+    let reported: ReadonlyArray<string> = [];
+
+    beforeAll(() => {
+      const { stdout } = spawnSync(
+        path.join(repoRoot, "node_modules/.bin/vp"),
+        ["lint", "--format", "json", canaryDir],
+        { cwd: repoRoot, encoding: "utf8", env: { ...process.env, DATATAP_LINT_CANARIES: "1" } },
+      );
+      const report = Schema.decodeSync(LintReport)(stdout.slice(stdout.indexOf("{")));
+
+      reported = report.diagnostics.map(({ filename, code }) => `${filename}: ${code}`);
+    });
+
+    it("each fail the lint rule their file name spells, so a silenced rule fails here", () => {
+      const silent = readdirSync(path.join(repoRoot, canaryDir))
+        .filter((file) => file.endsWith(".ts"))
+        .map((file) => `${canaryDir}/${file}: ${ruleOfCanary(file)}`)
+        .filter((expected) => !reported.includes(expected))
+        .map(
+          (expected) =>
+            `${expected} was not reported. Check the rule in vite.config.ts and the Effect plugin options in tsconfig.base.json.`,
+        );
+
+      expect(silent).toStrictEqual([]);
+    });
   });
 
   it("keeps .agents/skills and .claude/skills symlinks valid and in sync", () => {

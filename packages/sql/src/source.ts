@@ -51,27 +51,30 @@ const toKeyList = (key: string | ReadonlyArray<string> | undefined) =>
 const dataFault = (source: string, table: string, message: string, hint?: string) =>
   new SqlReadError({ source, table, message, kind: "data", hint, cause: message });
 
-const firstBound = (source: string, plan: ReadPlan, context: ResourceContext) =>
-  Effect.gen(function* () {
-    if (plan.paged && context.resumeFrom !== undefined) {
-      const key = yield* decodePosition(context.resumeFrom, plan.orderKey.length).pipe(
-        Effect.mapError((detail) =>
-          dataFault(
-            source,
-            plan.table,
-            `Table "${plan.table}" cannot resume from its stored position: ${detail}.`,
-            "Run with restart: true to start again from the last completed cursor.",
-          ),
+const firstBound = Effect.fnUntraced(function* (
+  source: string,
+  plan: ReadPlan,
+  context: ResourceContext,
+) {
+  if (plan.paged && context.resumeFrom !== undefined) {
+    const key = yield* decodePosition(context.resumeFrom, plan.orderKey.length).pipe(
+      Effect.mapError((detail) =>
+        dataFault(
+          source,
+          plan.table,
+          `Table "${plan.table}" cannot resume from its stored position: ${detail}.`,
+          "Run with restart: true to start again from the last completed cursor.",
         ),
-      );
+      ),
+    );
 
-      return { kind: "after", key } satisfies Bound;
-    }
+    return { kind: "after", key } satisfies Bound;
+  }
 
-    return context.lastValue === undefined
-      ? ({ kind: "start" } satisfies Bound)
-      : ({ kind: "from", value: context.lastValue } satisfies Bound);
-  });
+  return context.lastValue === undefined
+    ? ({ kind: "start" } satisfies Bound)
+    : ({ kind: "from", value: context.lastValue } satisfies Bound);
+});
 
 const pageItems = (
   source: string,

@@ -56,6 +56,22 @@ Use `vp test --since-last-run` during the inner loop. Before saying a change is 
 6. `vp run verify:all` (or narrowed with `-- --destination ...` / `-- --no-docker`) when changing `packages/core`, a destination, or `datatap/rest`. Quote the run and dump output; add a journey to the feature map if none covers the changed behavior. Docs/tests/examples-only changes can skip `verify` (say why).
 7. `vp run changeset` for any change under `packages/*` (`vp run changeset --empty` when nothing needs a release). CI runs `vp exec changeset status --since=origin/main` on pull requests.
 
+## Rules and what enforces them
+
+Each rule below came from a mistake that happened more than once. When you add a lint rule for a new one, add a file to `lint-canaries/` named `<plugin>.<rule>.ts` that breaks it. `workspace.contract.test.ts` lints that folder and fails when a rule stops reporting its canary.
+
+| Rule                                                                          | Enforced by                                                                                       | Canary                                              |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| A function that returns `Effect.gen` is an `Effect.fn` or `Effect.fnUntraced` | `effecttsgo/effect-fn-opportunity`, with `effectFn: ["untraced", "span"]` in `tsconfig.base.json` | `lint-canaries/effecttsgo.effect-fn-opportunity.ts` |
+| No comments in code                                                           | `landmines/no-comments`                                                                           | `lint-canaries/landmines.no-comments.ts`            |
+| Tests do not replace a dependency with `vi.mock`                              | `landmines/no-test-doubles`                                                                       | `lint-canaries/landmines.no-test-doubles.test.ts`   |
+| Only `datatap.ts` and `internal.ts` in `packages/core/src` run an Effect      | `no-restricted-properties` in `vite.config.ts`                                                    | none, the rule is scoped to a path                  |
+| `packages/core`, `packages/sql`, and `packages/rest` import no `node:` module | `no-restricted-imports` in `vite.config.ts`                                                       | none, the rule is scoped to a path                  |
+| A change under `packages/*` has a changeset                                   | `changeset status` in CI                                                                          |                                                     |
+| Every umbrella subpath has an example                                         | `workspace.contract.test.ts`                                                                      |                                                     |
+| Public declarations expose no Effect type                                     | `workspace.contract.test.ts`                                                                      |                                                     |
+| Every package is assigned to a CI shard                                       | `verify/affected.ts` throws and names the list                                                    |                                                     |
+
 ## Testing judgment
 
 Linters enforce test file naming, `vite-plus/test` imports, no test doubles, no comments, and no `setTimeout`/`msw` `delay`/`Effect.runPromise` in tests. Beyond what lint checks:

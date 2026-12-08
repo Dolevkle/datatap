@@ -85,6 +85,7 @@ const ignorePatterns = [
   ".claude/**",
   ".agents/**",
   "verify/formal/**",
+  ...(process.env["DATATAP_LINT_CANARIES"] === "1" ? [] : ["lint-canaries/**"]),
 ];
 
 export default defineConfig({

@@ -8,12 +8,11 @@ import { connectionCount, memoryDatabase, select } from "./duckdb.test-utils.ts"
 
 const sql = (text: string): SqlStatement => ({ sql: text, values: [] });
 
-const driverOn = (instance: Parameters<typeof duckdbDriver>[0]) =>
-  Effect.gen(function* () {
-    const context = yield* Layer.build(duckdbDriver(instance));
+const driverOn = Effect.fnUntraced(function* (instance: Parameters<typeof duckdbDriver>[0]) {
+  const context = yield* Layer.build(duckdbDriver(instance));
 
-    return yield* SqlDriver.pipe(Effect.provideContext(context));
-  });
+  return yield* SqlDriver.pipe(Effect.provideContext(context));
+});
 
 const tables = "SELECT table_name FROM information_schema.tables WHERE table_name = 't'";
 
