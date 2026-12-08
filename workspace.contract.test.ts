@@ -541,6 +541,22 @@ describe("workspace architecture contracts", () => {
     expect(findManifestViolations(umbrella, packages)).toStrictEqual([]);
   });
 
+  it("keeps an example that imports every umbrella subpath", () => {
+    const umbrella = readManifest(path.join(packagesDir, "datatap/package.json"));
+    const examplesDir = path.join(repoRoot, "examples");
+    const examples = readdirSync(examplesDir)
+      .filter((file) => file.endsWith(".ts"))
+      .map((file) => readFileSync(path.join(examplesDir, file), "utf8"))
+      .join("\n");
+    const missing = umbrella.exports
+      .map(([subpath]) => subpath.replace(/^\.\/?/, ""))
+      .filter((subpath) => subpath !== "" && subpath !== "package.json")
+      .filter((subpath) => !examples.includes(`from "datatap/${subpath}"`))
+      .map((subpath) => `add an examples/*.ts program that imports "datatap/${subpath}"`);
+
+    expect(missing).toStrictEqual([]);
+  });
+
   it.prop(
     "detects missing umbrella exports even when a package uses conditional object exports",
     [SubpathName, SubpathName, Schema.Literals(["import-only", "types-and-import", "string"])],

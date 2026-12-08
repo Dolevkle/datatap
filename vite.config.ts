@@ -50,6 +50,33 @@ const mswDelayRestriction = {
   message: "Avoid wall-clock delays in tests. Await a real signal or use Effect TestClock instead.",
 };
 
+const abortSignalTimeoutRestriction = {
+  object: "AbortSignal",
+  property: "timeout",
+  message:
+    "Use Effect.timeout* with an AbortController so timeouts run on Effect Clock and work with TestClock.",
+};
+
+const effectRunRestrictions = [
+  "runCallback",
+  "runCallbackWith",
+  "runFork",
+  "runForkWith",
+  "runPromise",
+  "runPromiseExit",
+  "runPromiseExitWith",
+  "runPromiseWith",
+  "runSync",
+  "runSyncExit",
+  "runSyncExitWith",
+  "runSyncWith",
+].map((property) => ({
+  object: "Effect",
+  property,
+  message:
+    "Only packages/core/src/datatap.ts and packages/core/src/internal.ts run Effects. Return the Effect, or cross to a Promise with run or fromEffect from @datatap/core/internal.",
+}));
+
 const ignorePatterns = [
   ...cloudflare.ignorePatterns,
   "**/dist/**",
@@ -180,7 +207,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["packages/*/src/index.ts"],
+        files: ["packages/*/src/index.ts", "packages/core/src/internal.ts"],
         rules: {
           "landmines/max-exports-per-module": "off",
         },
@@ -197,13 +224,15 @@ export default defineConfig({
           "no-restricted-imports": ["error", { paths: testOnlyImports }],
           "no-restricted-properties": [
             "error",
-            {
-              object: "AbortSignal",
-              property: "timeout",
-              message:
-                "Use Effect.timeout* with an AbortController so timeouts run on Effect Clock and work with TestClock.",
-            },
+            abortSignalTimeoutRestriction,
+            ...effectRunRestrictions,
           ],
+        },
+      },
+      {
+        files: ["packages/core/src/datatap.ts", "packages/core/src/internal.ts"],
+        rules: {
+          "no-restricted-properties": ["error", abortSignalTimeoutRestriction],
         },
       },
       {

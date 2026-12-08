@@ -12,7 +12,7 @@ Open-source TypeScript library for pulling data from any source (APIs, databases
 - `packages/duckdb`: DuckDB destination (`duckdb`) and source (`duckdbSource`) on `@duckdb/node-api`, built on `@datatap/sql`. Takes an in-process per-table lock before `BEGIN` because DuckDB fails conflicting transactions instead of waiting.
 - `packages/filesystem`: JSON Lines and Parquet destination written in Effect behind `fromEffect`, writing through the Promise `Storage` interface (`localDirectory()` on `node:fs`; `s3()` on optional peer `@aws-sdk/client-s3`). Tests start Floci via Testcontainers; **Docker must be running**.
 - `packages/rest`: runtime-agnostic declarative REST source (`rest().resource()`). Effect `RestClient` handles fetch, auth, retries, and throttling. Tests use MSW (`src/msw.test-utils.ts`).
-- `examples`: runnable programs against real APIs/files (`vpx examples/<name>.ts`), type-checked and linted but not run in tests. Update when a public API changes, and add one for each new source or destination.
+- `examples`: runnable programs against real APIs/files (`vpx examples/<name>.ts`), type-checked and linted but not run in tests. Update when a public API changes, and add one for each new source or destination (`workspace.contract.test.ts` fails when an umbrella subpath has no example).
 - `testing`: private `@datatap/testing` package with shared conformance tests for destinations (`describeDestinationContract`) and SQL sources (`describeSourceContract`).
 - `verify`: private harness for end-to-end verification (`node verify/pipeline.ts serve|run|dump|check`), formal model checkers (`verify/formal/`), and journey/mutation scripts (`verify/scripts/`, `verify/mutations/`). Keep updated with public API changes.
 - `docs/architecture.md`: concepts, run lifecycle, design decisions, and roadmap. Read before changing the engine; update when a decision changes.
@@ -54,7 +54,7 @@ Use `vp test --since-last-run` during the inner loop. Before saying a change is 
 4. `vp run verify:formal` when touching verified filesystem or REST token-cache protocol code.
 5. `vp run mutate:diff` when touching non-test files under `packages/*/src`. Close every observable `[Survived]` or `[NoCoverage]` mutant and quote the score table (CI does not run Stryker). Skip and say so if no source files changed.
 6. `vp run verify:all` (or narrowed with `-- --destination ...` / `-- --no-docker`) when changing `packages/core`, a destination, or `datatap/rest`. Quote the run and dump output; add a journey to the feature map if none covers the changed behavior. Docs/tests/examples-only changes can skip `verify` (say why).
-7. `vp run changeset` for any change affecting a published package.
+7. `vp run changeset` for any change under `packages/*` (`vp run changeset --empty` when nothing needs a release). CI runs `vp exec changeset status --since=origin/main` on pull requests.
 
 ## Testing judgment
 
@@ -69,7 +69,7 @@ Linters enforce test file naming, `vite-plus/test` imports, no test doubles, no 
 
 Before writing Effect code, read `packages/core/node_modules/effect/AGENTS.md` completely (and search `packages/core/node_modules/effect/src` for uncovered APIs). Do not rely on Effect v2/v3 memory. Follow `packages/core/src/engine` as the reference:
 
-- **Services and facades.** Model engine dependencies as `Context.Service` classes with a static `layer`. Only a package's public facade (`datatap.ts`, `rest.ts`) provides layers and runs Effects.
+- **Services and facades.** Model engine dependencies as `Context.Service` classes with a static `layer`. Only a package's public facade (`datatap.ts`, `rest.ts`) provides layers. Lint allows `Effect.run*` only in `packages/core/src/datatap.ts` and `packages/core/src/internal.ts`; other packages cross to a Promise with `run` or `fromEffect` from `@datatap/core/internal`.
 - **Tracing vs hot paths.** Use `Effect.fn("Name")` where a tracing span helps (one per pipeline step) and `Effect.fnUntraced` in hot paths and helpers.
 - **Boundaries.** Decode untrusted external data with `Schema` and use `Predicate` instead of hand-written type guards. Map foreign errors once at the boundary (`Effect.tryPromise({ try, catch })`), never deep inside logic.
 - **Resources and cleanup.** Manage resources with `Effect.acquireRelease` or `Effect.acquireUseRelease`. Never swallow failures silently; use `Effect.ignore({ log: "Warn", message })` for best-effort cleanup.
