@@ -11,6 +11,8 @@ const TABLE = "items";
 
 type CellValue = Row[string];
 
+export type RowIdentity = "bag" | "key";
+
 export interface Snapshot {
   readonly state: DecodedTableState | undefined;
   readonly rows: ReadonlyArray<Row>;
@@ -125,14 +127,21 @@ const snapshotTarget = async (
   };
 };
 
-const snapshotMemory = async (destination: MemoryDestination): Promise<Snapshot> => {
+const lastRowPerId = (rows: ReadonlyArray<Row>) => [
+  ...new Map(rows.map((row) => [String(row["id"]), row])).values(),
+];
+
+const snapshotMemory = async (
+  destination: MemoryDestination,
+  rowIdentity: RowIdentity,
+): Promise<Snapshot> => {
   const state = await readDecodedState(destination, TABLE);
   const hasTable = destination.tables().some(({ name }) => name === TABLE);
   const rows = hasTable ? destination.rows(TABLE) : [];
 
   return {
     state,
-    rows: canonicalizeRows(rows, state?.schema),
+    rows: canonicalizeRows(rowIdentity === "key" ? lastRowPerId(rows) : rows, state?.schema),
   };
 };
 
@@ -164,6 +173,7 @@ export const runDifferential = async (
   destination: Destination,
   readRows: (table: string) => Promise<ReadonlyArray<Row>>,
   scenario: DifferentialScenario,
+  rowIdentity: RowIdentity = "bag",
 ) => {
   const reference = memory();
   const targetTap = datatap({ destination, batchSize: scenario.batchSize });
@@ -175,7 +185,7 @@ export const runDifferential = async (
   await targetTap.run(seedResource());
 
   const seedActual = await snapshotTarget(destination, readRows);
-  const seedExpected = await snapshotMemory(reference);
+  const seedExpected = await snapshotMemory(reference, rowIdentity);
   let failureOutcome = "skipped";
   let afterFailure = seedActual;
 
@@ -209,7 +219,7 @@ export const runDifferential = async (
       seed: seedExpected,
       failureOutcome: scenario.failNext ? "ExtractError" : "skipped",
       afterFailure: seedActual,
-      final: await snapshotMemory(reference),
+      final: await snapshotMemory(reference, rowIdentity),
     },
   };
 };
