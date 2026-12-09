@@ -98,7 +98,7 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 
 ## Coverage record
 
-- **Sync commit:** `e4ba350c99a749dd3343e114884f3b855a9860d2`
+- **Sync commit:** `75e926237852fadd210297dff4ad358f7f005435`
 - **Covered files and functions:**
   - `packages/rest/src/token-cache.ts`: `TokenState` (`:8-11`), `Step` (`:13-16`), `expiryOf` (`:26-34`), `stepOf` (`:38-48`), `settle` (`:50-62`), `accessToken` (`:64-95`), `discardToken` (`:97-98`).
   - `packages/rest/src/client.ts`: `credentialsFor` (`:197-217`), `sendOnce` (`:224-257`), `send` (`:259-270`).
