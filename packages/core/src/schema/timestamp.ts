@@ -59,3 +59,20 @@ export const parseIsoTimestampMicros = (value: string): bigint | undefined => {
 };
 
 export const isIsoTimestamp = (value: string) => parseIsoTimestampMicros(value) !== undefined;
+
+const MICROS_PER_SECOND = 1_000_000n;
+
+const FIRST_MICROSECOND_OF_YEAR_1 = BigInt(new Date(0).setUTCFullYear(1, 0, 1)) * 1000n;
+
+export const toUtcTimestamp = (value: string) => {
+  const micros = parseIsoTimestampMicros(value);
+
+  if (micros === undefined || micros < FIRST_MICROSECOND_OF_YEAR_1) {
+    return value;
+  }
+
+  const fraction = ((micros % MICROS_PER_SECOND) + MICROS_PER_SECOND) % MICROS_PER_SECOND;
+  const whole = new Date(Number((micros - fraction) / 1000n)).toISOString().slice(0, 19);
+
+  return `${whole}.${fraction.toString().padStart(MICROSECOND_DIGITS, "0")}Z`;
+};

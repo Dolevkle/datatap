@@ -5,7 +5,7 @@ import { datatap } from "../datatap.ts";
 import { memory } from "../memory.ts";
 import { intBetween } from "../property.test-utils.ts";
 import { resource } from "../resource.ts";
-import { isIsoTimestamp, parseIsoTimestampMicros } from "./timestamp.ts";
+import { isIsoTimestamp, parseIsoTimestampMicros, toUtcTimestamp } from "./timestamp.ts";
 
 const TimeOfDay = {
   hour: intBetween(0, 25),
@@ -126,6 +126,34 @@ describe("ISO timestamps", () => {
         text,
         timestamp: valid,
         micros: valid ? epochMicrosOf(parts) : undefined,
+      });
+    },
+    { arbitrary: { runs: 2000, size: 40 } },
+  );
+});
+
+const utcTextOf = (micros: bigint) => {
+  const belowMillisecond = ((micros % 1000n) + 1000n) % 1000n;
+  const toMillisecond = new Date(Number((micros - belowMillisecond) / 1000n)).toISOString();
+
+  return `${toMillisecond.slice(0, -1)}${digits(Number(belowMillisecond), 3)}Z`;
+};
+
+describe("ISO timestamps written as UTC", () => {
+  it.prop(
+    "name the same instant with six fraction digits and Z, and stay as they are when they are not a timestamp or the UTC instant is before year 1",
+    [DateTime],
+    ([parts]) => {
+      const text = spell(parts);
+      const micros = epochMicrosOf(parts);
+      const written =
+        isCalendarInstant(parts) &&
+        micros < FIRST_MICROSECOND_OF_YEAR_10000 &&
+        micros >= BigInt(new Date(0).setUTCFullYear(1, 0, 1)) * 1000n;
+
+      expect({ text, utc: toUtcTimestamp(text) }).toStrictEqual({
+        text,
+        utc: written ? utcTextOf(micros) : text,
       });
     },
     { arbitrary: { runs: 2000, size: 40 } },
