@@ -1,0 +1,14 @@
+description: A response with errors next to data is accepted, so the partial data of a failed page is stored.
+diff --git a/packages/graphql/src/failure.ts b/packages/graphql/src/failure.ts
+index db24bc0..625cd27 100644
+--- a/packages/graphql/src/failure.ts
++++ b/packages/graphql/src/failure.ts
+@@ -41,7 +41,7 @@ const describeError = (error: JsonValue) => {
+ export const graphqlFailureOf: BodyFailureOf = (headers, body) => {
+   const errors = isJsonObject(body) ? body["errors"] : undefined;
+ 
+-  if (!Array.isArray(errors) || errors.length === 0) {
++  if (!Array.isArray(errors) || errors.length === 0 || (isJsonObject(body) && isJsonObject(body["data"]))) {
+     return undefined;
+   }
+ 

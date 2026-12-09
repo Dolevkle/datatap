@@ -1,0 +1,14 @@
+description: The request for the next page carries only the new after cursor and drops first and the cursor variable.
+diff --git a/packages/graphql/src/connection.ts b/packages/graphql/src/connection.ts
+index a9c0dae..d240188 100644
+--- a/packages/graphql/src/connection.ts
++++ b/packages/graphql/src/connection.ts
+@@ -158,7 +158,7 @@ const afterPage = (pageInfo: JsonValue | undefined, { request }: Page): NextPage
+       ...request,
+       body: {
+         ...request.body,
+-        variables: { ...(isJsonObject(variables) ? variables : NO_VARIABLES), after },
++        variables: { after },
+       },
+     },
+   };
