@@ -62,11 +62,8 @@ export const checkSaved = async (harness: SourceHarness) => {
   );
 
   return {
-    actual: {
-      loadIds: destination.rows("items").map((row) => row["_datatap_load_id"]),
-      rows: byId(storedRows(destination, "items")),
-    },
-    expected: { loadIds: [run.loadId], rows: [labelled(1)] },
+    actual: destination.rows("items").map((row) => ({ ...row, id: asBigInt(row["id"]) })),
+    expected: [{ _datatap_load_id: run.loadId, ...labelled(1) }],
   };
 };
 
