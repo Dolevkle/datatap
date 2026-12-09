@@ -4,7 +4,13 @@ import { concurrentRaceStep } from "../filesystem.checks.ts";
 
 type Step = (check: Checker) => void;
 
-const KILLED_JOURNEYS = new Set(["crash", "crash-open-stage", "resume", "windows"]);
+const KILLED_JOURNEYS = new Set([
+  "crash",
+  "crash-open-stage",
+  "resume",
+  "graphql-resume",
+  "windows",
+]);
 
 const stagesOf = (check: Checker) =>
   check.evidence.snapshot.strays.filter((stray) => stray.startsWith("stage:"));
