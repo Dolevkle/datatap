@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 
+import { graphqlEndpoint } from "./graphql/server.ts";
 import { integer, options } from "./options.ts";
 import { oauthEndpoints, sendJson } from "./oauth.server.ts";
 import {
@@ -89,6 +90,17 @@ export const serve = () => {
     hangToken: options["hang-token"],
     hanging,
   });
+  const graphql = graphqlEndpoint({
+    orders: all,
+    hangOnPage,
+    throttle: integer("throttle", options.throttle),
+    throttleAfter: integer("throttle-after", options["throttle-after"]),
+    partialOnPage:
+      options["partial-on-page"] === undefined
+        ? undefined
+        : integer("partial-on-page", options["partial-on-page"]),
+    hanging,
+  });
   let hangCustomers = options["hang-customers"];
   let hangOrders = hangOnPage !== undefined;
 
@@ -100,6 +112,7 @@ export const serve = () => {
       hangCustomers = false;
       hangOrders = false;
       oauth.release();
+      graphql.release();
       hanging.splice(0).forEach((respond) => {
         respond();
       });
@@ -114,6 +127,11 @@ export const serve = () => {
 
     if (url.pathname === "/orders/search") {
       void oauth.handleSearch(request, response, url);
+      return;
+    }
+
+    if (url.pathname === "/graphql") {
+      void graphql.handle(request, response, url);
       return;
     }
 

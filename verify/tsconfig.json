@@ -6,6 +6,7 @@
   "include": [
     "*.ts",
     "sql-source/*.ts",
+    "graphql/*.ts",
     "packed/*.ts",
     "clickhouse/*.ts",
     "redis/*.ts",

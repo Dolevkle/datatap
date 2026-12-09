@@ -16,7 +16,7 @@ export const sendJson = (
   response.end(JSON.stringify(body));
 };
 
-const readBody = async (request: IncomingMessage) => {
+export const readBody = async (request: IncomingMessage) => {
   let text = "";
 
   request.setEncoding("utf8");
@@ -28,7 +28,7 @@ const readBody = async (request: IncomingMessage) => {
   return text;
 };
 
-const mediaType = (request: IncomingMessage) =>
+export const mediaType = (request: IncomingMessage) =>
   (request.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
 
 const bearerOf = (request: IncomingMessage) => {
