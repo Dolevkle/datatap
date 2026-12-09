@@ -20,10 +20,11 @@ export interface SelectionPlan {
   readonly verifyTargets: ReadonlyArray<VerifyTarget>;
   readonly verifyPostgres: boolean;
   readonly verifyS3: boolean;
+  readonly verifyClickhouse: boolean;
 }
 
 const CORE_SHARD: ReadonlyArray<string> = ["core", "rest", "datatap"];
-const SQL_SHARD: ReadonlyArray<string> = ["duckdb", "postgres", "sqlite", "sql"];
+const SQL_SHARD: ReadonlyArray<string> = ["clickhouse", "duckdb", "postgres", "sqlite", "sql"];
 const FS_SHARD: ReadonlyArray<string> = ["filesystem"];
 const ALL_VERIFY_NON_DOCKER: ReadonlyArray<VerifyTarget> = [
   { target: "sqlite", args: "--destination sqlite" },
@@ -39,6 +40,7 @@ const SAFE_NON_CODE_PREFIXES: ReadonlyArray<string> = [
   "examples/",
 ];
 const FORMAL_PREFIXES: ReadonlyArray<string> = [
+  ".agents/skills/clickhouse-commit-protocol/",
   ".agents/skills/filesystem-commit-protocol/",
   ".agents/skills/rest-token-cache-protocol/",
   ".agents/skills/engine-load-protocol/",
@@ -151,6 +153,7 @@ export const planSelection = ({
     verifyTargets: ALL_VERIFY_NON_DOCKER,
     verifyPostgres: true,
     verifyS3: true,
+    verifyClickhouse: true,
   };
 
   if (event !== "pull_request" || changedFiles === null || changedFiles.length === 0) {
@@ -206,10 +209,15 @@ export const planSelection = ({
     fsPackages,
     build: affected.size > 0,
     formal:
-      formalDirect || affected.has("filesystem") || affected.has("rest") || sqlPackages.length > 0,
+      formalDirect ||
+      affected.has("clickhouse") ||
+      affected.has("filesystem") ||
+      affected.has("rest") ||
+      sqlPackages.length > 0,
     verifyTargets,
     verifyPostgres: verifyAllDests || affected.has("postgres"),
     verifyS3: verifyAllDests || affected.has("filesystem"),
+    verifyClickhouse: verifyAllDests || affected.has("clickhouse"),
   };
 };
 
@@ -274,6 +282,7 @@ const main = () => {
     verify_targets: JSON.stringify(plan.verifyTargets),
     run_verify_postgres: String(plan.verifyPostgres),
     run_verify_s3: String(plan.verifyS3),
+    run_verify_clickhouse: String(plan.verifyClickhouse),
   };
 
   const githubOutput = process.env["GITHUB_OUTPUT"];

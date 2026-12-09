@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["*.ts", "sql-source/*.ts", "packed/*.ts"]
+  "include": ["*.ts", "sql-source/*.ts", "packed/*.ts", "clickhouse/*.ts"]
 }

@@ -1,0 +1,14 @@
+description: clickhouse rollback keeps the stage of a run that was cancelled before its commit.
+--- a/packages/clickhouse/src/protocol.ts	2026-12-08 02:04:27
++++ b/packages/clickhouse/src/protocol.ts	2026-12-08 02:04:27
+@@ -321,9 +321,7 @@
+ 
+       phase = { kind: "closed" };
+ 
+-      return current.kind === "staged"
+-        ? dropQuietly(client, current.stage, "Could not drop the stage of a rolled back run")
+-        : Effect.void;
++      return current.kind === "staged" ? Effect.void : Effect.void;
+     }),
+   };
+ };

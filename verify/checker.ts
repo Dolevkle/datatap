@@ -2,12 +2,13 @@ import { parseRun } from "./report.ts";
 import type { CursorState, Snapshot } from "./report.ts";
 
 export interface Evidence {
-  readonly destination: "sqlite" | "postgres" | "duckdb" | "filesystem";
+  readonly destination: "sqlite" | "postgres" | "duckdb" | "clickhouse" | "filesystem";
   readonly snapshot: Snapshot;
   readonly sourceTables: Readonly<Record<string, number>> | undefined;
   readonly log: (name: string) => ReadonlyArray<string>;
   readonly previousLoadIds: (step: string, table: string) => ReadonlyArray<string>;
   readonly previousRows: (step: string, table: string) => number | undefined;
+  readonly previousProgressLoadId: (step: string, table: string) => string | undefined;
 }
 
 interface CheckResult {
@@ -213,7 +214,7 @@ export class Checker {
   }
 
   healthyOrders(cursor: CursorState) {
-    if (this.evidence.destination === "sqlite") {
+    if (this.evidence.destination === "sqlite" || this.evidence.destination === "clickhouse") {
       this.sqliteTimestamps();
     }
 

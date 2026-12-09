@@ -39,12 +39,16 @@ catalog:
   "@standard-schema/spec": 1.1.0
   zod: 4.6.7
   "@duckdb/node-api": 2.0.1-r.1
+  "@clickhouse/client": 1.25.0
+  "@testcontainers/clickhouse": 12.2.2
 
 overrides:
   vite@*: "catalog:"
   vitest@*: "catalog:"
 
 permissions:
+  "@clickhouse/client":
+    skills: false
   "@cloudflare/oxlint-config":
     skills: false
   cpu-features:

@@ -17,7 +17,7 @@ A backfill of a resource with a `window` fetches its time windows in parallel, u
 
 Preconditions:
 
-- An empty SQLite or DuckDB path, or a Postgres URL from `postgres.sh up`. `journeys.sh --journey windows` runs the whole journey. It skips filesystem and S3 because `kill -9` during concurrent windows can race file completion and manifest writes, leaving crash orphans that trip `no-stray-files`.
+- An empty SQLite or DuckDB path, a Postgres URL from `postgres.sh up`, or a ClickHouse URL from `clickhouse.sh up`. `journeys.sh --journey windows` runs the whole journey. It skips filesystem and S3 because `kill -9` during concurrent windows can race file completion and manifest writes, leaving crash orphans that trip `no-stray-files`.
 
 - **Fixture.** `serve --spread-hours 32 --page-size 10 --page-delay-ms 100` spreads the 250 orders 32 hours apart, filters `/orders` by `updated_gte` and `updated_lt` as well as `since`, and delays each response. `run --windows --concurrency 4` uses 30-day windows from 2026-01-01 to the run's start. `run --no-start --full-refresh` is the sequential baseline: the same resource without a window and without `cursor.start`. `run` prints `wall-clock-ms`.
 - **`windows/kill`.** `serve ... --hang-on-page 3`, then `run --windows --concurrency 4 --batch-size 10`. When the server logs `hanging /orders`, the script sends `SIGKILL`. Checks: `run-exit` 137, `killed-while-a-page-hangs`, some rows committed, `orders-distinct-ids`, `progress-holds-windows`, `progress-owned-by-the-only-load`, one load id, no cursor, `state-tables`.
@@ -32,3 +32,4 @@ Preconditions:
 - Windows run up to the time of the run, so a run months after the fixture's last order requests more empty windows. The checks do not depend on their number, and the request count is printed, not asserted.
 - The position holds absolute URLs, so the rerun's server listens on the killed run's port, as in [resumable runs](./resumable-runs.md).
 - The speedup is bound by the number of windows that hold data and by the rate limit, not by `concurrency` alone.
+- On ClickHouse a `SIGKILL` can land inside a commit window, after the state marker recorded a batch and before its rows moved, so the rows visible at the kill can trail the stored state by one batch (`pendingRows` in the snapshot). `windows/rerun` counts the pending rows as already stored, and the rerun's claim applies them.

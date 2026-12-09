@@ -32,6 +32,7 @@ jobs:
       verify_targets: ${{ steps.select.outputs.verify_targets }}
       run_verify_postgres: ${{ steps.select.outputs.run_verify_postgres }}
       run_verify_s3: ${{ steps.select.outputs.run_verify_s3 }}
+      run_verify_clickhouse: ${{ steps.select.outputs.run_verify_clickhouse }}
     steps:
       - uses: useblacksmith/checkout@v1 # v7.0.1
         with:
@@ -160,8 +161,21 @@ jobs:
           --health-interval 2s
           --health-timeout 2s
           --health-retries 30
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8-alpine
+        env:
+          CLICKHOUSE_USER: test
+          CLICKHOUSE_PASSWORD: test
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:8123/ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
     env:
       DATATAP_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+      DATATAP_TEST_CLICKHOUSE_URL: http://test:test@127.0.0.1:8123/default
     steps:
       - name: Start job timer
         run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
@@ -357,6 +371,41 @@ jobs:
           label: Verify runtimes (Node, Workers)
           max-seconds: "120"
 
+  verify-clickhouse:
+    name: Verify (clickhouse)
+    needs: plan
+    if: needs.plan.outputs.run_verify_clickhouse == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 10
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8-alpine
+        env:
+          CLICKHOUSE_USER: verify
+          CLICKHOUSE_PASSWORD: verify
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:8123/ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+    env:
+      DATATAP_VERIFY_CH_URL: http://verify:verify@127.0.0.1:8123/default
+    steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: useblacksmith/checkout@v1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-repo
+      - run: vp run verify:all -- --destination clickhouse
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Verify (clickhouse)
+          max-seconds: "120"
+
   ci:
     name: CI gate
     if: always()
@@ -372,6 +421,7 @@ jobs:
       - verify-postgres
       - verify-s3
       - verify-runtimes
+      - verify-clickhouse
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 2
     steps:

@@ -1,0 +1,11 @@
+description: clickhouse claim drops the stage of a recorded commit instead of moving its rows into the table.
+--- a/packages/clickhouse/src/protocol.ts	2026-12-08 02:04:27
++++ b/packages/clickhouse/src/protocol.ts	2026-12-08 02:04:27
+@@ -155,7 +155,6 @@
+   const pending = marker.pending;
+ 
+   if (pending !== undefined && stages.some((stage) => stage.name === pending.stage)) {
+-    yield* apply(client, table, pending);
+     yield* drop(client, pending.stage);
+   }
+ 
