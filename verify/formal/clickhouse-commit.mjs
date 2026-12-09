@@ -7,7 +7,8 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 // Explicit-state BFS model of packages/clickhouse/src/protocol.ts (the code is the truth, not the
 // design sketch). One transition is one ClickHouse statement. Faults: a writer crashes before any
 // statement, the commit's marker CREATE TABLE has an ambiguous outcome (lands now, lands later,
-// never lands), and a MOVE or REPLACE PARTITION statement fails without effect.
+// never lands), a MOVE or REPLACE PARTITION statement fails without effect, and the DROP of a
+// commit's applied stage fails without effect (dropQuietly: the stage stays, the commit succeeds).
 
 const INVARIANTS = [
   "NoUncommittedRowInTarget",
@@ -17,7 +18,8 @@ const INVARIANTS = [
   "QuiescentTargetEqualsChain",
 ];
 
-// Each fault happens at most once per run: one writer crash, one ambiguous commit, one failed move.
+// Each fault happens at most once per run: one writer crash, one ambiguous commit, one failed move,
+// one failed drop of an applied stage.
 // protocol.ts retries a failed apply 8 times. A configuration retries once or not at all, so that
 // both a retried apply (the failed move is tried again and lands) and an exhausted apply
 // (CommitNotApplied) are reachable with one failed move.
@@ -25,7 +27,7 @@ const INVARIANTS = [
 const VARIANTS = {
   baseline: {
     description:
-      "Faithful model of protocol.ts: claim lists markers and stages once, then settles (apply the newest marker's pending stage and drop it, drop every listed stage at or below the newest marker, drop older markers); stage and insert touch only the stage; commit is marker CREATE TABLE (code 57 is a definite loss, any other error is ambiguous and keeps the stage), list again, apply, drop the stage; rollback after a commit attempt is a no-op; a commit without a stage writes no pending.",
+      "Faithful model of protocol.ts: claim lists markers and stages once, then settles (apply the newest marker's pending stage and drop it, drop every listed stage at or below the newest marker, drop older markers); stage and insert touch only the stage; commit is marker CREATE TABLE (code 57 is a definite loss, any other error is ambiguous and keeps the stage), list again, apply, drop the stage (a failed drop leaves it and still succeeds); rollback after a commit attempt is a no-op; a commit without a stage writes no pending.",
     expectedFailure: null,
   },
   "skip-verify": {
@@ -80,31 +82,37 @@ const CONFIGS = [
     label: "w0 append,append; w1 replace; w2 append; a writer may crash",
     writers: [["append", "append"], ["replace"], ["append"]],
     retries: 0,
-    faults: { crash: 1, ambiguous: 0, move: 0 },
+    faults: { crash: 1, ambiguous: 0, move: 0, drop: 0 },
   },
   {
     label: "w0 replace,append; w1 append; w2 replace; a commit may be ambiguous",
     writers: [["replace", "append"], ["append"], ["replace"]],
     retries: 0,
-    faults: { crash: 0, ambiguous: 1, move: 0 },
+    faults: { crash: 0, ambiguous: 1, move: 0, drop: 0 },
   },
   {
     label: "w0 append,noop; w1 replace; w2 append; a commit may be ambiguous and a writer may crash",
     writers: [["append", "noop"], ["replace"], ["append"]],
     retries: 0,
-    faults: { crash: 1, ambiguous: 1, move: 0 },
+    faults: { crash: 1, ambiguous: 1, move: 0, drop: 0 },
   },
   {
     label: "w0 append; w1 replace; w2 append; a move may fail and is retried",
     writers: [["append"], ["replace"], ["append"]],
     retries: 1,
-    faults: { crash: 0, ambiguous: 0, move: 1 },
+    faults: { crash: 0, ambiguous: 0, move: 1, drop: 0 },
   },
   {
     label: "w0 append; w1 replace; w2 append; a move may fail and is not retried",
     writers: [["append"], ["replace"], ["append"]],
     retries: 0,
-    faults: { crash: 0, ambiguous: 0, move: 1 },
+    faults: { crash: 0, ambiguous: 0, move: 1, drop: 0 },
+  },
+  {
+    label: "w0 replace,append; w1 append; w2 replace; a commit's stage drop may fail after apply",
+    writers: [["replace", "append"], ["append"], ["replace"]],
+    retries: 0,
+    faults: { crash: 0, ambiguous: 0, move: 0, drop: 1 },
   },
 ];
 
@@ -550,6 +558,16 @@ const steps = (s, variant) => {
           advanceSettle(m, c.retries);
         }
       });
+
+      if (w.ap.ctx === "commit" && s.faults.drop > 0) {
+        push(`${tag} DROP TABLE ${w.ap.stage} fails without effect`, (c) => {
+          const m = me(c);
+
+          c.faults.drop -= 1;
+          delete m.ap;
+          m.pc = "sweep";
+        });
+      }
     }
   }
 

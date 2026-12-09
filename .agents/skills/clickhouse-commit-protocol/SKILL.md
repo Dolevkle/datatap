@@ -40,7 +40,7 @@ node verify/formal/clickhouse-commit.mjs
 node verify/formal/clickhouse-commit.mjs --verify-variants
 ```
 
-The first prints `PASS [baseline] configs=5 states=1325458 transitions=4597866` (about 50 seconds) and exits `0`. `vp run verify:formal` runs the second next to the four TLC models. It runs `baseline` (must pass) and nine broken variants (each must fail on the invariant it names, with a shortest counterexample):
+The first prints `PASS [baseline] configs=6 states=1620797 transitions=5398170` (about 55 seconds) and exits `0`. `vp run verify:formal` runs the second next to the four TLC models. It runs `baseline` (must pass) and nine broken variants (each must fail on the invariant it names, with a shortest counterexample):
 
 | Variant | Injected break | Predicted violation |
 | --- | --- | --- |
@@ -77,7 +77,7 @@ One transition is one ClickHouse statement. A statement's reads and writes happe
 | `apply: CREATE TABLE IF NOT EXISTS target AS stage` | `apply` | Creates an empty target. A missing stage is an error. The two `LIST_COLUMNS` queries and `ADD COLUMN IF NOT EXISTS` are not modeled: the model has one column set, and a stage that vanished makes the move fail the same way. |
 | `apply: MOVE PARTITION` / `REPLACE PARTITION` | `movePartition`, `replacePartition` | `MOVE` appends the stage's rows to the target and empties the stage. `REPLACE` swaps them in and keeps the stage. Both fail when the stage is missing. A fault makes either statement fail without effect. |
 | `apply: is the stage still pending?` | `stillPending` | After an error: the stage exists and either replaces or still has rows. Open means retry (bounded), closed means done. The two queries are one transition: a stage that vanishes between them makes the second query fail, which only costs one more retry that then finds the stage gone. |
-| `DROP TABLE <stage>` after apply | `settle`, `commit` | `DROP TABLE IF EXISTS` of the applied stage. In a commit, exhausting the retries is `CommitNotApplied`: the commit is recorded, the stage stays, and the next claim finishes it. |
+| `DROP TABLE <stage>` after apply | `settle`, `commit` | `DROP TABLE IF EXISTS` of the applied stage. In a commit, exhausting the retries is `CommitNotApplied`: the commit is recorded, the stage stays, and the next claim finishes it. A commit drops its applied stage with `dropQuietly`: a fault makes the drop fail without effect, the stage stays (empty after `MOVE`, full after `REPLACE`, which the next claim applies again), and the commit goes on to its sweep and success. |
 | `DROP TABLE <other stage>` before `reports success` | `commit` | After its own stage is applied and dropped, the commit drops every other stage it listed in its verify step at or below its own version, one statement each. None of them can commit any more. A stage above its version belongs to a run that claimed this commit and survives. |
 | `crashes before <pc>` | `SIGKILL` | The writer vanishes before any statement. No `rollback` runs. |
 | `limbo: ... lands / never lands` | a request the client already sent | A delayed ambiguous marker request, resolved by the server at any time between other statements. |
@@ -86,7 +86,7 @@ The final check is `settleOnce`: a fresh claim in a quiet world that applies the
 
 ## Bounds and assumptions
 
-**Verified bound.** Five configurations of three writers, one table, one writing twice (`append,append`, `replace,append` or `append,noop`) and the others once, with `append` and `replace` (truncate, then insert) workloads and a commit with no stage (`noop`). Each configuration allows one kind of fault budget, once per run: one writer crash, one ambiguous marker write (lands now, later or never), or one failed `MOVE`/`REPLACE`, retried once or not at all. One configuration allows a crash and an ambiguous write together. States are canonical, so equal states reached in different orders count once.
+**Verified bound.** Six configurations of three writers, one table, one writing twice (`append,append`, `replace,append` or `append,noop`) and the others once, with `append` and `replace` (truncate, then insert) workloads and a commit with no stage (`noop`). Each configuration allows one kind of fault budget, once per run: one writer crash, one ambiguous marker write (lands now, later or never), one failed `MOVE`/`REPLACE`, retried once or not at all, or one failed drop of a commit's applied stage. One configuration allows a crash and an ambiguous write together. States are canonical, so equal states reached in different orders count once.
 
 **Assumptions and what is NOT covered:**
 
