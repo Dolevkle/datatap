@@ -92,7 +92,7 @@ Line numbers are for `packages/redis/src/protocol.ts` unless another file is nam
 
 ## Coverage record
 
-- **Sync commit:** `d5105dfc998f096c2fadda939970ac55cbdb6a4d`
+- **Sync commit:** `75e926237852fadd210297dff4ad358f7f005435`
 - **Covered files and functions:**
   - `packages/redis/src/protocol.ts`: `transaction` (`claim`, `truncate`, `write`, `writeState`, `commit`, `rollback`), `connection`.
   - `packages/redis/src/scripts.ts`: `STAGE`, `COMMIT`.

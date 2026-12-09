@@ -145,7 +145,7 @@ cd verify/formal/clickhouse-commit
 
 ## Coverage record
 
-- **Sync commit:** `d70de9f59308c7830c2e3fa128989381070aa6ba`
+- **Sync commit:** `75e926237852fadd210297dff4ad358f7f005435`
 - **Covered files and functions:**
   - `packages/clickhouse/src/protocol.ts`: `listObjects`, `stillPending`, `apply`, `settle`, `transaction` (`stageFor`, `applyChange`, `write`, `commit`, `claim`, `truncate`, `writeState`, `rollback`).
   - `packages/clickhouse/src/names.ts`: `markerName`, `stageName`, `parseObjectName`, `listPrefixes` (the version in a name).

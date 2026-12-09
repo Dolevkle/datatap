@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
+import { options } from "./options.ts";
+import { quoted as mysqlQuoted, select as mysqlSelect, withConnection } from "./mysql/target.ts";
 import { parseState } from "./report.ts";
 import type { Snapshot, StoredState, TableStats } from "./report.ts";
 
@@ -77,7 +79,7 @@ const statesOf = (
         rows.map((row) => [String(row["table_name"]), parseState(String(row["state"]))]),
       );
 
-export const snapshotSqlite = (path: string): Snapshot => {
+const snapshotSqlite = (path: string): Snapshot => {
   if (!existsSync(path)) {
     return {
       tables: Object.fromEntries(TABLES.map((table) => [table, "missing" as const])),
@@ -135,10 +137,7 @@ export const snapshotSqlite = (path: string): Snapshot => {
   return snapshot;
 };
 
-export const snapshotPostgres = async (
-  connectionString: string,
-  schema: string,
-): Promise<Snapshot> => {
+const snapshotPostgres = async (connectionString: string, schema: string): Promise<Snapshot> => {
   const { Pool } = await import("pg");
   const pool = new Pool({ connectionString });
   const all = async (sql: string, parameters: ReadonlyArray<string> = []) =>
@@ -216,7 +215,7 @@ const toCell = (value: unknown): Cell =>
     ? value
     : JSON.stringify(value);
 
-export const snapshotDuckdb = async (path: string): Promise<Snapshot> => {
+const snapshotDuckdb = async (path: string): Promise<Snapshot> => {
   if (!existsSync(path)) {
     return {
       tables: Object.fromEntries(TABLES.map((table) => [table, "missing" as const])),
@@ -301,4 +300,150 @@ export const snapshotDuckdb = async (path: string): Promise<Snapshot> => {
   instance.closeSync();
 
   return snapshot;
+};
+
+const snapshotMysql = (url: string, database: string): Promise<Snapshot> =>
+  withConnection(url, async (connection) => {
+    const all = (sql: string, ...parameters: ReadonlyArray<string>) =>
+      mysqlSelect(connection, sql, parameters);
+    const schema = mysqlQuoted(database);
+    const present = new Set(
+      (
+        await all(
+          "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = ?",
+          database,
+        )
+      ).map((row) => row["name"]),
+    );
+    const tables: Record<string, TableStats | "missing"> = {};
+
+    for (const table of TABLES) {
+      const qualified = `${schema}.${mysqlQuoted(table)}`;
+      const cursor =
+        table === "customers"
+          ? "CAST(max(id) AS CHAR)"
+          : "CONCAT(REPLACE(CAST(max(updated_at) AS CHAR), ' ', 'T'), 'Z')";
+
+      tables[table] = present.has(table)
+        ? toStats(
+            (
+              await all(
+                `SELECT count(*) AS \`rows\`, count(DISTINCT id) AS distinct_ids, ${cursor} AS max_cursor FROM ${qualified}`,
+              )
+            )[0],
+            await all(
+              `SELECT _datatap_load_id AS load_id, count(*) AS load_rows FROM ${qualified} GROUP BY _datatap_load_id ORDER BY load_id`,
+            ),
+            table,
+          )
+        : "missing";
+    }
+
+    const orders = `${schema}.${mysqlQuoted("orders")}`;
+    const notes = `${schema}.${mysqlQuoted("notes")}`;
+    const notesParented =
+      present.has("notes") &&
+      (
+        await all(
+          "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = ? AND table_name = 'notes'",
+          database,
+        )
+      ).some((row) => row["name"] === "_customers_id");
+
+    return {
+      tables,
+      refunded: present.has("orders")
+        ? (await all(`SELECT id FROM ${orders} WHERE status = 'refunded' ORDER BY id`)).map((row) =>
+            Number(row["id"]),
+          )
+        : [],
+      sample: present.has("orders")
+        ? lines(
+            await all(
+              `SELECT CONCAT(id, ' ', status, ' ', updated_at) AS line FROM ${orders} ORDER BY id LIMIT 3`,
+            ),
+          )
+        : [],
+      misparented: present.has("notes")
+        ? Number(
+            (
+              await all(
+                notesParented
+                  ? `SELECT count(*) AS n FROM ${notes} WHERE NOT (_customers_id <=> id DIV 100)`
+                  : `SELECT count(*) AS n FROM ${notes}`,
+              )
+            )[0]?.["n"],
+          )
+        : 0,
+      state: present.has("_datatap_state")
+        ? statesOf(
+            await all(
+              `SELECT table_name AS table_name, CAST(state AS CHAR) AS state FROM ${schema}.${mysqlQuoted("_datatap_state")} ORDER BY table_name`,
+            ),
+          )
+        : "missing",
+      strays: [],
+    };
+  });
+
+export const snapshotOf = async () => {
+  if (options.filesystem !== undefined || options.s3 !== undefined) {
+    const { filesystemTarget, snapshotFilesystem } = await import("./filesystem.ts");
+    const target = filesystemTarget(options);
+
+    if (target !== undefined) {
+      return { destination: "filesystem" as const, snapshot: await snapshotFilesystem(target) };
+    }
+  }
+
+  if (options.sqlite !== undefined) {
+    return { destination: "sqlite" as const, snapshot: snapshotSqlite(options.sqlite) };
+  }
+
+  if (options.postgres !== undefined) {
+    return {
+      destination: "postgres" as const,
+      snapshot: await snapshotPostgres(options.postgres, options.schema),
+    };
+  }
+
+  if (options.mysql !== undefined) {
+    return {
+      destination: "mysql" as const,
+      snapshot: await snapshotMysql(options.mysql, options.database),
+    };
+  }
+
+  if (options.duckdb !== undefined) {
+    return { destination: "duckdb" as const, snapshot: await snapshotDuckdb(options.duckdb) };
+  }
+
+  if (options.clickhouse !== undefined) {
+    const [{ clickhouseTarget }, { snapshotClickhouse }] = await Promise.all([
+      import("./clickhouse/target.ts"),
+      import("./clickhouse/snapshot.ts"),
+    ]);
+    const target = clickhouseTarget(options);
+
+    if (target !== undefined) {
+      return { destination: "clickhouse" as const, snapshot: await snapshotClickhouse(target) };
+    }
+  }
+
+  if (options.redis !== undefined) {
+    const [{ redisTarget }, { snapshotRedis }] = await Promise.all([
+      import("./redis/target.ts"),
+      import("./redis/snapshot.ts"),
+    ]);
+    const target = redisTarget(options);
+
+    if (target !== undefined) {
+      return { destination: "redis" as const, snapshot: await snapshotRedis(target) };
+    }
+  }
+
+  console.error(
+    "Pass --sqlite <file>, --postgres <url>, --mysql <url>, --duckdb <file>, --clickhouse <url>, --redis <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
+  );
+  return process.exit(2);
 };

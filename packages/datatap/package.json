@@ -11,6 +11,7 @@
     "etl",
     "graphql",
     "incremental",
+    "mysql",
     "parquet",
     "postgres",
     "redis",
@@ -37,6 +38,7 @@
     "./filesystem": "./src/filesystem.ts",
     "./filesystem/s3": "./src/filesystem/s3.ts",
     "./graphql": "./src/graphql.ts",
+    "./mysql": "./src/mysql.ts",
     "./postgres": "./src/postgres.ts",
     "./redis": "./src/redis.ts",
     "./rest": "./src/rest.ts",
@@ -51,6 +53,7 @@
       "./filesystem": "./dist/filesystem.mjs",
       "./filesystem/s3": "./dist/filesystem/s3.mjs",
       "./graphql": "./dist/graphql.mjs",
+      "./mysql": "./dist/mysql.mjs",
       "./postgres": "./dist/postgres.mjs",
       "./redis": "./dist/redis.mjs",
       "./rest": "./dist/rest.mjs",
@@ -71,6 +74,7 @@
     "@datatap/duckdb": "workspace:^",
     "@datatap/filesystem": "workspace:^",
     "@datatap/graphql": "workspace:^",
+    "@datatap/mysql": "workspace:^",
     "@datatap/postgres": "workspace:^",
     "@datatap/redis": "workspace:^",
     "@datatap/rest": "workspace:^",
@@ -83,6 +87,7 @@
     "@aws-sdk/client-s3": "^3.700.0",
     "@clickhouse/client": "^1.0.0",
     "@duckdb/node-api": "^2.0.1-r.1",
+    "mysql2": "^3.0.0",
     "pg": "^8.0.0"
   },
   "peerDependenciesMeta": {
@@ -93,6 +98,9 @@
       "optional": true
     },
     "@duckdb/node-api": {
+      "optional": true
+    },
+    "mysql2": {
       "optional": true
     },
     "pg": {

@@ -8,6 +8,7 @@ import datatap from "./packages/datatap/vite.config.ts";
 import duckdb from "./packages/duckdb/vite.config.ts";
 import filesystem from "./packages/filesystem/vite.config.ts";
 import graphql from "./packages/graphql/vite.config.ts";
+import mysql from "./packages/mysql/vite.config.ts";
 import postgres from "./packages/postgres/vite.config.ts";
 import redis from "./packages/redis/vite.config.ts";
 import rest from "./packages/rest/vite.config.ts";
@@ -22,6 +23,7 @@ const packageConfigs = {
   duckdb,
   filesystem,
   graphql,
+  mysql,
   postgres,
   redis,
   rest,
@@ -89,6 +91,18 @@ if (projects.some((project) => project.test?.name === "postgres") && sharedDatab
       "Every Stryker worker, and every restart after a timed-out mutant, would start its own Postgres container.",
       'Share one database: DATATAP_TEST_DATABASE_URL="$(verify/scripts/postgres.sh up)" vp run mutate ...',
       "Or leave the Postgres tests out: STRYKER_PROJECTS=core,sqlite,rest,datatap vp run mutate ...",
+    ].join("\n"),
+  );
+}
+
+const sharedMysqlUrl = process.env["DATATAP_TEST_MYSQL_URL"] ?? "";
+
+if (projects.some((project) => project.test?.name === "mysql") && sharedMysqlUrl === "") {
+  throw new Error(
+    [
+      "Every Stryker worker, and every restart after a timed-out mutant, would start its own MySQL container.",
+      'Share one server: DATATAP_TEST_MYSQL_URL="$(verify/scripts/mysql.sh up)" vp run mutate ...',
+      "Or leave the MySQL tests out: STRYKER_PROJECTS=core,sqlite,rest,datatap vp run mutate ...",
     ].join("\n"),
   );
 }

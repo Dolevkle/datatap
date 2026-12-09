@@ -1,5 +1,13 @@
 import type { TableSchema } from "@datatap/core";
-import { createTable, createStateTable, writeRows } from "@datatap/sql";
+import {
+  createStateTable,
+  createTable,
+  pageStatement,
+  readPlan,
+  readState,
+  writeRows,
+  writeState,
+} from "@datatap/sql";
 import { describe, expect, it } from "vite-plus/test";
 
 import { postgresDialect } from "./dialect.ts";
@@ -31,6 +39,27 @@ describe("the Postgres dialect", () => {
     expect(createStateTable(dialect).sql).toBe(
       'CREATE TABLE IF NOT EXISTS "app"."_datatap_state" (table_name text PRIMARY KEY, state jsonb NOT NULL, updated_at timestamptz NOT NULL)',
     );
+  });
+
+  it("reads its state as text and upserts it by table name", () => {
+    expect(readState(dialect, "tickets")).toStrictEqual({
+      sql: 'SELECT CAST(state AS TEXT) AS state FROM "app"."_datatap_state" WHERE table_name = $1',
+      values: ["tickets"],
+    });
+    expect(writeState(dialect, "tickets", "{}", "2026-01-02T03:04:05.000Z")).toStrictEqual({
+      sql: 'INSERT INTO "app"."_datatap_state" (table_name, state, updated_at) VALUES ($1, $2, $3) ON CONFLICT (table_name) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at',
+      values: ["tickets", "{}", "2026-01-02T03:04:05.000Z"],
+    });
+  });
+
+  it("sorts a cursor column NULLS FIRST", () => {
+    expect(
+      pageStatement(
+        dialect,
+        readPlan("tickets", { primaryKey: ["id"], cursorField: "at", pageSize: 5 }),
+        { kind: "start" },
+      ).sql,
+    ).toBe('SELECT * FROM "app"."tickets" ORDER BY "at" NULLS FIRST, "id" LIMIT 5');
   });
 
   it("numbers placeholders across rows and upserts by key", () => {
