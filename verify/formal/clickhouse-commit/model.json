@@ -1,0 +1,138 @@
+{
+  "module": "ClickhouseCommit",
+  "invariants": [
+    "NoUncommittedRowInTarget",
+    "NoDuplicateRow",
+    "SuccessImpliesCommitted",
+    "ConflictImpliesNotCommitted",
+    "QuiescentTargetEqualsChain"
+  ],
+  "configs": [
+    {
+      "name": "w1 append; w2 replace; w3 append; a move may fail and is not retried",
+      "constants": {
+        "Writers": "{1, 2, 3}",
+        "Pick1": "1",
+        "Pick2": "2",
+        "Pick3": "1",
+        "Retries": "0",
+        "Crashes": "0",
+        "AmbiguousWrites": "0",
+        "FailedMoves": "1",
+        "FailedDrops": "0"
+      }
+    },
+    {
+      "name": "w1 append,noop; w2 replace; w3 append; a commit may be ambiguous and a writer may crash",
+      "constants": {
+        "Writers": "{1, 2, 3}",
+        "Pick1": "5",
+        "Pick2": "2",
+        "Pick3": "1",
+        "Retries": "0",
+        "Crashes": "1",
+        "AmbiguousWrites": "1",
+        "FailedMoves": "0",
+        "FailedDrops": "0"
+      }
+    },
+    {
+      "name": "w1 replace,append; w2 append; w3 replace; a commit's stage drop may fail after apply",
+      "constants": {
+        "Writers": "{1, 2, 3}",
+        "Pick1": "4",
+        "Pick2": "1",
+        "Pick3": "2",
+        "Retries": "0",
+        "Crashes": "0",
+        "AmbiguousWrites": "0",
+        "FailedMoves": "0",
+        "FailedDrops": "1"
+      }
+    },
+    {
+      "name": "w1 append,append; w2 replace; w3 append; a writer may crash",
+      "constants": {
+        "Writers": "{1, 2, 3}",
+        "Pick1": "3",
+        "Pick2": "2",
+        "Pick3": "1",
+        "Retries": "0",
+        "Crashes": "1",
+        "AmbiguousWrites": "0",
+        "FailedMoves": "0",
+        "FailedDrops": "0"
+      }
+    },
+    {
+      "name": "w1 replace,append; w2 append; w3 replace; a commit may be ambiguous",
+      "constants": {
+        "Writers": "{1, 2, 3}",
+        "Pick1": "4",
+        "Pick2": "1",
+        "Pick3": "2",
+        "Retries": "0",
+        "Crashes": "0",
+        "AmbiguousWrites": "1",
+        "FailedMoves": "0",
+        "FailedDrops": "0"
+      }
+    },
+    {
+      "name": "w1 append; w2 replace; w3 append; a move may fail and is retried",
+      "constants": {
+        "Writers": "{1, 2, 3}",
+        "Pick1": "1",
+        "Pick2": "2",
+        "Pick3": "1",
+        "Retries": "1",
+        "Crashes": "0",
+        "AmbiguousWrites": "0",
+        "FailedMoves": "1",
+        "FailedDrops": "0"
+      }
+    }
+  ],
+  "variants": {
+    "baseline": {
+      "description": "Faithful model of packages/clickhouse/src/protocol.ts: claim lists markers and stages once, then settles (apply the newest marker's pending stage and drop it, drop every listed stage at or below the newest marker, drop older markers); stage and insert touch only the stage; commit is marker CREATE TABLE (code 57 is a definite loss, any other error is ambiguous and keeps the stage), list again, apply, drop the stage (a failed drop leaves it and still succeeds); rollback after a commit attempt is a no-op; a commit without a stage writes no pending.",
+      "expected": null
+    },
+    "skip-verify": {
+      "description": "commit does not list markers again after its CAS, so a writer whose CAS landed in a collected, older slot goes on to apply its stage.",
+      "expected": "NoUncommittedRowInTarget"
+    },
+    "drop-stage-after-ambiguous-cas": {
+      "description": "A commit whose marker CREATE TABLE had an ambiguous outcome drops its own stage. The marker may still land and then names a stage that is gone.",
+      "expected": "QuiescentTargetEqualsChain"
+    },
+    "settle-drops-stages-above-latest": {
+      "description": "settle drops every listed stage, including the stage of a writer that has claimed the same version and has not committed yet.",
+      "expected": "QuiescentTargetEqualsChain"
+    },
+    "apply-before-cas": {
+      "description": "The writer moves its rows into the target first and records the marker afterwards (data first, then state).",
+      "expected": "NoUncommittedRowInTarget"
+    },
+    "copy-instead-of-move": {
+      "description": "apply copies the stage into the target and leaves the stage in place, so an apply that runs twice duplicates the rows.",
+      "expected": "NoDuplicateRow"
+    },
+    "commit-sweeps-stages-above-own": {
+      "description": "After its commit a writer drops every other listed stage, including the stage of a writer that has claimed the version this commit just created.",
+      "expected": "QuiescentTargetEqualsChain"
+    },
+    "verify-conflict-is-definite": {
+      "description": "The StateConflict that commit raises after its verify step is reported as a definite conflict, although a later run may already have applied this writer's recorded commit.",
+      "expected": "ConflictImpliesNotCommitted"
+    },
+    "ambiguous-reported-as-success": {
+      "description": "A commit whose marker CREATE TABLE had an ambiguous outcome reports success, although the marker may never land.",
+      "expected": "SuccessImpliesCommitted"
+    },
+    "rollback-drops-stage-after-record": {
+      "description": "When the apply of a recorded commit runs out of retries (CommitNotApplied), rollback drops the stage, so the recorded commit has no rows to move.",
+      "expected": "QuiescentTargetEqualsChain"
+    }
+  }
+}

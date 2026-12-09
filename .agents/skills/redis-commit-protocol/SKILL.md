@@ -9,7 +9,7 @@ description: Formally verify the Redis destination commit protocol in packages/r
 
 ## Tool choice
 
-A TLA+ specification, `verify/formal/redis-commit/RedisCommit.tla`, checked with TLC through `verify/formal/tlc.mjs`, the same runner as the filesystem, token-cache, engine and SQL models. `model.json` next to the spec lists the invariants, the configuration and the broken variants. Nothing has to be installed by hand: the runner uses `java` from the `PATH` or downloads a JRE, and downloads a pinned, checksummed `tla2tools.jar`, both into `node_modules/.cache/tlc`.
+A TLA+ specification, `verify/formal/redis-commit/RedisCommit.tla`, checked with TLC through `verify/formal/tlc.mjs`, the same runner as the other protocol models. `model.json` next to the spec lists the invariants, the configuration and the broken variants. Nothing has to be installed by hand: the runner uses `java` from the `PATH` or downloads a JRE, and downloads a pinned, checksummed `tla2tools.jar`, both into `node_modules/.cache/tlc`.
 
 ## Properties and harms
 
