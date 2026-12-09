@@ -9,10 +9,6 @@ export type CachedRow = typeof CachedRowJson.Type;
 export const decodeRow = Schema.decodeUnknownSync(CachedRowJson);
 
 const encodeValue = (type: ColumnType, value: Row[string] | undefined) => {
-  if (value === null || value === undefined) {
-    return "null";
-  }
-
   if (typeof value === "bigint") {
     const digits = value.toString();
 
@@ -24,7 +20,7 @@ const encodeValue = (type: ColumnType, value: Row[string] | undefined) => {
   }
 
   return JSON.stringify(
-    type === "timestamp" && typeof value === "string" ? toUtcTimestamp(value) : value,
+    type === "timestamp" && typeof value === "string" ? toUtcTimestamp(value) : (value ?? null),
   );
 };
 

@@ -83,6 +83,11 @@ describe("classifying the errors Redis raises", () => {
     { error: new Error("ERR unknown command"), want: undefined },
     { error: Object.assign(new Error("LOADING"), { code: "EUNKNOWN" }), want: undefined },
     { error: "LOADING", want: undefined },
+    { error: new Error("connection lost"), want: undefined },
+    {
+      error: Object.assign(new Error("BUSY Redis is busy running a script."), { code: 1 }),
+      want: UNAVAILABLE,
+    },
   ])("classifies $error as $want", ({ error, want }) => {
     expect(classifyRedisError(error)).toStrictEqual(want);
   });

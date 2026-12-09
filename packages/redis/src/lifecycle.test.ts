@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import { entry } from "./entry.ts";
 import { InvalidKey, MissingKey, StagedRowsExpired } from "./failures.ts";
 import { redis } from "./redis.ts";
-import { freshPrefix, snapshot, sharedClient } from "./redis.test-utils.ts";
+import { freshPrefix, messageOf, snapshot, sharedClient } from "./redis.test-utils.ts";
 import { commitRound, settled, signal, stageWrites, tableOf } from "./transactions.test-utils.ts";
 
 const items = tableOf("items", "merge");
@@ -217,10 +217,12 @@ describe.each(REJECTED_KEYS)("a batch with $name", ({ table, entries, failure })
 
       expect({
         reported,
+        message: messageOf(reported),
         kind: failure.kind,
         stored: await snapshot(client, keyPrefix),
       }).toStrictEqual({
         reported: failure,
+        message: failure.message,
         kind: "data",
         stored: { rows: {}, expiring: [], tables: {}, staged: [] },
       });

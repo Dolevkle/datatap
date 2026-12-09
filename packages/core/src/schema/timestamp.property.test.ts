@@ -160,6 +160,15 @@ describe("ISO timestamps written as UTC", () => {
   );
 });
 
+describe("ISO timestamps written as UTC around the first instant of the year 1", () => {
+  it.each([
+    { text: "0001-01-01T00:00:00Z", utc: "0001-01-01T00:00:00.000000Z" },
+    { text: "0001-01-01T00:00:00+00:01", utc: "0001-01-01T00:00:00+00:01" },
+  ])("write $text as $utc", ({ text, utc }) => {
+    expect(toUtcTimestamp(text)).toBe(utc);
+  });
+});
+
 const AroundYear10000 = Schema.Struct({ minute: intBetween(0, 59), shift: intBetween(-1, 1) });
 
 describe("ISO timestamps around the first instant of the year 10000", () => {

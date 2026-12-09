@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { createClient } from "redis";
 import { afterAll, beforeAll, inject } from "vite-plus/test";
 
@@ -7,6 +7,8 @@ import { decodeRow } from "./values.ts";
 import type { CachedRow } from "./values.ts";
 
 export const serverUrl = inject("redisUrl");
+
+export const messageOf = (error: unknown) => (Predicate.isError(error) ? error.message : undefined);
 
 export const freshPrefix = (label: string) => `${label}-${crypto.randomUUID()}`;
 
