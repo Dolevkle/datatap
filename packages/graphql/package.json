@@ -1,0 +1,50 @@
+{
+  "name": "@datatap/graphql",
+  "version": "0.0.0",
+  "description": "Declarative GraphQL source for datatap: connection pagination, auth, retries and incremental variables.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dolevkle/datatap.git",
+    "directory": "packages/graphql"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.js",
+      "./package.json": "./package.json"
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@datatap/rest": "workspace:^",
+    "@standard-schema/spec": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@datatap/core": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "msw": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "@datatap/core": "workspace:^"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

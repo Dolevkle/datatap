@@ -19,6 +19,7 @@ export interface CursorState {
 interface ProgressState {
   readonly loadId: string | undefined;
   readonly page: number | undefined;
+  readonly after: string | undefined;
   readonly windows: { readonly started: number; readonly done: number } | undefined;
 }
 
@@ -89,6 +90,12 @@ const pageOf = (position: string | undefined) => {
   return page === null ? undefined : Number(page);
 };
 
+const afterOf = (position: string | undefined) => {
+  const stored: unknown = position === undefined ? undefined : JSON.parse(position);
+
+  return read(isString, stored, "body", "variables", "after");
+};
+
 const windowsOf = (position: string | undefined) => {
   const stored: unknown = position === undefined ? undefined : JSON.parse(position);
   const windows = read(isObject, stored, "windows");
@@ -119,6 +126,7 @@ const progressOf = (state: unknown): ProgressState | null => {
     : {
         loadId: read(isString, progress, "loadId"),
         page: pageOf(read(isString, progress, "position")),
+        after: afterOf(read(isString, progress, "position")),
         windows: windowsOf(read(isString, progress, "position")),
       };
 };

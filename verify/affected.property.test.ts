@@ -15,6 +15,7 @@ const ALL_PACKAGES = [
   "datatap",
   "duckdb",
   "filesystem",
+  "graphql",
   "mysql",
   "postgres",
   "redis",
@@ -81,7 +82,7 @@ describe("affected selection planner", () => {
       expect(plan.verifyClickhouse).toBe(true);
       expect(plan.verifyRedis).toBe(true);
       expect(plan.verifyTargets).toHaveLength(4);
-      expect(allPlannedPackages(plan).size).toBe(11);
+      expect(allPlannedPackages(plan).size).toBe(12);
     },
   );
 
@@ -116,7 +117,7 @@ describe("affected selection planner", () => {
         !packages.includes("sql") ||
           (["sqlite", "postgres", "mysql", "duckdb"] as const).every((dep) => baseSet.has(dep)),
       ).toBe(true);
-      expect(!packages.includes("core") || (baseSet.size === 11 && baseVerify.size === 9)).toBe(
+      expect(!packages.includes("core") || (baseSet.size === 12 && baseVerify.size === 9)).toBe(
         true,
       );
       expect([...baseSet].every((pkg) => grownSet.has(pkg))).toBe(true);
@@ -191,7 +192,7 @@ describe("affected selection planner", () => {
       });
 
       expect(plan.full).toBe(true);
-      expect(allPlannedPackages(plan).size).toBe(11);
+      expect(allPlannedPackages(plan).size).toBe(12);
       expect(allPlannedVerifyTargets(plan).size).toBe(9);
       expect(plan.formal).toBe(true);
       expect(plan.build).toBe(true);

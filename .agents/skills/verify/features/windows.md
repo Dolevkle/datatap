@@ -17,7 +17,7 @@ A backfill of a resource with a `window` fetches its time windows in parallel, u
 
 Preconditions:
 
-- An empty SQLite or DuckDB path, a Postgres URL from `postgres.sh up`, a MySQL URL from `mysql.sh up`, or a ClickHouse URL from `clickhouse.sh up`. `journeys.sh --journey windows` runs the whole journey. It skips filesystem and S3 because `kill -9` during concurrent windows can race file completion and manifest writes, leaving crash orphans that trip `no-stray-files`.
+- An empty SQLite or DuckDB path, a Postgres URL from `postgres.sh up`, a MySQL URL from `mysql.sh up`, a ClickHouse URL from `clickhouse.sh up`, or a Redis URL from `redis.sh up`. `journeys.sh --journey windows` runs the whole journey. It skips filesystem and S3 because `kill -9` during concurrent windows can race file completion and manifest writes, leaving crash orphans that trip `no-stray-files`.
 
 - **Fixture.** `serve --spread-hours 32 --page-size 10 --page-delay-ms 100` spreads the 250 orders 32 hours apart, filters `/orders` by `updated_gte` and `updated_lt` as well as `since`, and delays each response. `run --windows --concurrency 4` uses 30-day windows from 2026-01-01 to the run's start. `run --no-start --full-refresh` is the sequential baseline: the same resource without a window and without `cursor.start`. `run` prints `wall-clock-ms`.
 - **`windows/kill`.** `serve ... --hang-on-page 3`, then `run --windows --concurrency 4 --batch-size 10`. When the server logs `hanging /orders`, the script sends `SIGKILL`. Checks: `run-exit` 137, `killed-while-a-page-hangs`, some rows committed, `orders-distinct-ids`, `progress-holds-windows`, `progress-owned-by-the-only-load`, one load id, no cursor, `state-tables`.

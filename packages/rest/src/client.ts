@@ -2,7 +2,9 @@ import { isRetryableKind } from "@datatap/core";
 import { Clock, Context, Duration, Effect, Layer, Predicate, Ref, Schedule, Schema } from "effect";
 
 import { authorize } from "./auth.ts";
+import type { Auth } from "./auth.ts";
 import { HttpError, RequestError, ResponseError } from "./errors.ts";
+import type { BodyFailureOf } from "./page.ts";
 import type { JsonValue } from "./json.ts";
 import { redact, TokenResponse, tokenFailureOf, tokenRequestOf } from "./oauth2.ts";
 import type { ClientCredentials } from "./oauth2.ts";
@@ -17,6 +19,7 @@ export interface RestRequest {
   readonly request: PageRequest;
   readonly headers: Headers;
   readonly signal: AbortSignal;
+  readonly failureOf?: BodyFailureOf | undefined;
 }
 
 export interface RestResponse {
@@ -39,11 +42,12 @@ const JsonText = Schema.fromJsonString(Schema.Json);
 
 const describe = (cause: unknown) => (Predicate.isError(cause) ? cause.message : String(cause));
 
+const excerptOfText = (text: string, secrets: ReadonlyArray<string>) =>
+  text === "" ? "" : `: ${redact(text, secrets).slice(0, EXCERPT_LENGTH)}`;
+
 const excerptOf = (response: Response, secrets: ReadonlyArray<string>) =>
   Effect.tryPromise(() => response.text()).pipe(
-    Effect.map((text) =>
-      text === "" ? "" : `: ${redact(text, secrets).slice(0, EXCERPT_LENGTH)}`,
-    ),
+    Effect.map((text) => excerptOfText(text, secrets)),
     Effect.orElseSucceed(() => ""),
   );
 
@@ -77,6 +81,26 @@ export const redacted = (url: URL) => {
 const isRetryable = (request: RestRequest) => (error: FetchError) =>
   !request.signal.aborted && isRetryableKind(error.kind);
 
+const secretsOf = (auth: Auth | undefined): ReadonlyArray<string> => {
+  switch (auth?.type) {
+    case "bearer": {
+      return [auth.token];
+    }
+    case "api-key": {
+      return [auth.value];
+    }
+    case "basic": {
+      return [auth.password];
+    }
+    case "oauth2-client-credentials": {
+      return [auth.clientSecret];
+    }
+    case undefined: {
+      return [];
+    }
+  }
+};
+
 export class RestClient extends Context.Service<
   RestClient,
   { readonly get: (request: RestRequest) => Effect.Effect<RestResponse, FetchError> }
@@ -89,8 +113,7 @@ export class RestClient extends Context.Service<
     Layer.sync(RestClient, () => {
       const fetchImpl = options.fetch ?? globalThis.fetch;
       const origin = new URL(options.baseUrl).origin;
-      const clientSecrets =
-        options.auth?.type === "oauth2-client-credentials" ? [options.auth.clientSecret] : [];
+      const clientSecrets = secretsOf(options.auth).filter((secret) => secret !== "");
       const retry = {
         maxRetries: options.retry?.maxRetries ?? DEFAULT_RETRY.maxRetries,
         baseDelayMs: options.retry?.baseDelayMs ?? DEFAULT_RETRY.baseDelayMs,
@@ -349,6 +372,21 @@ export class RestClient extends Context.Service<
               }),
           ),
         );
+        const failure = request.failureOf?.(response.headers, body);
+
+        if (failure !== undefined) {
+          const now = yield* Clock.currentTimeMillis;
+
+          return yield* new HttpError({
+            url: href,
+            status: response.status,
+            message: `${first.method} ${href} returned ${response.status} ${redact(response.statusText, secrets)}${excerptOfText(failure.message, secrets)}`,
+            retryAfterMs: retryAfterMillis(response.headers.get("retry-after"), now),
+            kind: failure.kind,
+            hint: failure.hint,
+          });
+        }
+
         const result: RestResponse = { request: current, headers: response.headers, body };
 
         return result;

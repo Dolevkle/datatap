@@ -86,7 +86,7 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff e4ba350c99a749dd3343e114884f3b855a9860d2 -- \
+   git diff c94dd5d6ae0d4aeefce85634033ded339cf34008 -- \
      packages/core/src/engine/load.ts \
      packages/core/src/engine/client.ts \
      packages/core/src/engine/incremental.ts
@@ -100,7 +100,7 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 
 ## Coverage record
 
-- **Sync commit:** `75e926237852fadd210297dff4ad358f7f005435`
+- **Sync commit:** `c94dd5d6ae0d4aeefce85634033ded339cf34008`
 - **Covered files and functions:**
   - `packages/core/src/engine/load.ts`: `sameProgress` (`:68-69`), the hint and `resumed` (`:150-158`), `loadTransaction` (`:160-311`) with `claimTable`, `flush`, `writeState` and `checkpoint`, `loadInTransactions` (`:321-367`), `carryAfter` (`:57-62`).
   - `packages/core/src/engine/client.ts`: `transaction` (`:121-152`).

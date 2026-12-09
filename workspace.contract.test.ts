@@ -21,7 +21,7 @@ const packagesDir = path.join(repoRoot, "packages");
 const internalOnlyPackages = new Set(["@datatap/sql"]);
 const forbiddenPublicEffectTypes =
   /\b(?:Effect|Layer|Scope|Stream|Deferred|Fiber|Ref|Semaphore|EffectConnection|EffectTransaction)\b/;
-const forbiddenInternalModules = /"@datatap\/(?:core\/internal|sql)"/;
+const forbiddenInternalModules = /"@datatap\/(?:core\/internal|rest\/internal|sql)"/;
 
 interface PackageManifest {
   readonly name: string | undefined;
@@ -652,6 +652,7 @@ describe("workspace architecture contracts", () => {
     const publicEntries: ReadonlyArray<{ readonly pkg: string; readonly entry: string }> = [
       { pkg: "core", entry: "src/index.d.ts" },
       { pkg: "rest", entry: "src/index.d.ts" },
+      { pkg: "graphql", entry: "src/index.d.ts" },
       { pkg: "sqlite", entry: "src/index.d.ts" },
       { pkg: "postgres", entry: "src/index.d.ts" },
       { pkg: "mysql", entry: "src/index.d.ts" },

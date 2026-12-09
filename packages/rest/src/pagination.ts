@@ -1,6 +1,7 @@
 import { fetchProblem, redacted } from "./client.ts";
 import { readPath } from "./json.ts";
 import type { JsonValue } from "./json.ts";
+import type { NextPage, Page } from "./page.ts";
 import { integerParam, withParam, withUrl } from "./request.ts";
 import type { PageRequest } from "./request.ts";
 
@@ -25,18 +26,6 @@ export type Paginate =
     };
 
 export type Paginator = Exclude<Paginate, NamedPaginator> | { readonly type: NamedPaginator };
-
-interface Page {
-  readonly request: PageRequest;
-  readonly headers: Headers;
-  readonly body: JsonValue;
-  readonly recordCount: number;
-}
-
-type NextPage =
-  | { readonly kind: "next"; readonly request: PageRequest }
-  | { readonly kind: "done" }
-  | { readonly kind: "invalid"; readonly message: string };
 
 const DONE: NextPage = { kind: "done" };
 

@@ -4,6 +4,7 @@ import { clickhouse } from "./clickhouse.ts";
 import { duckdb } from "./duckdb.ts";
 import { filesystem, localDirectory } from "./filesystem.ts";
 import { s3 } from "./filesystem/s3.ts";
+import { graphql } from "./graphql.ts";
 import { datatap, memory, resource } from "./index.ts";
 import { mysql } from "./mysql.ts";
 import { postgres } from "./postgres.ts";
@@ -26,6 +27,12 @@ describe("datatap", () => {
     const api = rest({ baseUrl: "https://api.example.com", auth: bearer("token") });
 
     expect(api.resource("items", { table: "Items" }).table).toBe("items");
+    expect(
+      graphql({ url: "https://api.example.com/graphql", auth: bearer("token") }).resource(
+        "issues",
+        { query: "query ($after: String) { issues { nodes { id } } }", table: "Issues" },
+      ).table,
+    ).toBe("issues");
     expect(sqlite({ path: ":memory:" }).name).toBe("sqlite");
     expect(postgres({ connectionString: "postgres://localhost/db" }).name).toBe("postgres");
     expect(mysql({ uri: "mysql://localhost/db" }).name).toBe("mysql");

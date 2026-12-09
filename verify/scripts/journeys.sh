@@ -11,12 +11,12 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
-FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
-DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
-CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
+ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
+FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
+DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
+CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
 CLICKHOUSE_ONLY_JOURNEYS="pending-apply pending-final crash-open-stage"
-REDIS_JOURNEYS="crash-open-stage windows crash resume deadline incremental failure schema overlap-subset overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
+REDIS_JOURNEYS="crash-open-stage windows crash resume deadline incremental failure schema overlap-subset overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
 SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
@@ -702,6 +702,31 @@ journey_search() {
   finish "$run_pid" search-cancel-token.run
   stop "$server_pid"
   check search/cancel-token
+}
+
+journey_graphql() {
+  plain_step graphql seed -- --graphql
+  plain_step graphql touch --touch 3 -- --graphql
+  plain_step graphql repeat --touch 3 -- --graphql
+}
+
+journey_graphql_resume() {
+  serve graphql-resume-kill.server --hang-on-page 6
+  port="${api##*:}"
+  run_later graphql-resume-kill.run "$api" --graphql
+  wait_for "$evidence/graphql-resume-kill.server.log" '^hanging POST /graphql' "$run_pid" || true
+  kill -9 "$run_pid" 2>/dev/null || true
+  finish "$run_pid" graphql-resume-kill.run
+  stop "$server_pid"
+  check graphql-resume/kill
+  plain_step graphql-resume rerun --port "$port" -- --graphql
+}
+
+journey_graphql_throttled() {
+  plain_step graphql-throttled retry --throttle 2 --throttle-after 4 -- --graphql
+  use_database graphql-throttled-partial
+  [ ! -f "$evidence/graphql-throttled-partial.bucket" ] || cat "$evidence/graphql-throttled-partial.bucket" >>"$evidence/graphql-throttled.bucket"
+  plain_step graphql-throttled partial --partial-on-page 3 -- --graphql
 }
 
 run_source() {

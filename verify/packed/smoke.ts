@@ -1,4 +1,5 @@
 import { datatap, memory, RunError } from "datatap";
+import { graphql } from "datatap/graphql";
 import { entry, redis } from "datatap/redis";
 import { rest } from "datatap/rest";
 
@@ -12,6 +13,21 @@ export const smoke = async (api: string) => {
       cursor: { field: "updated_at", param: "since", start: "2026-01-01T00:00:00.000Z" },
     }),
   ];
+  const connection = graphql({ url: `${api}/graphql`, retry: { maxRetries: 0 } }).resource(
+    "orders",
+    {
+      query: `query ($first: Int!, $after: String) {
+        orders(first: $first, after: $after) {
+          nodes { id status updated_at }
+          pageInfo { hasNextPage endCursor }
+        }
+      }`,
+      variables: { first: 25 },
+      write: "merge",
+      primaryKey: "id",
+    },
+  );
+  const graphqlDestination = memory();
   const destination = memory();
   const pipeline = datatap({ destination, batchSize: 50 });
   const run = async () => {
@@ -23,6 +39,18 @@ export const smoke = async (api: string) => {
     ["first-run", ["customers:loaded:5", "orders:loaded:250"], await run()],
     ["second-run", ["customers:loaded:5", "orders:loaded:0"], await run()],
     ["orders-distinct-ids", 250, new Set(destination.rows("orders").map((row) => row["id"])).size],
+    [
+      "graphql-first-run",
+      ["orders:loaded:250"],
+      (
+        await datatap({ destination: graphqlDestination, batchSize: 50 }).run(connection)
+      ).resources.map(({ table, status, rowCount }) => `${table}:${status}:${rowCount}`),
+    ],
+    [
+      "graphql-orders-distinct-ids",
+      250,
+      new Set(graphqlDestination.rows("orders").map((row) => row["id"])).size,
+    ],
     [
       "customers-columns",
       ["_datatap_load_id", "id", "name", "address__city", "address__zip"],

@@ -2,6 +2,7 @@ import type { Destination, Resource } from "datatap";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { CLIENT_ID } from "./oauth.server.ts";
 import { fileFormat, integer, options, positionals } from "./options.ts";
 import { isNumber, isString, read } from "./read.ts";
 import { seedSource, sourceRowCounts, sourceTarget } from "./sql-source/database.ts";
@@ -134,8 +135,8 @@ const run = async () => {
     process.exit(2);
   }
 
-  const [{ datatap, RunError }, { oauth2ClientCredentials, rest }, { CLIENT_ID }] =
-    await Promise.all([import("datatap"), import("datatap/rest"), import("./oauth.server.ts")]);
+  const [{ datatap, RunError }, { oauth2ClientCredentials, rest }, { ordersConnection }] =
+    await Promise.all([import("datatap"), import("datatap/rest"), import("./graphql/resource.ts")]);
 
   const shopResources = (api: string) => {
     const dropped =
@@ -189,6 +190,7 @@ const run = async () => {
       primaryKey: "id",
       cursor,
     });
+    const connection = ordersConnection(api, cursor.start);
     const notes = shop.resource("notes", {
       path: "customers/{id}/notes",
       parent: customers,
@@ -202,13 +204,14 @@ const run = async () => {
       customers,
       orders: options["no-start"] || options.windows ? backfill : orders,
       search,
+      connection,
       notes,
     };
   };
 
   const mainResources = (api: string) => {
-    const { customers, orders, search, notes } = shopResources(api);
-    const loaded = options.search ? search : orders;
+    const { customers, orders, search, connection, notes } = shopResources(api);
+    const loaded = options.graphql ? connection : options.search ? search : orders;
 
     return (
       options.notes

@@ -25,7 +25,7 @@ export interface SelectionPlan {
   readonly verifyRedis: boolean;
 }
 
-const CORE_SHARD: ReadonlyArray<string> = ["core", "rest", "datatap"];
+const CORE_SHARD: ReadonlyArray<string> = ["core", "rest", "graphql", "datatap"];
 const SQL_SHARD: ReadonlyArray<string> = [
   "clickhouse",
   "duckdb",
@@ -199,7 +199,11 @@ export const planSelection = ({
   const corePackages = CORE_SHARD.filter((pkg) => affected.has(pkg));
   const sqlPackages = SQL_SHARD.filter((pkg) => affected.has(pkg));
   const fsPackages = FS_SHARD.filter((pkg) => affected.has(pkg));
-  const verifyAllDests = affected.has("core") || affected.has("rest") || affected.has("datatap");
+  const verifyAllDests =
+    affected.has("core") ||
+    affected.has("rest") ||
+    affected.has("graphql") ||
+    affected.has("datatap");
 
   const verifyTargets = ALL_VERIFY_NON_DOCKER.filter(({ target }) => {
     if (verifyAllDests) {

@@ -7,6 +7,7 @@ import core from "./packages/core/vite.config.ts";
 import datatap from "./packages/datatap/vite.config.ts";
 import duckdb from "./packages/duckdb/vite.config.ts";
 import filesystem from "./packages/filesystem/vite.config.ts";
+import graphql from "./packages/graphql/vite.config.ts";
 import mysql from "./packages/mysql/vite.config.ts";
 import postgres from "./packages/postgres/vite.config.ts";
 import redis from "./packages/redis/vite.config.ts";
@@ -21,6 +22,7 @@ const packageConfigs = {
   datatap,
   duckdb,
   filesystem,
+  graphql,
   mysql,
   postgres,
   redis,

@@ -42,7 +42,7 @@ const testOnlyImports = [
 const nodeProtocolRestriction = {
   regex: "^node:",
   message:
-    "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
+    "@datatap/core, @datatap/sql, @datatap/rest, @datatap/redis, and @datatap/graphql must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
 };
 
 const mswDelayRestriction = {
@@ -202,19 +202,32 @@ export default defineConfig({
                   message:
                     "@datatap/sql is for first-party SQL destination packages only, not examples or verify.",
                 },
+                {
+                  name: "@datatap/rest/internal",
+                  message:
+                    "@datatap/rest/internal is for first-party datatap packages only, not examples or verify.",
+                },
               ],
             },
           ],
         },
       },
       {
-        files: ["packages/*/src/index.ts", "packages/core/src/internal.ts"],
+        files: [
+          "packages/*/src/index.ts",
+          "packages/core/src/internal.ts",
+          "packages/rest/src/internal.ts",
+        ],
         rules: {
           "landmines/max-exports-per-module": "off",
         },
       },
       {
-        files: ["packages/core/src/datatap.ts", "packages/rest/src/rest.ts"],
+        files: [
+          "packages/core/src/datatap.ts",
+          "packages/rest/src/rest.ts",
+          "packages/rest/src/facade/shared.ts",
+        ],
         rules: {
           "effecttsgo/strict-effect-provide": "off",
         },
@@ -269,6 +282,7 @@ export default defineConfig({
           "packages/sql/src/**",
           "packages/rest/src/**",
           "packages/redis/src/**",
+          "packages/graphql/src/**",
         ],
         rules: {
           "no-restricted-imports": [
@@ -283,22 +297,22 @@ export default defineConfig({
             {
               name: "Buffer",
               message:
-                "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+                "@datatap/core, @datatap/sql, @datatap/rest, @datatap/redis, and @datatap/graphql must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
             },
             {
               name: "process",
               message:
-                "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+                "@datatap/core, @datatap/sql, @datatap/rest, @datatap/redis, and @datatap/graphql must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
             },
             {
               name: "__dirname",
               message:
-                "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+                "@datatap/core, @datatap/sql, @datatap/rest, @datatap/redis, and @datatap/graphql must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
             },
             {
               name: "__filename",
               message:
-                "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+                "@datatap/core, @datatap/sql, @datatap/rest, @datatap/redis, and @datatap/graphql must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
             },
           ],
         },
@@ -354,6 +368,9 @@ export default defineConfig({
           "packages/rest/src/**/*.test.ts",
           "packages/rest/src/**/*.test-utils.ts",
           "packages/rest/src/**/*.fixture.ts",
+          "packages/graphql/src/**/*.test.ts",
+          "packages/graphql/src/**/*.test-utils.ts",
+          "packages/graphql/src/**/*.fixture.ts",
         ],
         rules: {
           "no-restricted-imports": [

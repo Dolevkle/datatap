@@ -77,7 +77,7 @@ Each run builds its driver once, then runs up to two engine transactions on that
 | `DuckdbBegin`, `DuckdbBeginFails`                               | `duckdb/src/driver.ts:69-70`                                                 | Uninterruptible. The snapshot the transaction reads is taken here. A failure closes the lock scope.                                                          |
 | `ReadsStateRow`                                                 | `sql/src/connection.ts:27-33`, `:63-66`                                      | `storedState`, interruptible, with the phase already `open`.                                                                                                 |
 | `WritesRowsAndState`                                            | `sql/src/connection.ts:67-75`                                                | Statements on the open transaction.                                                                                                                          |
-| `Commit`                                                        | `sql/src/connection.ts:49-60`, `:76`, `internal.ts:84-85`                    | `finish` closes the phase only after the driver's commit succeeded. The fiber is uninterruptible, and the engine does not race it.                           |
+| `Commit`                                                        | `sql/src/connection.ts:49-60`, `:76`, `internal.ts:87-88`                    | `finish` closes the phase only after the driver's commit succeeded. The fiber is uninterruptible, and the engine does not race it.                           |
 | `SqliteCommitBusy`, `SqliteCommitGivesUp`                       | `sqlite/src/driver.ts:29`                                                    | SQLite marks its commit retry `interruptible`. Each `COMMIT` attempt is atomic, so a retry that times out or is interrupted committed nothing and stays open. |
 | `CommitFails`                                                   | `postgres/src/driver.ts:36`, `duckdb/src/driver.ts:52-59`                    | Postgres and DuckDB end a transaction whose `COMMIT` failed. DuckDB also releases the table lock (`ensuring(end)`).                                          |
 | `Rollback`                                                      | `sql/src/connection.ts:49-60`, `:77`, each driver's `rollback`               | `finish` runs the driver's rollback only when the phase is `open`.                                                                                           |
@@ -97,7 +97,7 @@ The actions `DuckdbBeginsBeforeLock`, `EngineRollsBackEarly` and `CommitAbandone
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff e4ba350c99a749dd3343e114884f3b855a9860d2 -- \
+   git diff c94dd5d6ae0d4aeefce85634033ded339cf34008 -- \
      packages/sql/src/connection.ts packages/sql/src/driver.ts \
      packages/sqlite/src/driver.ts packages/sqlite/src/busy.ts \
      packages/postgres/src/driver.ts packages/postgres/src/connection.ts \
@@ -113,10 +113,10 @@ The actions `DuckdbBeginsBeforeLock`, `EngineRollsBackEarly` and `CommitAbandone
 
 ## Coverage record
 
-- **Sync commit:** `75e926237852fadd210297dff4ad358f7f005435`
+- **Sync commit:** `c94dd5d6ae0d4aeefce85634033ded339cf34008`
 - **Covered files and functions:**
   - `packages/sql/src/connection.ts`: `Phase` (`:11-14`), `open` (`:38-47`), `finish` (`:49-60`), `claim`, `commit`, `rollback` (`:63-77`), `begin` (`:88`).
-  - `packages/core/src/internal.ts`: `untilAborted` (`:39-55`), the `claim`, `commit` and `rollback` wrappers of `fromEffect` (`:78-86`).
+  - `packages/core/src/internal.ts`: `untilAborted` (`:42-57`), the `claim`, `commit` and `rollback` wrappers of `fromEffect` (`:81-89`).
   - `packages/core/src/engine/client.ts`: `untilSettled` (`:12-28`), `transaction` (`:121-152`).
   - `packages/sqlite/src/driver.ts`: `transaction` (`:28-31`), `open` (`:33-49`). `packages/sqlite/src/busy.ts`: `retryWhileBusy`.
   - `packages/postgres/src/driver.ts`: the setup transaction (`:29-33`), `transaction` (`:35-40`), `open` (`:42-69`). `packages/postgres/src/connection.ts`: `release` and the client's `acquireRelease` (`:39-55`), `destroy`, `destroyed`.
