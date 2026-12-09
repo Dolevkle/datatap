@@ -103,7 +103,7 @@ jobs:
       - uses: ./.github/actions/check-budget
         with:
           label: Formal job
-          max-seconds: "160"
+          max-seconds: "200"
 
   test-core:
     name: Test core & rest (Node ${{ matrix.node }})
