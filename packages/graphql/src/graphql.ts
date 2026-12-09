@@ -1,5 +1,5 @@
 import { resource as coreResource } from "@datatap/core";
-import type { CursorValue, Resource, Writes } from "@datatap/core";
+import type { CursorValue, FieldPath, Resource, Writes } from "@datatap/core";
 import type { JsonObject, JsonValue } from "@datatap/rest";
 import {
   jsonSnapshot,
@@ -16,14 +16,17 @@ import { Stream } from "effect";
 
 import { connectionReader } from "./connection.ts";
 import { graphqlFailureOf } from "./failure.ts";
+import { markCreated, parentOf, parentVariablesOf } from "./parent.ts";
+import type { ParentOptions } from "./parent.ts";
 import type {
   GraphqlOptions,
   GraphqlResource,
   GraphqlResourceOptions,
   GraphqlSource,
+  ItemOf,
 } from "./types.ts";
 
-type AnyResourceOptions = {
+type AnyResourceOptions = ParentOptions & {
   readonly query: string;
   readonly variables?: JsonObject | undefined;
   readonly dataPath?: string | undefined;
@@ -58,6 +61,16 @@ const variablesOf = (name: string, variables: JsonObject | undefined) => {
   return snapshot;
 };
 
+const reservedVariables = (
+  variables: JsonObject,
+  cursor: { readonly variable: string } | undefined,
+) =>
+  new Map<string, string>([
+    ...Object.keys(variables).map((key) => [key, "which is also a key of variables"] as const),
+    ...(cursor === undefined ? [] : ([[cursor.variable, "which is the cursor.variable"]] as const)),
+    [PAGE_VARIABLE, "which datatap sets to the page cursor of the connection"],
+  ]);
+
 const validateCursor = (name: string, { variable }: { readonly variable: string }) => {
   requireNonEmpty(`Resource "${name}" cursor.variable`, variable);
 
@@ -75,9 +88,14 @@ export const graphql = (options: GraphqlOptions): GraphqlSource => {
 
   const client = pagedClient(restOptions);
 
-  function resource<const Name extends string, Item extends object = JsonObject>(
+  function resource<
+    const Name extends string,
+    Item extends object = JsonObject,
+    Parent extends GraphqlResource | undefined = undefined,
+    const Include extends ReadonlyArray<FieldPath<ItemOf<Parent>>> = [],
+  >(
     name: Name,
-    resourceOptions: GraphqlResourceOptions<Item>,
+    resourceOptions: GraphqlResourceOptions<Item, Parent, Include>,
   ): GraphqlResource<Name, Item>;
   function resource(name: string, resourceOptions: AnyResourceOptions): Resource {
     const { query, cursor, schema, dataPath = name } = resourceOptions;
@@ -90,6 +108,7 @@ export const graphql = (options: GraphqlOptions): GraphqlSource => {
     }
 
     const variables = variablesOf(name, resourceOptions.variables);
+    const { link, mapping } = parentOf(name, resourceOptions, reservedVariables(variables, cursor));
     const reader = connectionReader(dataPath);
     const variablesAt = (lastValue: CursorValue | undefined): JsonObject => {
       if (cursor === undefined || lastValue === undefined) {
@@ -112,19 +131,25 @@ export const graphql = (options: GraphqlOptions): GraphqlSource => {
           ? options.auth.name
           : undefined,
       client,
-      parent: undefined,
-      concurrency: 1,
+      parent: link,
+      concurrency: options.concurrency ?? 1,
       window: undefined,
-      endpointAt: (lastValue) => ({
-        request: {
-          method: "POST",
-          url: new URL(options.url),
-          body: { query, variables: variablesAt(lastValue) },
-        },
-        headers: new Headers({ accept: "application/json", ...options.headers }),
-        reader,
-        failureOf: graphqlFailureOf,
-      }),
+      endpointAt: (lastValue, parentRecord) => {
+        const fromParent = parentVariablesOf(mapping, parentRecord);
+
+        return fromParent.kind === "invalid"
+          ? fromParent
+          : {
+              request: {
+                method: "POST",
+                url: new URL(options.url),
+                body: { query, variables: { ...variablesAt(lastValue), ...fromParent.variables } },
+              },
+              headers: new Headers({ accept: "application/json", ...options.headers }),
+              reader,
+              failureOf: graphqlFailureOf,
+            };
+      },
     };
 
     const writes: Writes = resourceOptions;
@@ -137,6 +162,7 @@ export const graphql = (options: GraphqlOptions): GraphqlSource => {
     });
 
     registerPlan(created, plan);
+    markCreated(created);
 
     return created;
   }

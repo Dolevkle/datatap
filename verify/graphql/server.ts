@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { mediaType, readBody, sendJson } from "../oauth.server.ts";
 import { read } from "../read.ts";
 import type { order } from "../shop.fixture.ts";
+import { answerFamily, familyOperation } from "./family.ts";
 
 const PATH = "/graphql";
 
@@ -39,9 +40,16 @@ const parseRequest = (text: string) => {
       first: read(isScalar, parsed, "variables", "first"),
       after: read(isScalar, parsed, "variables", "after"),
       updatedSince: read(isScalar, parsed, "variables", "updatedSince"),
+      customerId: read(isScalar, parsed, "variables", "customerId"),
     };
   } catch {
-    return { query: undefined, first: undefined, after: undefined, updatedSince: undefined };
+    return {
+      query: undefined,
+      first: undefined,
+      after: undefined,
+      updatedSince: undefined,
+      customerId: undefined,
+    };
   }
 };
 
@@ -57,7 +65,8 @@ export const graphqlEndpoint = (config: GraphqlConfig) => {
 
   const handle = async (request: IncomingMessage, response: ServerResponse, url: URL) => {
     const text = await readBody(request);
-    const { query, first, after, updatedSince } = parseRequest(text);
+    const { query, first, after, updatedSince, customerId } = parseRequest(text);
+    const operation = familyOperation(query);
     const offset = after === undefined ? 0 : Number(after);
 
     if (request.method !== "POST") {
@@ -66,6 +75,8 @@ export const graphqlEndpoint = (config: GraphqlConfig) => {
       reject(response, `rejected POST ${PATH} query-string=${url.search}`);
     } else if (mediaType(request) !== "application/json") {
       reject(response, `rejected POST ${PATH} content-type`);
+    } else if (operation !== undefined) {
+      answerFamily(response, { operation, after, updatedSince, customerId });
     } else if (
       typeof query !== "string" ||
       typeof first !== "number" ||

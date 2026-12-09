@@ -27,6 +27,15 @@ const Issue = z
     comments: comments.totalCount,
   }));
 
+const Comment = z
+  .object({
+    id: z.string(),
+    author: z.object({ login: z.string() }).nullable(),
+    body: z.string(),
+    createdAt: z.string(),
+  })
+  .transform(({ author, ...comment }) => ({ ...comment, author: author?.login ?? null }));
+
 const github = graphql({
   url: "https://api.github.com/graphql",
   auth: bearer(process.env["GITHUB_TOKEN"]),
@@ -60,11 +69,32 @@ const issues = github.resource("issues", {
   cursor: { field: "updatedAt", variable: "since", start: "2020-01-01T00:00:00Z" },
 });
 
+const comments = github.resource("comments", {
+  query: `query ($owner: String!, $name: String!, $number: Int!, $after: String) {
+    repository(owner: $owner, name: $name) {
+      issue(number: $number) {
+        comments(first: 100, after: $after) {
+          nodes { id author { login } body createdAt }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }
+  }`,
+  variables: { owner, name },
+  dataPath: "repository.issue.comments",
+  parent: issues,
+  parentVariables: { number: "number" },
+  include: ["number"],
+  schema: Comment,
+  write: "merge",
+  primaryKey: "id",
+});
+
 const tap = datatap({ destination: sqlite({ database }) });
 
 try {
   for (const attempt of ["first run", "second run"]) {
-    const result = await tap.run(issues);
+    const result = await tap.run([issues, comments]);
 
     for (const load of result.resources) {
       console.log(`${attempt}: ${load.rowCount} rows into "${load.table}"`);
@@ -86,6 +116,13 @@ console.table(
   database
     .prepare(
       "SELECT number, title, state, author, comments, updated_at FROM issues ORDER BY updated_at DESC LIMIT 5",
+    )
+    .all(),
+);
+console.table(
+  database
+    .prepare(
+      "SELECT _issues_number AS issue, author, created_at FROM comments ORDER BY created_at DESC LIMIT 5",
     )
     .all(),
 );

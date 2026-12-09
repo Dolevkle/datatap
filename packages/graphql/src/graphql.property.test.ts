@@ -248,4 +248,34 @@ describe("a graphql resource with a schema and a filter", () => {
       }),
     { arbitrary: { runs: 10 } },
   );
+
+  it.effect.prop(
+    "sends no cursor variable when it has no cursor, whatever last value it is handed",
+    [Scenario, Schema.Union([Schema.String, Schema.Int])],
+    ([scenario, lastValue]) =>
+      Effect.promise(async () => {
+        const seen: Array<Seen> = [];
+
+        serve(scenario, seen, () => 0);
+
+        const issues = source().resource("issues", {
+          query: ISSUES_QUERY,
+          dataPath: scenario.dataPath,
+        });
+
+        for await (const _item of issues.load({
+          lastValue,
+          resumeFrom: undefined,
+          signal: new AbortController().signal,
+          setEstimatedTotal: () => undefined,
+        })) {
+          continue;
+        }
+
+        expect(seen.flatMap(({ variables }) => Object.keys(variables)).includes("since")).toBe(
+          false,
+        );
+      }),
+    { arbitrary: { runs: 15 } },
+  );
 });

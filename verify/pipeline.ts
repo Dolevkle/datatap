@@ -135,8 +135,15 @@ const run = async () => {
     process.exit(2);
   }
 
-  const [{ datatap, RunError }, { oauth2ClientCredentials, rest }, { ordersConnection }] =
-    await Promise.all([import("datatap"), import("datatap/rest"), import("./graphql/resource.ts")]);
+  const [
+    { datatap, RunError },
+    { oauth2ClientCredentials, rest },
+    { ordersConnection, customersFamily },
+  ] = await Promise.all([
+    import("datatap"),
+    import("datatap/rest"),
+    import("./graphql/resource.ts"),
+  ]);
 
   const shopResources = (api: string) => {
     const dropped =
@@ -191,6 +198,7 @@ const run = async () => {
       cursor,
     });
     const connection = ordersConnection(api, cursor.start);
+    const family = customersFamily(api, cursor.start);
     const notes = shop.resource("notes", {
       path: "customers/{id}/notes",
       parent: customers,
@@ -206,18 +214,25 @@ const run = async () => {
       search,
       connection,
       notes,
+      family,
     };
   };
 
   const mainResources = (api: string) => {
-    const { customers, orders, search, connection, notes } = shopResources(api);
+    const { customers, orders, search, connection, notes, family } = shopResources(api);
     const loaded = options.graphql ? connection : options.search ? search : orders;
+    const chosen =
+      options.graphql && options.nested
+        ? [family.nested]
+        : options.graphql && options.notes
+          ? [family.customers, family.notes]
+          : options.notes
+            ? [customers, notes]
+            : [customers, options["no-checkpoints"] ? withoutCheckpoints(loaded) : loaded];
 
-    return (
-      options.notes
-        ? [customers, notes]
-        : [customers, options["no-checkpoints"] ? withoutCheckpoints(loaded) : loaded]
-    ).filter((resource) => options.only === undefined || resource.name === options.only);
+    return chosen.filter(
+      (resource) => options.only === undefined || resource.name === options.only,
+    );
   };
 
   const holderResources = (api: string) => {

@@ -20,7 +20,7 @@ const DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?=\/|\?|#|$)/i;
 export const placeholdersOf = (path: string) =>
   [...path.matchAll(PLACEHOLDER)].map(([, field = ""]) => field);
 
-const describe = (value: unknown) => {
+export const describeValue = (value: unknown) => {
   if (value === undefined) {
     return "missing";
   }
@@ -57,7 +57,7 @@ const segmentOf = (field: string, value: unknown) => {
 
   return {
     kind: "invalid",
-    message: `{${field}} is ${describe(value)} in the parent record, not a string, number or boolean`,
+    message: `{${field}} is ${describeValue(value)} in the parent record, not a string, number or boolean`,
   } as const;
 };
 

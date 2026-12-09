@@ -1,5 +1,6 @@
 import type { Checker } from "../checker.ts";
 import { FIRST_CURSOR, START, TOUCHED_CURSOR } from "../cursors.ts";
+import { NOTES_CURSOR } from "../dependent.checks.ts";
 
 type Step = (check: Checker) => void;
 
@@ -169,6 +170,75 @@ const throttledPartial: Step = (check) => {
   committedUpTo(check, 2, run.loadId);
 };
 
+const operationLines = (operation: string, lines: ReadonlyArray<string>) =>
+  lines.filter((line) => line.startsWith(`served ${PREFIX}${operation} `));
+
+const customersPage = (number: number) =>
+  `served ${PREFIX}Customers page=${number} after=${number === 1 ? "-" : String((number - 1) * 2)}`;
+
+const notesPage = (customer: number, page: number, rows: number) =>
+  `served ${PREFIX}CustomerNotes customer=${customer} page=${page} after=${page === 1 ? "-" : "2"} updatedSince=${START} rows=${rows}`;
+
+const dependentRun: Step = (check) => {
+  const run = check.run("run");
+  const lines = check.server("server");
+
+  check.exit("run", run, 0);
+  check.equal("outcomes", run.outcomes, ["customers:loaded:5", "notes:loaded:15"]);
+  check.equal(
+    "customers-fetched-for-the-resource-and-again-for-the-child",
+    operationLines("Customers", lines),
+    [1, 2, 3, 1, 2, 3].map(customersPage),
+  );
+  check.equal(
+    "notes-requests-in-parent-order-with-the-parent-id-as-a-variable",
+    operationLines("CustomerNotes", lines),
+    [1, 2, 3, 4, 5].flatMap((customer) => [notesPage(customer, 1, 2), notesPage(customer, 2, 1)]),
+  );
+  noRejections(check, lines);
+  check.rows("customers", 5);
+  check.rows("notes", 15);
+  check.loadIds("notes", [run.loadId]);
+  check.cursor(NOTES_CURSOR, "notes");
+  check.equal("notes-carry-parent-id", check.evidence.snapshot.misparented, 0);
+  check.equal(
+    "child-stores-no-resume-position",
+    check.state === "missing" ? "missing" : check.state["notes"]?.progress,
+    undefined,
+  );
+  check.stateTables(["customers", "notes"]);
+};
+
+const nestedGuard: Step = (check) => {
+  const run = check.run("run");
+  const lines = check.server("server");
+
+  check.failed("run", run, {
+    kind: "data",
+    retryable: false,
+    hintIncludes: "",
+    outcomes: ["customers:failed"],
+  });
+  check.holds(
+    "message-names-the-nested-connection",
+    (run.message ?? "").includes("data.customers.nodes[0].notes has more pages"),
+    "a message containing: data.customers.nodes[0].notes has more pages",
+    run.message,
+  );
+  check.holds(
+    "message-gives-both-ways-out",
+    /parent and parentVariables.*leave pageInfo out/.test(run.message ?? ""),
+    "a message naming parent and parentVariables, and leaving pageInfo out",
+    run.message,
+  );
+  check.equal("only-the-first-page-was-requested", graphqlLines(lines), [
+    `served ${PREFIX}CustomersWithNotes rows=2`,
+  ]);
+  noRejections(check, lines);
+  check.missing("customers");
+  check.equal("no-state-stored", check.state === "missing" ? [] : Object.keys(check.state), []);
+};
+
 export const graphqlSteps: ReadonlyArray<readonly [string, Step]> = [
   ["graphql/seed", graphqlSeed],
   ["graphql/touch", graphqlTouch],
@@ -177,4 +247,6 @@ export const graphqlSteps: ReadonlyArray<readonly [string, Step]> = [
   ["graphql-resume/rerun", resumeRerun],
   ["graphql-throttled/retry", throttledRetry],
   ["graphql-throttled/partial", throttledPartial],
+  ["graphql-dependent/run", dependentRun],
+  ["graphql-nested/run", nestedGuard],
 ];

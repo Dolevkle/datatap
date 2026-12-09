@@ -3,7 +3,7 @@ export { requireNonEmpty, validateOptions } from "./facade/options.ts";
 export { isJsonObject, readPath } from "./json.ts";
 export type { RestRecord } from "./json.ts";
 export { loadPages } from "./load.ts";
-export { readField } from "./parent.ts";
+export { describeValue, readField } from "./parent.ts";
 export { planOf, registerPlan } from "./plan.ts";
 export type { InvalidEndpoint, PagedPlan, PagedSource, ParentLink } from "./plan.ts";
 export type { BodyFailure, BodyFailureOf, NextPage, Page, PageReader, Selection } from "./page.ts";
