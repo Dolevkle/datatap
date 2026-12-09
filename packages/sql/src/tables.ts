@@ -4,24 +4,38 @@ import type { SqlDialect } from "./dialect.ts";
 import { plain } from "./statement.ts";
 import type { SqlStatement } from "./statement.ts";
 
-const definition = (dialect: SqlDialect, column: ColumnSchema) =>
-  `${dialect.identifier(column.name)} ${dialect.types[column.type]}`;
+const definition = (
+  dialect: SqlDialect,
+  column: ColumnSchema,
+  types: SqlDialect["types"] = dialect.types,
+) => `${dialect.identifier(column.name)} ${types[column.type]}`;
 
 const keyColumns = (dialect: SqlDialect, table: TableSchema) =>
   table.columns.filter((column) => column.primaryKey).map(({ name }) => dialect.identifier(name));
 
-export const createTable = (dialect: SqlDialect, table: TableSchema) => {
+export const createTable = (
+  dialect: SqlDialect,
+  table: TableSchema,
+  {
+    temporary = false,
+    extra = [],
+  }: { readonly temporary?: boolean; readonly extra?: ReadonlyArray<string> } = {},
+) => {
   const merges = table.writeDisposition === "merge";
   const columns = table.columns.map((column) =>
     merges && column.primaryKey
-      ? `${definition(dialect, column)} NOT NULL`
+      ? `${definition(dialect, column, dialect.keyTypes)} NOT NULL`
       : definition(dialect, column),
   );
-  const parts = merges
-    ? [...columns, `PRIMARY KEY (${keyColumns(dialect, table).join(", ")})`]
-    : columns;
+  const parts = [
+    ...columns,
+    ...(merges ? [`PRIMARY KEY (${keyColumns(dialect, table).join(", ")})`] : []),
+    ...extra,
+  ];
 
-  return plain(`CREATE TABLE ${dialect.table(table.name)} (${parts.join(", ")})`);
+  return plain(
+    `CREATE ${temporary ? "TEMPORARY " : ""}TABLE ${dialect.table(table.name)} (${parts.join(", ")})`,
+  );
 };
 
 export const addColumn = (dialect: SqlDialect, table: TableSchema, column: ColumnSchema) =>
@@ -38,14 +52,13 @@ export const schemaChange = (
 export const truncate = (dialect: SqlDialect, table: TableSchema) =>
   plain(`DELETE FROM ${dialect.table(table.name)}`);
 
-const conflictClause = (dialect: SqlDialect, table: TableSchema) => {
-  const updates = table.columns
-    .filter((column) => !column.primaryKey)
-    .map(({ name }) => `${dialect.identifier(name)} = EXCLUDED.${dialect.identifier(name)}`);
-  const action = updates.length > 0 ? `DO UPDATE SET ${updates.join(", ")}` : "DO NOTHING";
-
-  return ` ON CONFLICT (${keyColumns(dialect, table).join(", ")}) ${action}`;
-};
+export const conflictClause = (dialect: SqlDialect, table: TableSchema) =>
+  dialect.onConflict(
+    keyColumns(dialect, table),
+    table.columns
+      .filter((column) => !column.primaryKey)
+      .map(({ name }) => dialect.identifier(name)),
+  );
 
 export const writeRows = (
   dialect: SqlDialect,

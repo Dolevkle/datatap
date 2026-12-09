@@ -48,10 +48,21 @@ export const dialectOf = ({ schema, placeholders, maxParameters }: DialectSpec):
     timestamp: "ty_timestamp",
     json: "ty_json",
   },
+  keyTypes: {
+    text: "key_text",
+    bigint: "key_bigint",
+    double: "key_double",
+    bool: "key_bool",
+    timestamp: "key_timestamp",
+    json: "key_json",
+  },
   stateTypes: { state: "ty_state", updatedAt: "ty_updated" },
   placeholder: (position) => (placeholders === "?" ? "?" : `$${position}`),
   maxParameters,
   value: (type, value) => (value === undefined ? `${type}:missing` : `${type}:${String(value)}`),
+  onConflict: (keys, updates) => ` UPSERT[${keys.join(",")}|${updates.join(",")}]`,
+  stateText: (column) => `TEXT<${column}>`,
+  nullsFirst: (column) => `FIRST<${column}>`,
   stateTableExists: { sql: "STATE TABLE EXISTS", values: [] },
 });
 

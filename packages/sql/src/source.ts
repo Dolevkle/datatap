@@ -105,13 +105,14 @@ const withoutLoadId = (row: SourceRow): SourceRow =>
 const pages = (source: string, plan: ReadPlan, context: ResourceContext) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const { dialect, query } = yield* SqlReader;
+      const { dialect, query, reading } = yield* SqlReader;
+      const table = reading === undefined ? undefined : yield* reading(plan.table);
       const first = yield* firstBound(source, plan, context);
 
       return Stream.unfold<Bound | undefined, ReadonlyArray<Item>, Fault, never>(first, (bound) =>
         bound === undefined
           ? Effect.undefined
-          : query(pageStatement(dialect, plan, bound)).pipe(
+          : query(pageStatement(dialect, plan, bound, table)).pipe(
               Effect.flatMap((rows) => pageItems(source, plan, rows.map(withoutLoadId))),
             ),
       );

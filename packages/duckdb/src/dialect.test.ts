@@ -1,5 +1,13 @@
 import type { TableSchema } from "@datatap/core";
-import { createStateTable, createTable, readState, writeRows } from "@datatap/sql";
+import {
+  createStateTable,
+  createTable,
+  pageStatement,
+  readPlan,
+  readState,
+  writeRows,
+  writeState,
+} from "@datatap/sql";
 import { describe, expect, it } from "vite-plus/test";
 
 import { duckdbDialect } from "./dialect.ts";
@@ -32,6 +40,23 @@ describe("the DuckDB dialect", () => {
       sql: 'SELECT CAST(state AS TEXT) AS state FROM "_datatap_state" WHERE table_name = ?',
       values: ["tickets"],
     });
+  });
+
+  it("upserts its state row by table name", () => {
+    expect(writeState(duckdbDialect, "tickets", "{}", "2026-01-02T03:04:05.000Z")).toStrictEqual({
+      sql: 'INSERT INTO "_datatap_state" (table_name, state, updated_at) VALUES (?, ?, ?) ON CONFLICT (table_name) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at',
+      values: ["tickets", "{}", "2026-01-02T03:04:05.000Z"],
+    });
+  });
+
+  it("sorts a cursor column NULLS FIRST", () => {
+    expect(
+      pageStatement(
+        duckdbDialect,
+        readPlan("tickets", { primaryKey: ["id"], cursorField: "at", pageSize: 5 }),
+        { kind: "start" },
+      ).sql,
+    ).toBe('SELECT * FROM "tickets" ORDER BY "at" NULLS FIRST, "id" LIMIT 5');
   });
 
   it("uses question marks and upserts by key", () => {

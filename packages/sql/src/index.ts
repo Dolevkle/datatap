@@ -1,13 +1,14 @@
 export { sqlConnection } from "./connection.ts";
 export { sqlDestination } from "./destination.ts";
 export type { SqlDestinationOptions } from "./destination.ts";
+export { castStateAsText, onConflictDoUpdate, orderNullsFirst } from "./dialect.ts";
 export type { SqlDialect } from "./dialect.ts";
 export { SqlDriver } from "./driver.ts";
 export type { OpenTransaction } from "./driver.ts";
 export { SqlReadError } from "./errors.ts";
 export { decimalOf, integerOf, isoTimestamptz } from "./decode.ts";
 export { SqlReader } from "./reader.ts";
-export type { SourceRow, SourceValue } from "./reader.ts";
+export type { KeyPlaceholder, SourceRow, SourceValue, TableReading } from "./reader.ts";
 export { keyOf, pageStatement } from "./page.ts";
 export type { KeyOf } from "./page.ts";
 export { readPlan } from "./plan.ts";
@@ -15,6 +16,14 @@ export type { Bound, KeyValue, PlanOptions, ReadPlan } from "./plan.ts";
 export { decodePosition, encodePosition } from "./position.ts";
 export { sqlSource } from "./source.ts";
 export type { SqlSource, SqlSourceOptions, SqlTableOptions } from "./source.ts";
+export { plain } from "./statement.ts";
 export type { SqlStatement, SqlValue } from "./statement.ts";
 export { createStateTable, readState, writeState } from "./state.ts";
-export { addColumn, createTable, schemaChange, truncate, writeRows } from "./tables.ts";
+export {
+  addColumn,
+  conflictClause,
+  createTable,
+  schemaChange,
+  truncate,
+  writeRows,
+} from "./tables.ts";

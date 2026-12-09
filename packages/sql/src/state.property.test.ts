@@ -11,7 +11,7 @@ describe("the state table", () => {
     const dialect = dialectOf(dialectSpec);
 
     expect(createStateTable(dialect)).toStrictEqual({
-      sql: `CREATE TABLE IF NOT EXISTS ${dialect.table("_datatap_state")} (table_name ${dialect.types.text} PRIMARY KEY, state ${dialect.stateTypes.state} NOT NULL, updated_at ${dialect.stateTypes.updatedAt} NOT NULL)`,
+      sql: `CREATE TABLE IF NOT EXISTS ${dialect.table("_datatap_state")} (table_name ${dialect.keyTypes.text} PRIMARY KEY, state ${dialect.stateTypes.state} NOT NULL, updated_at ${dialect.stateTypes.updatedAt} NOT NULL)`,
       values: [],
     });
   });
@@ -20,7 +20,7 @@ describe("the state table", () => {
     const dialect = dialectOf(dialectSpec);
 
     expect(readState(dialect, table)).toStrictEqual({
-      sql: `SELECT CAST(state AS TEXT) AS state FROM ${dialect.table("_datatap_state")} WHERE table_name = ${dialect.placeholder(1)}`,
+      sql: `SELECT ${dialect.stateText("state")} AS state FROM ${dialect.table("_datatap_state")} WHERE table_name = ${dialect.placeholder(1)}`,
       values: [table],
     });
   });
@@ -32,7 +32,7 @@ describe("the state table", () => {
       const dialect = dialectOf(dialectSpec);
 
       expect(writeState(dialect, table, state, updatedAt)).toStrictEqual({
-        sql: `INSERT INTO ${dialect.table("_datatap_state")} (table_name, state, updated_at) VALUES (${dialect.placeholder(1)}, ${dialect.placeholder(2)}, ${dialect.placeholder(3)}) ON CONFLICT (table_name) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at`,
+        sql: `INSERT INTO ${dialect.table("_datatap_state")} (table_name, state, updated_at) VALUES (${dialect.placeholder(1)}, ${dialect.placeholder(2)}, ${dialect.placeholder(3)})${dialect.onConflict(["table_name"], ["state", "updated_at"])}`,
         values: [table, state, updatedAt],
       });
     },
