@@ -62,7 +62,7 @@ const offsetOf = (after: JsonValue | undefined) =>
 const sinceOf = (since: JsonValue | undefined) =>
   typeof since === "number" ? since : Number.parseInt(typeof since === "string" ? since : "0", 10);
 
-export const pageBody = (
+const pageBody = (
   { titles, pageSize, form, dataPath }: Scenario,
   variables: JsonObject,
 ): JsonValue => {
