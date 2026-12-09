@@ -14,7 +14,7 @@ Tap into any data source from TypeScript. datatap pulls data from APIs, database
 npm install datatap
 ```
 
-`datatap` brings the core, `datatap/rest` and `datatap/sqlite`, none of which need another package. `datatap/postgres` runs on the `pg` driver, `datatap/duckdb` on `@duckdb/node-api` and `datatap/clickhouse` on `@clickhouse/client`. `datatap/redis` takes a Redis client that you create. Install the one you load into:
+`datatap` brings the core, `datatap/rest`, `datatap/graphql` and `datatap/sqlite`, none of which need another package. `datatap/postgres` runs on the `pg` driver, `datatap/duckdb` on `@duckdb/node-api` and `datatap/clickhouse` on `@clickhouse/client`. `datatap/redis` takes a Redis client that you create. Install the one you load into:
 
 ```sh
 npm install datatap pg
@@ -397,6 +397,46 @@ const charges = stripe.resource("charges", {
 - A windowed resource also yields positions, one after each page, storing a `doneBefore` watermark for every completed prefix window plus entries only for started windows at or after `doneBefore` (their next request or `"done"`). A crash resumes every unfinished window where it was and skips every finished one. The end time is stored too, so a resumed run uses the same windows. As with a single stream, `auth` credentials are stripped from the stored URLs (pass secrets through `auth`, not `params` or `body`). If you change `start` or `size` while a run is unfinished, it fails with a `data` error that says to run with `restart: true`.
 - Pages in flight when a run fails were not committed, so a resumed run fetches them again.
 - `window` with `parent` throws a `TypeError`, and TypeScript rejects it.
+
+### GraphQL sources
+
+`datatap/graphql` reads a Relay connection through one POST endpoint and shares the REST client's auth, retries, rate limiting and resume:
+
+```ts
+import { datatap } from "datatap";
+import { bearer, graphql } from "datatap/graphql";
+import { sqlite } from "datatap/sqlite";
+
+const github = graphql({
+  url: "https://api.github.com/graphql",
+  auth: bearer(process.env.GITHUB_TOKEN),
+});
+
+const issues = github.resource("issues", {
+  query: `query ($owner: String!, $name: String!, $after: String, $since: DateTime) {
+    repository(owner: $owner, name: $name) {
+      issues(first: 100, after: $after, filterBy: { since: $since }) {
+        nodes { id number title state updatedAt }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }`,
+  variables: { owner: "dlt-hub", name: "dlt" },
+  dataPath: "repository.issues",
+  write: "merge",
+  primaryKey: "id",
+  cursor: { field: "updatedAt", variable: "since", start: "2026-01-01T00:00:00Z" },
+});
+
+await datatap({ destination: sqlite({ path: "app.db" }) }).run(issues);
+```
+
+- Every request is a POST of `{ query, variables }` to `url`. `variables` is sent as written, and `cursor.variable` carries the last loaded value of `cursor.field` (`toVariable` converts it).
+- `dataPath` names the connection under `data` and defaults to the resource name. The connection can return `nodes` or `edges { node }`. Select `pageInfo { hasNextPage endCursor }`, or paging stops with a `data` error that says what is missing.
+- The page variable is `after`. Declare `($after: String)` in the query and pass `after: $after` to the connection. `cursor.variable` cannot be `after`.
+- A response whose `errors` list is not empty fails the page, even when `data` came with it, and the page's records are not stored. Codes `THROTTLED`, `RATELIMITED` and `RATE_LIMITED`, and rate-limit headers, are `rate-limit` errors and are retried. `INTERNAL_SERVER_ERROR` is `transient` and is retried. `ACCESS_DENIED` is `auth`. Everything else is `data`.
+- A run that fails or stops keeps its committed pages, and the next run continues with the stored request. An edited `query` or `variables` takes effect on the run after that.
+- Not supported: dependent resources, `window`, backward pagination, a page variable with another name, and storing partial data.
 
 ## Long runs: checkpoints and deadlines
 
