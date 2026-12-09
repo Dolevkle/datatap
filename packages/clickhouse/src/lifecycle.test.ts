@@ -79,6 +79,7 @@ describe("a ClickHouse transaction's lifecycle", () => {
 
         await transaction.writeState(table.name, "two");
         await transaction.commit(signal);
+        expect(await left()).toStrictEqual([ahead]);
 
         const next = await connection.begin();
 
