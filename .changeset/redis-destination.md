@@ -1,0 +1,6 @@
+---
+"@datatap/redis": minor
+"datatap": minor
+---
+
+Add `@datatap/redis` and the `datatap/redis` subpath, a Redis destination that caches each row as JSON under its own key, for the pattern "save to your database, then cache in Redis". It imports no Redis SDK: `redis({ client })` takes any client with `sendCommand(args)`, such as node-redis. `entry({ key, ttlMs })` holds the key function and the TTL of one table, and the app reads with the same entry through `cache.keyOf(entry, fields)` and `cache.get(entry, fields)`. `keyPrefix` keeps one application apart from another on the same Redis. A run stages its rows in a hidden hash and one Lua script makes them visible together with the new state, so a run that fails or is killed leaves no visible row. Two runs of one table do not wait for each other: the second to commit fails with a `transient` error. `replace` removes the keys the run did not write. 64-bit integers past 2^53 are stored as decimal text and timestamps as UTC text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`). Refused or dropped connections and a busy or loading server are classified as `transient`, rejected credentials and missing permissions as `auth`, and a row without a usable key as `data`.

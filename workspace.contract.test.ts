@@ -656,6 +656,7 @@ describe("workspace architecture contracts", () => {
       { pkg: "postgres", entry: "src/index.d.ts" },
       { pkg: "duckdb", entry: "src/index.d.ts" },
       { pkg: "clickhouse", entry: "src/index.d.ts" },
+      { pkg: "redis", entry: "src/index.d.ts" },
       { pkg: "filesystem", entry: "src/index.d.ts" },
       { pkg: "filesystem", entry: "src/s3.d.ts" },
     ];

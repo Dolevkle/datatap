@@ -8,6 +8,7 @@ import datatap from "./packages/datatap/vite.config.ts";
 import duckdb from "./packages/duckdb/vite.config.ts";
 import filesystem from "./packages/filesystem/vite.config.ts";
 import postgres from "./packages/postgres/vite.config.ts";
+import redis from "./packages/redis/vite.config.ts";
 import rest from "./packages/rest/vite.config.ts";
 import sql from "./packages/sql/vite.config.ts";
 import sqlite from "./packages/sqlite/vite.config.ts";
@@ -20,6 +21,7 @@ const packageConfigs = {
   duckdb,
   filesystem,
   postgres,
+  redis,
   rest,
   sql,
   sqlite,
@@ -98,6 +100,18 @@ if (projects.some((project) => project.test?.name === "clickhouse") && sharedCli
       "Share one server: docker run -d --name datatap-clickhouse -p 8123:8123 -e CLICKHOUSE_USER=test -e CLICKHOUSE_PASSWORD=test clickhouse/clickhouse-server:25.8-alpine",
       'then DATATAP_TEST_CLICKHOUSE_URL="http://test:test@127.0.0.1:8123/default" vp run mutate ...',
       "Or leave the ClickHouse tests out: STRYKER_PROJECTS=core,sqlite,rest,datatap vp run mutate ...",
+    ].join("\n"),
+  );
+}
+
+const sharedRedisUrl = process.env["DATATAP_TEST_REDIS_URL"] ?? "";
+
+if (projects.some((project) => project.test?.name === "redis") && sharedRedisUrl === "") {
+  throw new Error(
+    [
+      "Every Stryker worker, and every restart after a timed-out mutant, would start its own Redis container.",
+      'Share one server: DATATAP_TEST_REDIS_URL="$(verify/scripts/redis.sh up)" vp run mutate ...',
+      "Or leave the Redis tests out: STRYKER_PROJECTS=core,sqlite,rest,datatap vp run mutate ...",
     ].join("\n"),
   );
 }

@@ -64,11 +64,14 @@ fi
 
 pg_script="$root/verify/scripts/postgres.sh"
 floci_script="$root/verify/scripts/floci.sh"
+redis_script="$root/verify/scripts/redis.sh"
 started_pg=0
 started_floci=0
+started_redis=0
 
 export DATATAP_VERIFY_PG="datatap-mutate-pg-$$"
 export DATATAP_VERIFY_FLOCI="datatap-mutate-floci-$$"
+export DATATAP_VERIFY_REDIS="datatap-mutate-redis-$$"
 
 cleanup() {
   if [ "$started_pg" -eq 1 ]; then
@@ -76,6 +79,9 @@ cleanup() {
   fi
   if [ "$started_floci" -eq 1 ]; then
     "$floci_script" down >/dev/null 2>&1 || true
+  fi
+  if [ "$started_redis" -eq 1 ]; then
+    "$redis_script" down >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT INT TERM
@@ -90,6 +96,12 @@ if [ -z "${DATATAP_TEST_S3_ENDPOINT:-}" ]; then
   started_floci=1
   DATATAP_TEST_S3_ENDPOINT="$("$floci_script" up)"
   export DATATAP_TEST_S3_ENDPOINT
+fi
+
+if [ -z "${DATATAP_TEST_REDIS_URL:-}" ]; then
+  started_redis=1
+  DATATAP_TEST_REDIS_URL="$("$redis_script" up)"
+  export DATATAP_TEST_REDIS_URL
 fi
 
 echo "mutate-diff: running Stryker on $mutate_list"

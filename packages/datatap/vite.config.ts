@@ -8,6 +8,7 @@ export default defineConfig({
       "src/sqlite.ts",
       "src/postgres.ts",
       "src/clickhouse.ts",
+      "src/redis.ts",
       "src/duckdb.ts",
       "src/filesystem.ts",
       "src/filesystem/s3.ts",
