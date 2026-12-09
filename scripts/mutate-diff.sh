@@ -63,15 +63,18 @@ if [ -z "$mutate_list" ]; then
 fi
 
 pg_script="$root/verify/scripts/postgres.sh"
+mysql_script="$root/verify/scripts/mysql.sh"
 ch_script="$root/verify/scripts/clickhouse.sh"
 floci_script="$root/verify/scripts/floci.sh"
 redis_script="$root/verify/scripts/redis.sh"
 started_pg=0
+started_mysql=0
 started_ch=0
 started_floci=0
 started_redis=0
 
 export DATATAP_VERIFY_PG="datatap-mutate-pg-$$"
+export DATATAP_VERIFY_MYSQL="datatap-mutate-mysql-$$"
 export DATATAP_VERIFY_CH="datatap-mutate-ch-$$"
 export DATATAP_VERIFY_FLOCI="datatap-mutate-floci-$$"
 export DATATAP_VERIFY_REDIS="datatap-mutate-redis-$$"
@@ -79,6 +82,9 @@ export DATATAP_VERIFY_REDIS="datatap-mutate-redis-$$"
 cleanup() {
   if [ "$started_pg" -eq 1 ]; then
     "$pg_script" down >/dev/null 2>&1 || true
+  fi
+  if [ "$started_mysql" -eq 1 ]; then
+    "$mysql_script" down >/dev/null 2>&1 || true
   fi
   if [ "$started_ch" -eq 1 ]; then
     "$ch_script" down >/dev/null 2>&1 || true
@@ -96,6 +102,12 @@ if [ -z "${DATATAP_TEST_DATABASE_URL:-}" ]; then
   started_pg=1
   DATATAP_TEST_DATABASE_URL="$("$pg_script" up)"
   export DATATAP_TEST_DATABASE_URL
+fi
+
+if [ -z "${DATATAP_TEST_MYSQL_URL:-}" ]; then
+  started_mysql=1
+  DATATAP_TEST_MYSQL_URL="$("$mysql_script" up)"
+  export DATATAP_TEST_MYSQL_URL
 fi
 
 if [ -z "${DATATAP_TEST_CLICKHOUSE_URL:-}" ]; then

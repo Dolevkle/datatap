@@ -28,6 +28,7 @@ const effectVitestBlocks = [
 const testOnlyImports = [
   "@datatap/testing",
   "@effect/vitest",
+  "@testcontainers/mysql",
   "@testcontainers/postgresql",
   "msw",
   "testcontainers",
@@ -434,7 +435,7 @@ export default defineConfig({
       },
       "verify:formal": {
         command:
-          "node verify/formal/tlc.mjs filesystem-commit --verify-variants && node verify/formal/tlc.mjs clickhouse-commit --verify-variants && node verify/formal/tlc.mjs redis-commit --verify-variants && node verify/formal/tlc.mjs rest-token-cache --verify-variants && node verify/formal/tlc.mjs engine-load --verify-variants && node verify/formal/tlc.mjs sql-transaction --verify-variants",
+          "node verify/formal/tlc.mjs filesystem-commit --verify-variants && node verify/formal/tlc.mjs clickhouse-commit --verify-variants && node verify/formal/tlc.mjs redis-commit --verify-variants && node verify/formal/tlc.mjs mysql-commit --verify-variants && node verify/formal/tlc.mjs rest-token-cache --verify-variants && node verify/formal/tlc.mjs engine-load --verify-variants && node verify/formal/tlc.mjs sql-transaction --verify-variants",
         cache: false,
       },
     },
