@@ -5,6 +5,7 @@ export default defineConfig({
     entry: [
       "src/index.ts",
       "src/rest.ts",
+      "src/graphql.ts",
       "src/sqlite.ts",
       "src/postgres.ts",
       "src/clickhouse.ts",

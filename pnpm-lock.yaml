@@ -429,6 +429,9 @@ importers:
       '@datatap/filesystem':
         specifier: workspace:^
         version: link:../filesystem
+      '@datatap/graphql':
+        specifier: workspace:^
+        version: link:../graphql
       '@datatap/postgres':
         specifier: workspace:^
         version: link:../postgres

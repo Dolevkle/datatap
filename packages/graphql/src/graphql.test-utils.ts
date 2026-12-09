@@ -111,7 +111,7 @@ export const serve = (
   );
 };
 
-export const throttled = (header: "code" | "header") =>
+export const throttled = (header: "code" | "header"): Response =>
   header === "code"
     ? HttpResponse.json({
         data: null,
@@ -122,7 +122,7 @@ export const throttled = (header: "code" | "header") =>
         { headers: { "x-ratelimit-remaining": "0" } },
       );
 
-export const failed = (messages: ReadonlyArray<string>) =>
+export const failed = (messages: ReadonlyArray<string>): Response =>
   HttpResponse.json({
     data: { repository: { issues: { nodes: [{ id: 999, title: "partial", updatedAt: 999 }] } } },
     errors: messages.map((message) => ({ message })),
