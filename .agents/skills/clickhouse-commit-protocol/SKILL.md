@@ -9,7 +9,7 @@ description: Formally verify the ClickHouse destination commit protocol in packa
 
 ## Tool choice
 
-A zero-dependency deterministic explicit-state BFS model checker in Node.js: [`verify/formal/clickhouse-commit.mjs`](../../../verify/formal/clickhouse-commit.mjs). It follows the house convention of [`filesystem-commit-protocol`](../filesystem-commit-protocol/SKILL.md): named invariants, a `baseline` variant that must pass, broken variants that must each fail on the invariant they name, shortest counterexample traces, exit codes `0` (all as expected), `1` (a mismatch) and `2` (unknown variant). Neither TLC nor Quint is installed on dev machines or CI runners, and Node already is.
+A zero-dependency deterministic explicit-state BFS model checker in Node.js: [`verify/formal/clickhouse-commit.mjs`](../../../verify/formal/clickhouse-commit.mjs). It has named invariants, a `baseline` variant that must pass, broken variants that must each fail on the invariant they name, shortest counterexample traces, and exit codes `0` (all as expected), `1` (a mismatch) and `2` (unknown variant). It predates the move of the other four models to TLA+ checked by TLC (`verify/formal/tlc.mjs`), and is still plain Node.
 
 ## Properties and harms
 
@@ -40,7 +40,7 @@ node verify/formal/clickhouse-commit.mjs
 node verify/formal/clickhouse-commit.mjs --verify-variants
 ```
 
-The first prints `PASS [baseline] configs=5 states=1325458 transitions=4597866` (about 50 seconds) and exits `0`. `vp run verify:formal` runs the second next to the filesystem and REST token-cache checkers. It runs `baseline` (must pass) and eight broken variants (each must fail on the invariant it names, with a shortest counterexample):
+The first prints `PASS [baseline] configs=5 states=1325458 transitions=4597866` (about 50 seconds) and exits `0`. `vp run verify:formal` runs the second next to the four TLC models. It runs `baseline` (must pass) and nine broken variants (each must fail on the invariant it names, with a shortest counterexample):
 
 | Variant | Injected break | Predicted violation |
 | --- | --- | --- |
@@ -94,6 +94,7 @@ The final check is `settleOnce`: a fresh claim in a quiet world that applies the
 - **One node.** DDL is atomic and immediately visible to every session. A `Replicated` database or ClickHouse Cloud is untested.
 - **Retries are scaled down.** `protocol.ts` retries a failed apply 8 times. The model retries 0 or 1 times, because the property (a retried apply is idempotent, an exhausted one leaves the commit recorded) does not depend on the count. Only `MOVE` and `REPLACE` fail; a failed `CREATE TABLE IF NOT EXISTS` takes the same retry path.
 - **Unique names.** Stage names carry a random transaction id and never collide.
+- **The sweep is checked for safety only.** No invariant asks that doomed stages are gone, so removing the sweep after a commit still passes the baseline; `commit-sweeps-stages-above-own` shows only that it never drops a live stage. A failed sweep drop (`dropQuietly`) is not modeled either: it leaves the stage as a crash would, for the next claim to drop. The `crash-open-stage` journey and `lifecycle.test.ts` check that the stages go.
 - **One table per transaction.** A transaction claims one table, once, as the code enforces.
 - **Schema.** One column set. `ADD COLUMN`, type widening and the row encoding are covered by `evolution.property.test.ts`, `values.property.test.ts` and the `verify` journeys.
 - **Unbounded writers and rounds.** Three writers and four rounds in total. The collected-slot case in `skip-verify` needs a claim that sees version 2 and drops marker 1, which is why one writer runs twice.
@@ -104,7 +105,7 @@ The final check is `settleOnce`: a fresh claim in a quiet world that applies the
 
 1. **Check whether the change touches covered files:**
    ```sh
-   git diff dfdbcdef584454ec62df46a94e9cfe98829ced91 -- \
+   git diff 21b743886d6dc0a5ee7d77bf39c539e060749902 -- \
      packages/clickhouse/src/protocol.ts \
      packages/clickhouse/src/names.ts \
      packages/clickhouse/src/marker.ts \
@@ -123,7 +124,7 @@ The final check is `settleOnce`: a fresh claim in a quiet world that applies the
 
 ## Coverage record
 
-- **Sync commit:** `dfdbcdef584454ec62df46a94e9cfe98829ced91`
+- **Sync commit:** `21b743886d6dc0a5ee7d77bf39c539e060749902`
 - **Covered files and functions:**
   - `packages/clickhouse/src/protocol.ts`: `listObjects`, `stillPending`, `apply`, `settle`, `transaction` (`stageFor`, `applyChange`, `write`, `commit`, `claim`, `truncate`, `writeState`, `rollback`).
   - `packages/clickhouse/src/names.ts`: `markerName`, `stageName`, `parseObjectName`, `listPrefixes` (the version in a name).
