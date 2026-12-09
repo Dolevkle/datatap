@@ -1,0 +1,49 @@
+{
+  "module": "MysqlCommit",
+  "invariants": [
+    "RowsAndStateTogether",
+    "NoLostUpdate",
+    "CancelledWaiterNeverHolds",
+    "HonestOutcome"
+  ],
+  "configs": [
+    {
+      "name": "two runs of one table, every pair of four workloads, a new table or one with a committed row",
+      "constants": {
+        "Runs": "{1, 2}",
+        "Choices": "{1, 2, 3, 4}",
+        "Existing": "{FALSE, TRUE}"
+      }
+    }
+  ],
+  "variants": {
+    "baseline": {
+      "description": "Faithful model of packages/mysql/src/transaction.ts: the setup lock, GET_LOCK per table with the wait ended by destroying the connection on interrupt, rows staged in a TEMPORARY table, the idempotent DDL of ensureColumns before START TRANSACTION, then DELETE, INSERT ... SELECT, the state write and COMMIT, cleanup, rollback, a lost COMMIT reply, SIGKILL and the end of a dropped session.",
+      "expected": null
+    },
+    "ddl-inside-move": {
+      "description": "finish runs ensureColumns after START TRANSACTION and the DELETE of a replace, so its ALTER TABLE commits the DELETE implicitly before the rows and the state.",
+      "expected": "RowsAndStateTogether"
+    },
+    "no-stage": {
+      "description": "insert and upsert write the real table at once, under autocommit, instead of the temporary stage table.",
+      "expected": "RowsAndStateTogether"
+    },
+    "no-table-lock": {
+      "description": "claim reads the state without GET_LOCK on the table, so two runs of one table load at the same time.",
+      "expected": "NoLostUpdate"
+    },
+    "release-before-commit": {
+      "description": "finish releases the table lock after the state write and before COMMIT, so the next run claims the state from before this commit.",
+      "expected": "NoLostUpdate"
+    },
+    "no-destroy-on-interrupt": {
+      "description": "acquire does not destroy the connection when the lock wait is interrupted, so GET_LOCK keeps waiting on a session the cancelled run still owns.",
+      "expected": "CancelledWaiterNeverHolds"
+    },
+    "commit-error-ignored": {
+      "description": "finish ignores an error of COMMIT, as it ignores errors of the cleanup after it, so a lost reply is reported as success.",
+      "expected": "HonestOutcome"
+    }
+  }
+}

@@ -51,6 +51,12 @@ const destination = async (): Promise<Destination> => {
     return postgres({ connectionString: options.postgres, schema: options.schema });
   }
 
+  if (options.mysql !== undefined) {
+    const { mysql } = await import("datatap/mysql");
+
+    return mysql({ uri: options.mysql, database: options.database });
+  }
+
   if (options.duckdb !== undefined) {
     const { duckdb } = await import("datatap/duckdb");
 
@@ -80,7 +86,7 @@ const destination = async (): Promise<Destination> => {
   }
 
   console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --redis <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
+    "Pass --sqlite <file>, --postgres <url>, --mysql <url>, --duckdb <file>, --clickhouse <url>, --redis <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
   );
   return process.exit(2);
 };
@@ -92,10 +98,15 @@ const sqlResources = async (target: SourceTarget): Promise<ReadonlyArray<Resourc
       ? (await import("datatap/sqlite")).sqliteSource({ path: target.path })
       : target.kind === "duckdb"
         ? (await import("datatap/duckdb")).duckdbSource({ path: target.path })
-        : (await import("datatap/postgres")).postgresSource({
-            connectionString: target.url,
-            schema: target.schema,
-          });
+        : target.kind === "mysql"
+          ? (await import("datatap/mysql")).mysqlSource({
+              uri: target.url,
+              database: target.database,
+            })
+          : (await import("datatap/postgres")).postgresSource({
+              connectionString: target.url,
+              schema: target.schema,
+            });
   const customers = source.table("customers", {
     write: "replace",
     primaryKey: "id",
@@ -118,7 +129,7 @@ const run = async () => {
 
   if (options.api === undefined && sqlSource === undefined) {
     console.error(
-      "Pass --api <url printed by serve>, or --source-sqlite <file>, --source-postgres <url> or --source-duckdb <file>",
+      "Pass --api <url printed by serve>, or --source-sqlite <file>, --source-postgres <url>, --source-mysql <url> or --source-duckdb <file>",
     );
     process.exit(2);
   }
@@ -301,69 +312,10 @@ const run = async () => {
   await Promise.all(closers.map((close) => close()));
 };
 
-const snapshot = async () => {
-  if (options.filesystem !== undefined || options.s3 !== undefined) {
-    const { filesystemTarget, snapshotFilesystem } = await import("./filesystem.ts");
-    const target = filesystemTarget(options);
-
-    if (target !== undefined) {
-      return { destination: "filesystem" as const, snapshot: await snapshotFilesystem(target) };
-    }
-  }
-
-  if (options.sqlite !== undefined) {
-    const { snapshotSqlite } = await import("./snapshot.ts");
-
-    return { destination: "sqlite" as const, snapshot: snapshotSqlite(options.sqlite) };
-  }
-
-  if (options.postgres !== undefined) {
-    const { snapshotPostgres } = await import("./snapshot.ts");
-
-    return {
-      destination: "postgres" as const,
-      snapshot: await snapshotPostgres(options.postgres, options.schema),
-    };
-  }
-
-  if (options.duckdb !== undefined) {
-    const { snapshotDuckdb } = await import("./snapshot.ts");
-
-    return { destination: "duckdb" as const, snapshot: await snapshotDuckdb(options.duckdb) };
-  }
-
-  if (options.clickhouse !== undefined) {
-    const [{ clickhouseTarget }, { snapshotClickhouse }] = await Promise.all([
-      import("./clickhouse/target.ts"),
-      import("./clickhouse/snapshot.ts"),
-    ]);
-    const target = clickhouseTarget(options);
-
-    if (target !== undefined) {
-      return { destination: "clickhouse" as const, snapshot: await snapshotClickhouse(target) };
-    }
-  }
-
-  if (options.redis !== undefined) {
-    const [{ redisTarget }, { snapshotRedis }] = await Promise.all([
-      import("./redis/target.ts"),
-      import("./redis/snapshot.ts"),
-    ]);
-    const target = redisTarget(options);
-
-    if (target !== undefined) {
-      return { destination: "redis" as const, snapshot: await snapshotRedis(target) };
-    }
-  }
-
-  console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --redis <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
-  );
-  return process.exit(2);
-};
-
 const dump = async () => {
-  console.log(JSON.stringify((await snapshot()).snapshot, null, 2));
+  const { snapshotOf } = await import("./snapshot.ts");
+
+  console.log(JSON.stringify((await snapshotOf()).snapshot, null, 2));
 };
 
 const check = async (step: string | undefined) => {
@@ -371,12 +323,16 @@ const check = async (step: string | undefined) => {
 
   if (step === undefined || evidence === undefined) {
     console.error(
-      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE | --clickhouse URL [--database NAME] | --redis URL [--key-prefix NAME] | --filesystem DIR | --s3 URL --bucket NAME)",
+      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --mysql URL [--database NAME] | --duckdb FILE | --clickhouse URL [--database NAME] | --redis URL [--key-prefix NAME] | --filesystem DIR | --s3 URL --bucket NAME)",
     );
     process.exit(2);
   }
 
-  const [taken, { checkStep }] = await Promise.all([snapshot(), import("./checks.ts")]);
+  const [{ snapshotOf }, { checkStep }] = await Promise.all([
+    import("./snapshot.ts"),
+    import("./checks.ts"),
+  ]);
+  const taken = await snapshotOf();
   const source = sourceTarget();
   const sourceTables = source === undefined ? undefined : await sourceRowCounts(source);
   const prefix = step.replace("/", "-");
@@ -445,7 +401,7 @@ if (command === "serve") {
 
   if (target === undefined) {
     console.error(
-      "Usage: seed-source (--source-sqlite FILE | --source-postgres URL [--source-schema NAME] | --source-duckdb FILE) [--orders N] [--touch K] [--grow K]",
+      "Usage: seed-source (--source-sqlite FILE | --source-postgres URL [--source-schema NAME] | --source-mysql URL [--source-schema NAME] | --source-duckdb FILE) [--orders N] [--touch K] [--grow K]",
     );
     process.exit(2);
   }
@@ -461,13 +417,25 @@ if (command === "serve") {
 } else if (command === "check") {
   await check(positionals[1]);
 } else if (command === "wait-blocked") {
-  const { waitBlocked } = await import("./postgres-admin.ts");
+  if (options.mysql === undefined) {
+    const { waitBlocked } = await import("./postgres-admin.ts");
 
-  await waitBlocked(options.postgres);
+    await waitBlocked(options.postgres);
+  } else {
+    const { waitBlocked } = await import("./mysql/admin.ts");
+
+    await waitBlocked(options);
+  }
 } else if (command === "drop-idle") {
-  const { dropIdleTransactions } = await import("./postgres-admin.ts");
+  if (options.mysql === undefined) {
+    const { dropIdleTransactions } = await import("./postgres-admin.ts");
 
-  await dropIdleTransactions(options.postgres);
+    await dropIdleTransactions(options.postgres);
+  } else {
+    const { dropIdleTransactions } = await import("./mysql/admin.ts");
+
+    await dropIdleTransactions(options);
+  }
 } else if (command === "hold-commits") {
   const { holdCommits } = await import("./hold-commits.ts");
 

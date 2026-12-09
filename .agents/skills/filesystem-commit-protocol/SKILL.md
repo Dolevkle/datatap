@@ -112,7 +112,7 @@ Line numbers are for `packages/filesystem/src/filesystem.ts` unless another file
 
 ## Coverage record
 
-- **Sync commit:** `e4ba350c99a749dd3343e114884f3b855a9860d2`
+- **Sync commit:** `75e926237852fadd210297dff4ad358f7f005435`
 - **Covered files and functions:**
   - `packages/filesystem/src/filesystem.ts`: `removeFiles`, `removeOrphans`, `conflictIfChanged`, `closeFile`, `openFile`, `write`, `upsert`, `completeFiles`, `storeRewrite`, `mergeFile`, `manifestOf`, `confirmWritten`, `writeManifest`, `completedKeys`, `claim`, `truncate`, `writeState`, `commit`, `rollback`.
   - `packages/filesystem/src/state.ts`: `loadState`, `isConflict`.

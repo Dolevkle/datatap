@@ -9,6 +9,7 @@
     "packed/*.ts",
     "clickhouse/*.ts",
     "redis/*.ts",
+    "mysql/*.ts",
     "rows/*.ts"
   ]
 }

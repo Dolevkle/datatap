@@ -15,6 +15,7 @@ const ALL_PACKAGES = [
   "datatap",
   "duckdb",
   "filesystem",
+  "mysql",
   "postgres",
   "redis",
   "rest",
@@ -57,6 +58,7 @@ const allPlannedVerifyTargets = (plan: ReturnType<typeof planSelection>) =>
   new Set([
     ...plan.verifyTargets.map((entry) => entry.target),
     ...(plan.verifyPostgres ? ["postgres"] : []),
+    ...(plan.verifyMysql ? ["mysql"] : []),
     ...(plan.verifyS3 ? ["s3"] : []),
     ...(plan.verifyClickhouse ? ["clickhouse"] : []),
     ...(plan.verifyRedis ? ["redis"] : []),
@@ -74,11 +76,12 @@ describe("affected selection planner", () => {
       expect(plan.build).toBe(true);
       expect(plan.formal).toBe(true);
       expect(plan.verifyPostgres).toBe(true);
+      expect(plan.verifyMysql).toBe(true);
       expect(plan.verifyS3).toBe(true);
       expect(plan.verifyClickhouse).toBe(true);
       expect(plan.verifyRedis).toBe(true);
       expect(plan.verifyTargets).toHaveLength(4);
-      expect(allPlannedPackages(plan).size).toBe(10);
+      expect(allPlannedPackages(plan).size).toBe(11);
     },
   );
 
@@ -111,9 +114,9 @@ describe("affected selection planner", () => {
       expect(basePlan.build).toBe(true);
       expect(
         !packages.includes("sql") ||
-          (["sqlite", "postgres", "duckdb"] as const).every((dep) => baseSet.has(dep)),
+          (["sqlite", "postgres", "mysql", "duckdb"] as const).every((dep) => baseSet.has(dep)),
       ).toBe(true);
-      expect(!packages.includes("core") || (baseSet.size === 10 && baseVerify.size === 8)).toBe(
+      expect(!packages.includes("core") || (baseSet.size === 11 && baseVerify.size === 9)).toBe(
         true,
       );
       expect([...baseSet].every((pkg) => grownSet.has(pkg))).toBe(true);
@@ -122,7 +125,7 @@ describe("affected selection planner", () => {
     },
   );
 
-  it.prop("runs all 8 verify destinations when packages/datatap changes", [FileLeaf], ([leaf]) => {
+  it.prop("runs all 9 verify destinations when packages/datatap changes", [FileLeaf], ([leaf]) => {
     const plan = planSelection({
       event: "pull_request",
       changedFiles: [`packages/datatap/${leaf}`],
@@ -137,6 +140,7 @@ describe("affected selection planner", () => {
         "filesystem",
         "filesystem-parquet",
         "postgres",
+        "mysql",
         "s3",
         "clickhouse",
         "redis",
@@ -145,7 +149,7 @@ describe("affected selection planner", () => {
   });
 
   it.prop(
-    "selects the sqlite, duckdb and postgres verify runs, which host the SQL source journeys, for the SQL kit and each source, reader and connection file",
+    "selects the sqlite, duckdb, postgres and mysql verify runs, which host the SQL source journeys, for the SQL kit and each source, reader and connection file",
     [
       Schema.Literals([
         "packages/sql/src/page.ts",
@@ -157,6 +161,9 @@ describe("affected selection planner", () => {
         "packages/postgres/src/source.ts",
         "packages/postgres/src/reader.ts",
         "packages/postgres/src/connection.ts",
+        "packages/mysql/src/source.ts",
+        "packages/mysql/src/reader.ts",
+        "packages/mysql/src/connection.ts",
         "packages/duckdb/src/source.ts",
         "packages/duckdb/src/reader.ts",
         "packages/duckdb/src/connection.ts",
@@ -167,7 +174,9 @@ describe("affected selection planner", () => {
       const targets = allPlannedVerifyTargets(plan);
 
       expect(plan.full).toBe(false);
-      expect(["sqlite", "duckdb", "postgres"].every((target) => targets.has(target))).toBe(true);
+      expect(["sqlite", "duckdb", "postgres", "mysql"].every((target) => targets.has(target))).toBe(
+        true,
+      );
     },
   );
 
@@ -182,8 +191,8 @@ describe("affected selection planner", () => {
       });
 
       expect(plan.full).toBe(true);
-      expect(allPlannedPackages(plan).size).toBe(10);
-      expect(allPlannedVerifyTargets(plan).size).toBe(8);
+      expect(allPlannedPackages(plan).size).toBe(11);
+      expect(allPlannedVerifyTargets(plan).size).toBe(9);
       expect(plan.formal).toBe(true);
       expect(plan.build).toBe(true);
     },

@@ -1,0 +1,58 @@
+{
+  "name": "@datatap/mysql",
+  "version": "0.0.0",
+  "description": "MySQL 8 destination and source for datatap, built on mysql2.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dolevkle/datatap.git",
+    "directory": "packages/mysql"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.mjs",
+      "./package.json": "./package.json"
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@datatap/sql": "workspace:^",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@datatap/core": "workspace:*",
+    "@datatap/testing": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "@testcontainers/mysql": "catalog:",
+    "@types/node": "catalog:",
+    "mysql2": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "@datatap/core": "workspace:^",
+    "mysql2": "^3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "mysql2": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

@@ -7,6 +7,7 @@ export default defineConfig({
       "src/rest.ts",
       "src/sqlite.ts",
       "src/postgres.ts",
+      "src/mysql.ts",
       "src/clickhouse.ts",
       "src/redis.ts",
       "src/duckdb.ts",

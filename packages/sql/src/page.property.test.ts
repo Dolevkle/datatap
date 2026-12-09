@@ -58,7 +58,7 @@ describe("pageStatement", () => {
       });
       const order = plan.orderKey.map((column, index) =>
         index === 0 && column === spec.cursor
-          ? `${dialect.identifier(column)} NULLS FIRST`
+          ? dialect.nullsFirst(dialect.identifier(column))
           : dialect.identifier(column),
       );
       const width = plan.orderKey.length;
@@ -68,7 +68,7 @@ describe("pageStatement", () => {
       expect(sql.includes(`ORDER BY ${order.join(", ")}`)).toBe(width > 0);
       expect(sql.endsWith(` LIMIT ${spec.pageSize}`)).toBe(plan.paged);
       expect(sql.includes("LIMIT")).toBe(plan.paged);
-      expect(sql.includes("NULLS FIRST")).toBe(spec.cursor !== undefined);
+      expect(sql.includes("FIRST<")).toBe(spec.cursor !== undefined);
       expect(placeholdersIn(sql)).toHaveLength(values.length);
       expect(values).toHaveLength((width * (width + 1)) / 2);
     },
@@ -119,10 +119,10 @@ describe("pageStatement", () => {
         { kind: "start" },
       );
 
-      expect(second.sql.includes("NULLS FIRST")).toBe(false);
+      expect(second.sql.includes("FIRST<")).toBe(false);
       expect(
         first.sql.includes(
-          `${dialect.identifier("a")} NULLS FIRST, ${dialect.identifier("b")} LIMIT`,
+          `${dialect.nullsFirst(dialect.identifier("a"))}, ${dialect.identifier("b")} LIMIT`,
         ),
       ).toBe(true);
     },

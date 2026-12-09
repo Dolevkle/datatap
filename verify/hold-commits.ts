@@ -1,10 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "pg";
 
+import { holdMysqlCommits } from "./mysql/hold-commits.ts";
+
 interface Target {
   readonly sqlite?: string | undefined;
   readonly postgres?: string | undefined;
+  readonly mysql?: string | undefined;
   readonly schema: string;
+  readonly database: string;
 }
 
 const terminated = () =>
@@ -47,11 +51,13 @@ const holdPostgresCommits = async (url: string, schema: string) => {
   console.log("released commits");
 };
 
-export const holdCommits = async ({ sqlite, postgres, schema }: Target) => {
+export const holdCommits = async ({ sqlite, postgres, mysql, schema, database }: Target) => {
   if (sqlite !== undefined) {
     await holdSqliteCommits(sqlite);
+  } else if (mysql !== undefined) {
+    await holdMysqlCommits({ url: mysql, database });
   } else if (postgres === undefined) {
-    console.error("Pass --sqlite <file> or --postgres <url>");
+    console.error("Pass --sqlite <file>, --postgres <url> or --mysql <url>");
     process.exitCode = 2;
   } else {
     await holdPostgresCommits(postgres, schema);

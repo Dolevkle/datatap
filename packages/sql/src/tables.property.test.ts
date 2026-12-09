@@ -18,7 +18,7 @@ const VALUES = " VALUES ";
 
 describe("CREATE TABLE", () => {
   it.prop(
-    "declares every column with its type, and a primary key with NOT NULL key columns only on merge tables",
+    "declares every column with its type, and a primary key with NOT NULL key columns, typed for keys, only on merge tables",
     [TableSpec, DialectSpec],
     ([spec, dialectSpec]) => {
       const dialect = dialectOf(dialectSpec);
@@ -38,11 +38,28 @@ describe("CREATE TABLE", () => {
       ).toBe(merges);
 
       for (const column of table.columns) {
-        const declared = `${dialect.identifier(column.name)} ${dialect.types[column.type]}`;
+        const types = merges && column.primaryKey ? dialect.keyTypes : dialect.types;
+        const declared = `${dialect.identifier(column.name)} ${types[column.type]}`;
 
         expect(sql).toContain(declared);
         expect(sql.includes(`${declared} NOT NULL`)).toBe(merges && column.primaryKey);
       }
+    },
+  );
+
+  it.prop(
+    "creates a temporary table with the same columns when asked to",
+    [TableSpec, DialectSpec],
+    ([spec, dialectSpec]) => {
+      const dialect = dialectOf(dialectSpec);
+      const table = tableOf(spec);
+      const permanent = createTable(dialect, table).sql;
+
+      expect(createTable(dialect, table, { temporary: true }).sql).toBe(
+        permanent.replace("CREATE TABLE", "CREATE TEMPORARY TABLE"),
+      );
+      expect(createTable(dialect, table, { temporary: false }).sql).toBe(permanent);
+      expect(permanent.includes("TEMPORARY")).toBe(false);
     },
   );
 
@@ -160,7 +177,7 @@ describe("writing rows", () => {
       for (const { sql, values } of writeRows(dialect, table, rows, mode)) {
         const placeholders = placeholdersIn(sql);
         const afterValues = sql.slice(sql.indexOf(VALUES) + VALUES.length);
-        const tuples = afterValues.split(" ON CONFLICT ")[0]?.split("), (") ?? [];
+        const tuples = afterValues.split(" UPSERT[")[0]?.split("), (") ?? [];
 
         expect(sql.startsWith(`INSERT INTO ${dialect.table(table.name)} (${names}) VALUES (`)).toBe(
           true,
@@ -186,7 +203,7 @@ describe("writing rows", () => {
   );
 
   it.prop(
-    "resolve a conflict on the key only when upserting, updating every other column or doing nothing if all are keys",
+    "resolve a conflict on the key columns only when upserting, updating every other column",
     [TableSpec, DialectSpec, RowsSpec, Mode],
     ([spec, dialectSpec, rowsSpec, mode]) => {
       const dialect = dialectOf(dialectSpec);
@@ -194,15 +211,13 @@ describe("writing rows", () => {
       const rows = rowsOf(table, { ...rowsSpec, count: Math.max(rowsSpec.count, 1) });
       const keys = table.columns.filter(({ primaryKey }) => primaryKey);
       const others = table.columns.filter(({ primaryKey }) => !primaryKey);
-      const updates = others.map(
-        ({ name }) => `${dialect.identifier(name)} = EXCLUDED.${dialect.identifier(name)}`,
+      const conflict = dialect.onConflict(
+        keys.map(({ name }) => dialect.identifier(name)),
+        others.map(({ name }) => dialect.identifier(name)),
       );
-      const conflict = ` ON CONFLICT (${keys.map(({ name }) => dialect.identifier(name)).join(", ")}) ${
-        others.length === 0 ? "DO NOTHING" : `DO UPDATE SET ${updates.join(", ")}`
-      }`;
 
       for (const { sql } of writeRows(dialect, table, rows, mode)) {
-        expect(sql.includes("ON CONFLICT")).toBe(mode === "upsert");
+        expect(sql.includes(" UPSERT[")).toBe(mode === "upsert");
         expect(sql.endsWith(`)${conflict}`)).toBe(mode === "upsert");
       }
     },

@@ -113,7 +113,7 @@ The actions `DuckdbBeginsBeforeLock`, `EngineRollsBackEarly` and `CommitAbandone
 
 ## Coverage record
 
-- **Sync commit:** `e4ba350c99a749dd3343e114884f3b855a9860d2`
+- **Sync commit:** `75e926237852fadd210297dff4ad358f7f005435`
 - **Covered files and functions:**
   - `packages/sql/src/connection.ts`: `Phase` (`:11-14`), `open` (`:38-47`), `finish` (`:49-60`), `claim`, `commit`, `rollback` (`:63-77`), `begin` (`:88`).
   - `packages/core/src/internal.ts`: `untilAborted` (`:39-55`), the `claim`, `commit` and `rollback` wrappers of `fromEffect` (`:78-86`).
