@@ -1,6 +1,6 @@
 # Pending commits (ClickHouse)
 
-The ClickHouse destination has no transaction. A commit stages the batch in a `_datatap_stage__<table>__v<n>__<txn>` table, records the new state and the stage name in the comment of a fresh marker table `_datatap_state__<table>__v<n>`, then moves the rows into the target table. A run killed between the marker and the move leaves a pending commit. The next run's claim applies it, so every committed batch is stored once and the cursor never gets ahead of the stored rows for longer than one claim.
+The ClickHouse destination has no transaction. A commit stages the batch in a `_datatap_stage__<table>__v<n>__<txn>` table, records the new state and the stage name in the comment of a fresh marker table `_datatap_state__<table>__v<n>`, then moves the rows into the target table. A run killed between the marker and the move leaves a pending commit. The next run's claim applies it, so every committed batch is stored once and the cursor never gets ahead of the stored rows for longer than one claim. A commit also drops every other stage at or below its own version after it applies its own, and a claim drops every stage at or below the newest marker, so a run killed before its marker leaves no stage behind once a later run commits.
 
 ## Sub-features
 
@@ -28,7 +28,7 @@ Preconditions:
 
 ## Gotchas
 
-- `hold-moves` matches `ALTER TABLE <stage of the table> MOVE PARTITION` and `REPLACE PARTITION` statements by table name, so `--table orders` never holds a `customers` move. `--skip K` lets K matching statements through first.
+- `hold-moves` matches by the target table: a statement ending in ``TO TABLE `<table>` `` (the stage's `MOVE PARTITION tuple()` into it) or starting with ``ALTER TABLE `<table>` REPLACE PARTITION``, so `--table orders` never holds a `customers` move. `--skip K` lets K matching statements through first.
 - A held run must be killed, not cancelled: the proxy never answers the held statement, so a graceful close waits for it. (SIGTERM of the run in `cancel-commit` ends the run through the engine's signal, see [cancellation](./cancellation.md).)
 - The harness sets `batchSize` 50, `orders` yields a position per 25-row page, so the engine commits every second page: five commits for 250 rows. The first move in `pending-apply` is the first batch; the last one in `pending-final` is the fifth. With another `--batch-size` or `--orders` the `--skip` count changes.
 - The marker `pending` entry exists only between the marker and the move. A snapshot taken after the rerun has no `pending:` stray, and `no-leftover-stages` is not checked after `/kill` steps, because the killed run's stage is the evidence.
