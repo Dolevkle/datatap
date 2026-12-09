@@ -1,6 +1,8 @@
 import type { CursorValue, Position, ResourceContext } from "@datatap/core";
 import { Clock, Effect, Stream } from "effect";
+import type { Layer } from "effect";
 
+import type { RestClient } from "./client.ts";
 import { ResponseError } from "./errors.ts";
 import type { RestError } from "./errors.ts";
 import type { RestRecord } from "./json.ts";
@@ -14,7 +16,7 @@ import type { WindowState } from "./resume.ts";
 import { keyOf, spansOf, windowEndpoint } from "./window.ts";
 import type { WindowPlan } from "./window.ts";
 
-interface Fetched {
+export interface Fetched {
   readonly records: ReadonlyArray<RestRecord>;
   readonly url: URL;
   readonly position: Position | undefined;
@@ -35,25 +37,60 @@ const pathFor = Effect.fnUntraced(function* (plan: ResourcePlan, parent: RestRec
   return filled.path;
 });
 
-const keptRecords = (plan: ResourcePlan) =>
+export interface PagedSource {
+  readonly name: string;
+  readonly baseUrl: string;
+  readonly validate: ResourcePlan["validate"];
+  readonly keep: ResourcePlan["keep"];
+  readonly credentialParam: string | undefined;
+  readonly client: Layer.Layer<RestClient>;
+}
+
+const keptRecords = (source: PagedSource) =>
   Effect.fnUntraced(function* ({ records, url, next }: RecordPage) {
-    const { validate, keep } = plan;
+    const { validate, keep } = source;
     const decoded = validate === undefined ? records : yield* validate(records, url);
 
     return { records: keep === undefined ? decoded : decoded.filter(keep), url, next };
   });
 
 const ownPages = (
-  plan: ResourcePlan,
+  source: PagedSource,
   endpoint: ResolvedEndpoint,
   resumeAt: PageRequest | undefined,
   signal: AbortSignal,
   setEstimatedTotal: ((count: number) => void) | undefined,
 ) =>
   streamPages(endpoint, resumeAt, signal, setEstimatedTotal).pipe(
-    Stream.mapEffect(keptRecords(plan)),
-    Stream.provide(plan.client),
+    Stream.mapEffect(keptRecords(source)),
+    Stream.provide(source.client),
   );
+
+export const pagedPages = (
+  source: PagedSource,
+  endpoint: ResolvedEndpoint,
+  resumeFrom: string | undefined,
+  signal: AbortSignal,
+  setEstimatedTotal: ((count: number) => void) | undefined,
+): Stream.Stream<Fetched, RestError> => {
+  const { method } = endpoint.request;
+  const own = (resumeAt: PageRequest | undefined) =>
+    ownPages(source, endpoint, resumeAt, signal, setEstimatedTotal).pipe(
+      Stream.map(({ records, url, next }) => ({
+        records,
+        url,
+        position:
+          next === undefined
+            ? undefined
+            : positionOfNext(source.name, method, next, source.credentialParam),
+        parent: undefined,
+      })),
+    );
+
+  return resumeFrom === undefined
+    ? own(undefined)
+    : Stream.unwrap(Effect.map(requestAt(source, method, resumeFrom), own));
+};
 
 const methodOf = (plan: ResourcePlan) => (plan.postBody === undefined ? "GET" : "POST");
 
@@ -171,29 +208,13 @@ const fetchPages = (
       return windowedPages(plan, plan.window, resumeFrom, signal);
     }
 
-    const resourceMethod = methodOf(plan);
-    const own = (resumeAt: PageRequest | undefined) =>
-      ownPages(
-        plan,
-        resolveEndpoint(plan, plan.path, lastValue),
-        resumeAt,
-        signal,
-        setEstimatedTotal,
-      ).pipe(
-        Stream.map(({ records, url, next }) => ({
-          records,
-          url,
-          position:
-            next === undefined
-              ? undefined
-              : positionOfNext(plan.name, resourceMethod, next, plan.credentialParam),
-          parent: undefined,
-        })),
-      );
-
-    return resumeFrom === undefined
-      ? own(undefined)
-      : Stream.unwrap(Effect.map(requestAt(plan, resourceMethod, resumeFrom), own));
+    return pagedPages(
+      plan,
+      resolveEndpoint(plan, plan.path, lastValue),
+      resumeFrom,
+      signal,
+      setEstimatedTotal,
+    );
   }
 
   const link = plan.parent;
@@ -284,4 +305,19 @@ export const loadPages = (plan: ResourcePlan, context: ResourceContext) =>
   ).pipe(
     Stream.mapEffect(shape(plan)),
     Stream.flatMap((page) => Stream.fromIterable(itemsOf(page))),
+  );
+
+export const loadPaged = (
+  source: PagedSource,
+  endpoint: ResolvedEndpoint,
+  context: ResourceContext,
+) =>
+  Stream.toAsyncIterable(
+    pagedPages(
+      source,
+      endpoint,
+      context.resumeFrom,
+      context.signal,
+      context.setEstimatedTotal,
+    ).pipe(Stream.flatMap((page) => Stream.fromIterable(itemsOf(page)))),
   );
