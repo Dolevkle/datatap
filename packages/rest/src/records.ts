@@ -2,13 +2,12 @@ import type { CursorValue } from "@datatap/core";
 import { Effect, Option, Stream } from "effect";
 
 import { RestClient } from "./client.ts";
-import type { BodyFailureOf } from "./failure.ts";
 import { PaginationError, ResponseError } from "./errors.ts";
 import { selectRecords } from "./json.ts";
 import type { JsonObject } from "./json.ts";
 import { estimatedTotalOf, firstPage, nextPage } from "./pagination.ts";
 import type { Paginator } from "./pagination.ts";
-import type { PageReader } from "./page.ts";
+import type { BodyFailureOf, PageReader } from "./page.ts";
 import type { ResourcePlan } from "./plan.ts";
 import { describeRequest, withParam } from "./request.ts";
 import type { PageRequest } from "./request.ts";
@@ -22,7 +21,7 @@ export interface ResolvedEndpoint {
   readonly failureOf?: BodyFailureOf | undefined;
 }
 
-export const restReader = (paginator: Paginator, dataPath: string | undefined): PageReader => ({
+const restReader = (paginator: Paginator, dataPath: string | undefined): PageReader => ({
   first: (request) => firstPage(paginator, request),
   select: (body) => selectRecords(body, dataPath),
   next: (page) => nextPage(paginator, page),

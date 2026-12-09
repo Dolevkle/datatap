@@ -16,7 +16,7 @@ import type { WindowState } from "./resume.ts";
 import { keyOf, spansOf, windowEndpoint } from "./window.ts";
 import type { WindowPlan } from "./window.ts";
 
-export interface Fetched {
+interface Fetched {
   readonly records: ReadonlyArray<RestRecord>;
   readonly url: URL;
   readonly position: Position | undefined;
@@ -66,7 +66,7 @@ const ownPages = (
     Stream.provide(source.client),
   );
 
-export const pagedPages = (
+const pagedPages = (
   source: PagedSource,
   endpoint: ResolvedEndpoint,
   resumeFrom: string | undefined,

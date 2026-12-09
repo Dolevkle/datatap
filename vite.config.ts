@@ -201,19 +201,32 @@ export default defineConfig({
                   message:
                     "@datatap/sql is for first-party SQL destination packages only, not examples or verify.",
                 },
+                {
+                  name: "@datatap/rest/internal",
+                  message:
+                    "@datatap/rest/internal is for first-party datatap packages only, not examples or verify.",
+                },
               ],
             },
           ],
         },
       },
       {
-        files: ["packages/*/src/index.ts", "packages/core/src/internal.ts"],
+        files: [
+          "packages/*/src/index.ts",
+          "packages/core/src/internal.ts",
+          "packages/rest/src/internal.ts",
+        ],
         rules: {
           "landmines/max-exports-per-module": "off",
         },
       },
       {
-        files: ["packages/core/src/datatap.ts", "packages/rest/src/rest.ts"],
+        files: [
+          "packages/core/src/datatap.ts",
+          "packages/rest/src/rest.ts",
+          "packages/rest/src/facade/shared.ts",
+        ],
         rules: {
           "effecttsgo/strict-effect-provide": "off",
         },

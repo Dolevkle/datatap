@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue } from "./json.ts";
 import type { PageRequest } from "./request.ts";
+import type { HttpFailure } from "./timing.ts";
 
 export interface Page {
   readonly request: PageRequest;
@@ -23,3 +24,9 @@ export interface PageReader {
   readonly next: (page: Page) => NextPage;
   readonly estimatedTotal: (page: Page) => number | undefined;
 }
+
+export interface BodyFailure extends HttpFailure {
+  readonly message: string;
+}
+
+export type BodyFailureOf = (headers: Headers, body: JsonValue) => BodyFailure | undefined;

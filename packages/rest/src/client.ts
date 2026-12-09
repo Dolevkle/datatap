@@ -3,7 +3,7 @@ import { Clock, Context, Duration, Effect, Layer, Predicate, Ref, Schedule, Sche
 
 import { authorize } from "./auth.ts";
 import { HttpError, RequestError, ResponseError } from "./errors.ts";
-import type { BodyFailureOf } from "./failure.ts";
+import type { BodyFailureOf } from "./page.ts";
 import type { JsonValue } from "./json.ts";
 import { redact, TokenResponse, tokenFailureOf, tokenRequestOf } from "./oauth2.ts";
 import type { ClientCredentials } from "./oauth2.ts";

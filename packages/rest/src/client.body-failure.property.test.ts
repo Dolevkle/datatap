@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing";
 import { http, HttpResponse } from "msw/http";
 
 import { RestClient } from "./client.ts";
-import type { BodyFailureOf } from "./failure.ts";
+import type { BodyFailureOf } from "./page.ts";
 import { isJsonObject } from "./json.ts";
 import { listenDuringTests, server } from "./msw.test-utils.ts";
 import { API, liveSignal, TOKEN_URL, tokenEndpoint } from "./oauth2.test-utils.ts";

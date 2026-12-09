@@ -1,0 +1,10 @@
+export { jsonSnapshot, pagedClient, validatorFor } from "./facade/shared.ts";
+export { validateOptions } from "./facade/options.ts";
+export { isJsonObject, readPath } from "./json.ts";
+export type { RestRecord } from "./json.ts";
+export { loadPaged } from "./load.ts";
+export type { PagedSource } from "./load.ts";
+export type { BodyFailure, BodyFailureOf, NextPage, Page, PageReader, Selection } from "./page.ts";
+export type { ResolvedEndpoint } from "./records.ts";
+export type { PageRequest } from "./request.ts";
+export { signalsRateLimit } from "./timing.ts";
