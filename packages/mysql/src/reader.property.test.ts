@@ -176,8 +176,8 @@ describe("mysql reader decoding", () => {
         });
         const value = read?.["v"] ?? null;
         const matched = yield* reader.query({
-          sql: `SELECT id FROM ${quoted(database)}.${PROBE} WHERE ts = ?`,
-          values: [typeof value === "string" ? value : null],
+          sql: `SELECT id FROM ${quoted(database)}.${PROBE} WHERE id = ? AND ts = ?`,
+          values: [id, typeof value === "string" ? value : null],
         });
         const warnings = yield* reader.query({ sql: "SHOW WARNINGS", values: [] });
 
