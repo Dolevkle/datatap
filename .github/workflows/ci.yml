@@ -31,6 +31,7 @@ jobs:
       run_formal: ${{ steps.select.outputs.run_formal }}
       verify_targets: ${{ steps.select.outputs.verify_targets }}
       run_verify_postgres: ${{ steps.select.outputs.run_verify_postgres }}
+      run_verify_mysql: ${{ steps.select.outputs.run_verify_mysql }}
       run_verify_s3: ${{ steps.select.outputs.run_verify_s3 }}
       run_verify_clickhouse: ${{ steps.select.outputs.run_verify_clickhouse }}
       run_verify_redis: ${{ steps.select.outputs.run_verify_redis }}
@@ -162,6 +163,18 @@ jobs:
           --health-interval 2s
           --health-timeout 2s
           --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ptest"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 60
       clickhouse:
         image: clickhouse/clickhouse-server:25.8-alpine
         env:
@@ -176,6 +189,7 @@ jobs:
           --health-retries 30
     env:
       DATATAP_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+      DATATAP_TEST_MYSQL_URL: mysql://root:test@127.0.0.1:3306/test?allowPublicKeyRetrieval=true
       DATATAP_TEST_CLICKHOUSE_URL: http://test:test@127.0.0.1:8123/default
     steps:
       - name: Start job timer
@@ -335,6 +349,41 @@ jobs:
           label: Verify (postgres)
           max-seconds: "120"
 
+  verify-mysql:
+    name: Verify (mysql)
+    needs: plan
+    if: needs.plan.outputs.run_verify_mysql == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: verify
+          MYSQL_DATABASE: verify
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pverify"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 60
+    env:
+      DATATAP_VERIFY_MYSQL_URL: mysql://root:verify@127.0.0.1:3306/verify?allowPublicKeyRetrieval=true
+    steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: useblacksmith/checkout@v1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-repo
+      - run: vp run verify:all -- --destination mysql
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Verify (mysql)
+          max-seconds: "120"
+
   verify-s3:
     name: Verify (s3)
     needs: plan
@@ -462,6 +511,7 @@ jobs:
       - build
       - verify
       - verify-postgres
+      - verify-mysql
       - verify-s3
       - verify-runtimes
       - verify-clickhouse
