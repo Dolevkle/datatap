@@ -10,6 +10,7 @@
     "@clickhouse/client": "catalog:",
     "@duckdb/node-api": "catalog:",
     "datatap": "workspace:*",
+    "mysql2": "catalog:",
     "pg": "catalog:",
     "redis": "catalog:",
     "zod": "catalog:"
