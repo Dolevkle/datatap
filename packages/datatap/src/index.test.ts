@@ -6,6 +6,7 @@ import { filesystem, localDirectory } from "./filesystem.ts";
 import { s3 } from "./filesystem/s3.ts";
 import { datatap, memory, resource } from "./index.ts";
 import { postgres } from "./postgres.ts";
+import { redis } from "./redis.ts";
 import { bearer, rest } from "./rest.ts";
 import { sqlite } from "./sqlite.ts";
 
@@ -28,6 +29,7 @@ describe("datatap", () => {
     expect(postgres({ connectionString: "postgres://localhost/db" }).name).toBe("postgres");
     expect(duckdb({ path: ":memory:" }).name).toBe("duckdb");
     expect(clickhouse({ url: "http://localhost:8123" }).name).toBe("clickhouse");
+    expect(redis({ client: { sendCommand: async () => null } }).name).toBe("redis");
     expect(filesystem({ storage: localDirectory("lake"), format: "jsonl" }).name).toBe(
       "filesystem",
     );

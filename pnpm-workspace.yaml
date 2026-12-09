@@ -41,6 +41,7 @@ catalog:
   "@duckdb/node-api": 2.0.1-r.1
   "@clickhouse/client": 1.25.0
   "@testcontainers/clickhouse": 12.2.2
+  redis: 6.4.0
 
 overrides:
   vite@*: "catalog:"

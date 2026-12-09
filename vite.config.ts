@@ -41,7 +41,7 @@ const testOnlyImports = [
 const nodeProtocolRestriction = {
   regex: "^node:",
   message:
-    "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
+    "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Put platform code in a platform package.",
 };
 
 const mswDelayRestriction = {
@@ -263,7 +263,12 @@ export default defineConfig({
         },
       },
       {
-        files: ["packages/core/src/**", "packages/sql/src/**", "packages/rest/src/**"],
+        files: [
+          "packages/core/src/**",
+          "packages/sql/src/**",
+          "packages/rest/src/**",
+          "packages/redis/src/**",
+        ],
         rules: {
           "no-restricted-imports": [
             "error",
@@ -277,22 +282,22 @@ export default defineConfig({
             {
               name: "Buffer",
               message:
-                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+                "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
             },
             {
               name: "process",
               message:
-                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+                "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
             },
             {
               name: "__dirname",
               message:
-                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+                "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
             },
             {
               name: "__filename",
               message:
-                "@datatap/core, @datatap/sql, and @datatap/rest must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
+                "@datatap/core, @datatap/sql, @datatap/rest, and @datatap/redis must stay runtime-agnostic (Node, Bun, Deno, Workers). Avoid Node globals.",
             },
           ],
         },
@@ -429,7 +434,7 @@ export default defineConfig({
       },
       "verify:formal": {
         command:
-          "node verify/formal/tlc.mjs filesystem-commit --verify-variants && node verify/formal/tlc.mjs clickhouse-commit --verify-variants && node verify/formal/tlc.mjs rest-token-cache --verify-variants && node verify/formal/tlc.mjs engine-load --verify-variants && node verify/formal/tlc.mjs sql-transaction --verify-variants",
+          "node verify/formal/tlc.mjs filesystem-commit --verify-variants && node verify/formal/tlc.mjs clickhouse-commit --verify-variants && node verify/formal/tlc.mjs redis-commit --verify-variants && node verify/formal/tlc.mjs rest-token-cache --verify-variants && node verify/formal/tlc.mjs engine-load --verify-variants && node verify/formal/tlc.mjs sql-transaction --verify-variants",
         cache: false,
       },
     },

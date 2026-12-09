@@ -11,6 +11,7 @@ import {
   toInt64,
 } from "./arbitraries.test-utils.ts";
 import { runDifferential } from "./differential.ts";
+import type { RowIdentity } from "./differential.ts";
 import { readDecodedState } from "./state.ts";
 import { describeEdgeMoment, describeValidMoment, EdgeMoment, ValidMoment } from "./timestamps.ts";
 
@@ -38,6 +39,7 @@ export interface ContractRuns {
 export interface DestinationContract {
   readonly name: string;
   readonly supportsMerge: boolean;
+  readonly rowIdentity?: RowIdentity;
   readonly runs?: ContractRuns;
   readonly create: () => Promise<DestinationHarness>;
 }
@@ -175,7 +177,12 @@ export const describeDestinationContract = (contract: DestinationContract) => {
       [scenarioSchema],
       ([scenario]) =>
         withHarness(contract.create, async (harness) => {
-          const result = await runDifferential(harness.destination, harness.readRows, scenario);
+          const result = await runDifferential(
+            harness.destination,
+            harness.readRows,
+            scenario,
+            contract.rowIdentity,
+          );
 
           expect(result.actual).toStrictEqual(result.expected);
         }),

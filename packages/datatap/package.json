@@ -12,6 +12,7 @@
     "incremental",
     "parquet",
     "postgres",
+    "redis",
     "rest",
     "s3",
     "sqlite",
@@ -35,6 +36,7 @@
     "./filesystem": "./src/filesystem.ts",
     "./filesystem/s3": "./src/filesystem/s3.ts",
     "./postgres": "./src/postgres.ts",
+    "./redis": "./src/redis.ts",
     "./rest": "./src/rest.ts",
     "./sqlite": "./src/sqlite.ts",
     "./package.json": "./package.json"
@@ -47,6 +49,7 @@
       "./filesystem": "./dist/filesystem.mjs",
       "./filesystem/s3": "./dist/filesystem/s3.mjs",
       "./postgres": "./dist/postgres.mjs",
+      "./redis": "./dist/redis.mjs",
       "./rest": "./dist/rest.mjs",
       "./sqlite": "./dist/sqlite.mjs",
       "./package.json": "./package.json"
@@ -65,6 +68,7 @@
     "@datatap/duckdb": "workspace:^",
     "@datatap/filesystem": "workspace:^",
     "@datatap/postgres": "workspace:^",
+    "@datatap/redis": "workspace:^",
     "@datatap/rest": "workspace:^",
     "@datatap/sqlite": "workspace:^"
   },

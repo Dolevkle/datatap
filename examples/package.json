@@ -11,6 +11,7 @@
     "@duckdb/node-api": "catalog:",
     "datatap": "workspace:*",
     "pg": "catalog:",
+    "redis": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

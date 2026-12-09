@@ -14,13 +14,14 @@ Tap into any data source from TypeScript. datatap pulls data from APIs, database
 npm install datatap
 ```
 
-`datatap` brings the core, `datatap/rest` and `datatap/sqlite`, none of which need another package. `datatap/postgres` runs on the `pg` driver, `datatap/duckdb` on `@duckdb/node-api` and `datatap/clickhouse` on `@clickhouse/client`. Install the one you load into:
+`datatap` brings the core, `datatap/rest` and `datatap/sqlite`, none of which need another package. `datatap/postgres` runs on the `pg` driver, `datatap/duckdb` on `@duckdb/node-api` and `datatap/clickhouse` on `@clickhouse/client`. `datatap/redis` takes a Redis client that you create. Install the one you load into:
 
 ```sh
 npm install datatap pg
 npm install -D @types/pg   # TypeScript, when you pass your own Pool
 npm install datatap @duckdb/node-api   # for DuckDB
 npm install datatap @clickhouse/client   # for ClickHouse
+npm install datatap redis   # for Redis
 ```
 
 ```ts
@@ -205,6 +206,63 @@ const tap = datatap({
 ```
 
 Pass `{ client }` instead of `{ url }` to use a `ClickHouseClient` you own; datatap never closes it. The database in the url must exist. ClickHouse has no transactions, so a run writes to a staging table and publishes it with one atomic partition move when it commits: a run that dies leaves no visible row, and the next run finishes or discards what it left. Tables use `MergeTree`, or `ReplacingMergeTree ORDER BY` the `primaryKey` for `merge`, so read a `merge` table with `FINAL` to see one row per key. Every column except a key is `Nullable`, and timestamps are UTC text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`) because `DateTime64` cannot hold years 1 to 9999. The sync state lives in the comment of a `_datatap_state__<table>__v<n>` table. Two runs of one table at the same time do not wait for each other: the second to commit fails with a `transient` error and a rerun loads it. [examples/orders-clickhouse.ts](examples/orders-clickhouse.ts) loads a CSV file and queries the result.
+
+### Redis
+
+`datatap/redis` caches rows in Redis: save to your database, then run a second pipeline that reads the database and writes each row to its own Redis key. It imports no Redis SDK. Pass a client with `sendCommand(args)`, which a [node-redis](https://github.com/redis/node-redis) client has, and wrap any other client in one function.
+
+```ts
+// cache.ts: shared by the loader and the app
+import { entry, redis } from "datatap/redis";
+import { createClient } from "redis";
+
+export const customers = entry({
+  key: (row) => ["customer", row.id],
+  ttlMs: 60 * 60 * 1000,
+});
+
+export const orders = entry({
+  key: (row) => ["customer", row.customer_id, "order", row.id],
+});
+
+const client = await createClient({ url: process.env.REDIS_URL }).connect();
+
+export const cache = redis({ client, keyPrefix: "shop", entries: { customers, orders } });
+```
+
+```ts
+// load.ts: save to the database, then cache
+import { datatap } from "datatap";
+import { postgres, postgresSource } from "datatap/postgres";
+
+import { cache } from "./cache.ts";
+
+await datatap({ destination: postgres({ connectionString }) }).run(shopApi);
+
+const db = postgresSource({ connectionString });
+
+await datatap({ destination: cache }).run([
+  db.table("customers", { primaryKey: "id", cursor: { field: "updated_at" }, write: "merge" }),
+  db.table("orders", { primaryKey: "id", write: "replace" }),
+]);
+```
+
+```ts
+// app.ts: read with the same entries
+import { cache, customers, orders } from "./cache.ts";
+
+cache.keyOf(customers, { id: 42 }); // "shop:customer:42"
+await cache.get(customers, { id: 42 }); // the row as JSON, or undefined
+await cache.get(orders, { customer_id: 42, id: 7 });
+```
+
+- **Keys.** An `entry()` holds the key function of one table, and the loader and the app use the same object, so the app cannot build a different key. The key is `keyPrefix` and the parts, joined with `:`. A `:` or `%` inside a string part is escaped, and `42` and `42n` give the same text. A part that is `null` or `undefined`, or a first part `_datatap`, fails the run with a `data` error. A table without an entry gets `[table, ...primaryKey values]`, and a table without an entry and without a `primaryKey` fails.
+- **Values.** Each row is one string key that holds the row as JSON, so any client reads it with `GET` and `JSON.parse`. A 64-bit integer past 2^53 is stored as its decimal text, a timestamp as UTC text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), and arrays as JSON arrays. `cache.get` returns that JSON or `undefined`. Validate it with your own schema if you need a type.
+- **One key holds one row.** `append` and `merge` both overwrite the key. `replace` also removes the keys of the table that the run did not write. `ttlMs` puts an expiry on each key at the commit, and a table without `ttlMs` does not expire.
+- **Commit.** Rows are staged in a hidden hash and one Lua script makes them visible together with the new state, so a run that fails or is killed leaves no visible row. Two runs of one table do not wait for each other: the second to commit fails with a `transient` error and a rerun loads it. If Redis does not confirm a commit, the run fails as `transient` with `CommitOutcomeUnknown`: the commit landed in full or not at all, and the next run continues from the stored state.
+- **Limits.** The commit script blocks Redis for about 2 ms for each 1,000 rows of one transaction (250 ms for 100,000 small rows on a laptop), and staged rows are stored twice until the commit. A SQL source with a `primaryKey` commits each page, which keeps commits small. Use the `noeviction` or a `volatile-*` eviction policy: datatap's own keys (`<keyPrefix>:_datatap:*`) have no expiry, so those policies never remove them. On Redis Cluster the prefix needs a hash tag (`keyPrefix: "{shop}"`), and Cluster is not tested. Two entries must not produce the same key, so start each key with the entity name.
+
+[examples/sqlite-to-redis.ts](examples/sqlite-to-redis.ts) saves two tables to SQLite, caches them in Redis and reads rows back.
 
 ### Files and S3
 
@@ -435,8 +493,9 @@ try {
 - **Pages of a SQL source are separate queries.** A row that changes while a table is being read can be read in its old or its new state, and a row inserted behind the page being read waits for the next run. With a `cursor` that only grows, no row is lost.
 - **One resource at a time.** Resources in a run load one after another.
 - **Nested arrays stay JSON.** They are stored as `json` or `jsonb` columns, not as child tables.
+- **Redis is a cache of rows, not a table.** `datatap/redis` applies no schema, keeps one row per key, and a `merge` load does not remove a row that the source deleted: use `write: "replace"` or `ttlMs`. A run with checkpoints commits each checkpoint, so a later failure leaves the earlier pages visible, as on every destination.
 - **ClickHouse keeps its own state.** `datatap/clickhouse` has no `_datatap_state` table. Each table's state is the comment of its newest `_datatap_state__<table>__v<n>` table, and a run that dies after recording its commit is finished by the next run of that table.
-- **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite` and `datatap/clickhouse` store timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order. Postgres and DuckDB use `timestamptz`. All four keep microseconds and drop any digits past them.
+- **SQLite timestamps are UTC text.** SQLite has no timestamp type, so `datatap/sqlite`, `datatap/clickhouse` and `datatap/redis` store timestamps as `YYYY-MM-DDTHH:MM:SS.ffffffZ`. They sort in time order. Postgres and DuckDB use `timestamptz`. All four keep microseconds and drop any digits past them.
 - **Timestamps run from year 1 to 9999.** A string or `Date` is a timestamp only if it names an instant before the year 10000 in UTC, with a year from 1 and a UTC offset up to ±15:59, the most Postgres accepts. Anything outside that range, such as `0000-01-01T00:00:00Z`, is stored unchanged as text, so no destination refuses it.
 - **Large integers on SQLite.** Integers above 2^53 are stored exactly. To read them exactly, turn on BigInt reads: `statement.setReadBigInts(true)` with `node:sqlite`, or `statement.safeIntegers()` with `better-sqlite3`. Otherwise the read throws or loses precision.
 - **Files on the filesystem destination.** The data files are written first and the state object last, with a conditional write, so two overlapping runs that load the same table cannot both commit: the later one fails as `transient` and removes its files. Runs that load different tables both commit. A reader that follows the `files` list in a table's state object, or `committedFiles()`, sees exactly the committed data. A reader that globs a table's folder can see the files of a run that failed while writing state, and the originals that a `replace` or a `merge` replaced until they are deleted, so it can see duplicates (never gaps); `_datatap_load_id` tells loads apart.
@@ -446,7 +505,7 @@ try {
 - **Names before this release.** Earlier development builds dropped non-ASCII letters from table, column and primary key names (`café` became `caf`) and keyed cursors by resource name. Those names now keep their letters and cursors are keyed by table name, so data stored under an old name stays where it is, an old cursor is not read, and a `merge` table whose old key name changes fails until you drop it.
 - **State before this release.** Earlier development builds kept one `_datatap_state` row per pipeline, keyed by `pipeline_name`. This release keys it by `table_name` and cannot read the old table. Drop `_datatap_state` before the first run. Each resource then loads again from its `start`, so `append` tables get those records a second time.
 
-See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON (into SQLite and DuckDB) and a local CSV file (into SQLite, ClickHouse and Parquet files), and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
+See [examples/](examples/) for runnable programs against GitHub (into SQLite and Postgres), PokéAPI, DummyJSON (into SQLite and DuckDB) a local CSV file (into SQLite, ClickHouse and Parquet files) and a SQLite database (into DuckDB and Redis), and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
 
 ## Development
 

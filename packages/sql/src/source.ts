@@ -7,6 +7,7 @@ import type {
   ResourceContext,
   Writes,
 } from "@datatap/core";
+import { LOAD_ID_COLUMN } from "@datatap/core/internal";
 import type { DriverError } from "@datatap/core/internal";
 import type { Layer } from "effect";
 import { Effect, Predicate, Stream } from "effect";
@@ -98,6 +99,9 @@ const pageItems = (
     : Effect.succeed([[...rows, encodePosition(next.key)], { kind: "after", key: next.key }]);
 };
 
+const withoutLoadId = (row: SourceRow): SourceRow =>
+  Object.fromEntries(Object.entries(row).filter(([column]) => column !== LOAD_ID_COLUMN));
+
 const pages = (source: string, plan: ReadPlan, context: ResourceContext) =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -108,7 +112,7 @@ const pages = (source: string, plan: ReadPlan, context: ResourceContext) =>
         bound === undefined
           ? Effect.undefined
           : query(pageStatement(dialect, plan, bound)).pipe(
-              Effect.flatMap((rows) => pageItems(source, plan, rows)),
+              Effect.flatMap((rows) => pageItems(source, plan, rows.map(withoutLoadId))),
             ),
       );
     }),

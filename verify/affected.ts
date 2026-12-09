@@ -21,11 +21,12 @@ export interface SelectionPlan {
   readonly verifyPostgres: boolean;
   readonly verifyS3: boolean;
   readonly verifyClickhouse: boolean;
+  readonly verifyRedis: boolean;
 }
 
 const CORE_SHARD: ReadonlyArray<string> = ["core", "rest", "datatap"];
 const SQL_SHARD: ReadonlyArray<string> = ["clickhouse", "duckdb", "postgres", "sqlite", "sql"];
-const FS_SHARD: ReadonlyArray<string> = ["filesystem"];
+const FS_SHARD: ReadonlyArray<string> = ["filesystem", "redis"];
 const ALL_VERIFY_NON_DOCKER: ReadonlyArray<VerifyTarget> = [
   { target: "sqlite", args: "--destination sqlite" },
   { target: "duckdb", args: "--destination duckdb" },
@@ -42,6 +43,7 @@ const SAFE_NON_CODE_PREFIXES: ReadonlyArray<string> = [
 const FORMAL_PREFIXES: ReadonlyArray<string> = [
   ".agents/skills/clickhouse-commit-protocol/",
   ".agents/skills/filesystem-commit-protocol/",
+  ".agents/skills/redis-commit-protocol/",
   ".agents/skills/rest-token-cache-protocol/",
   ".agents/skills/engine-load-protocol/",
   ".agents/skills/sql-transaction-protocol/",
@@ -154,6 +156,7 @@ export const planSelection = ({
     verifyPostgres: true,
     verifyS3: true,
     verifyClickhouse: true,
+    verifyRedis: true,
   };
 
   if (event !== "pull_request" || changedFiles === null || changedFiles.length === 0) {
@@ -212,12 +215,14 @@ export const planSelection = ({
       formalDirect ||
       affected.has("clickhouse") ||
       affected.has("filesystem") ||
+      affected.has("redis") ||
       affected.has("rest") ||
       sqlPackages.length > 0,
     verifyTargets,
     verifyPostgres: verifyAllDests || affected.has("postgres"),
     verifyS3: verifyAllDests || affected.has("filesystem"),
     verifyClickhouse: verifyAllDests || affected.has("clickhouse"),
+    verifyRedis: verifyAllDests || affected.has("redis"),
   };
 };
 
@@ -283,6 +288,7 @@ const main = () => {
     run_verify_postgres: String(plan.verifyPostgres),
     run_verify_s3: String(plan.verifyS3),
     run_verify_clickhouse: String(plan.verifyClickhouse),
+    run_verify_redis: String(plan.verifyRedis),
   };
 
   const githubOutput = process.env["GITHUB_OUTPUT"];

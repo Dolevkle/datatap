@@ -1,0 +1,51 @@
+{
+  "name": "@datatap/redis",
+  "version": "0.0.0",
+  "description": "Redis destination for datatap: a cache of rows with typed keys, loaded with an atomic commit.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dolevkle/datatap.git",
+    "directory": "packages/redis"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.js",
+      "./package.json": "./package.json"
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@datatap/core": "workspace:*",
+    "@datatap/testing": "workspace:*",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "redis": "catalog:",
+    "testcontainers": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "@datatap/core": "workspace:^"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

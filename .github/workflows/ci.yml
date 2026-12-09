@@ -33,6 +33,7 @@ jobs:
       run_verify_postgres: ${{ steps.select.outputs.run_verify_postgres }}
       run_verify_s3: ${{ steps.select.outputs.run_verify_s3 }}
       run_verify_clickhouse: ${{ steps.select.outputs.run_verify_clickhouse }}
+      run_verify_redis: ${{ steps.select.outputs.run_verify_redis }}
     steps:
       - uses: useblacksmith/checkout@v1 # v7.0.1
         with:
@@ -101,7 +102,7 @@ jobs:
       - uses: ./.github/actions/check-budget
         with:
           label: Formal job
-          max-seconds: "120"
+          max-seconds: "160"
 
   test-core:
     name: Test core & rest (Node ${{ matrix.node }})
@@ -203,7 +204,7 @@ jobs:
           max-seconds: ${{ matrix.node == '26' && '120' || '150' }}
 
   test-filesystem:
-    name: Test filesystem (Node ${{ matrix.node }})
+    name: Test filesystem and Redis (Node ${{ matrix.node }})
     needs: plan
     if: needs.plan.outputs.run_test_fs == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2604
@@ -217,8 +218,18 @@ jobs:
         image: floci/floci:2.6.0
         ports:
           - 4566:4566
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
     env:
       DATATAP_TEST_S3_ENDPOINT: http://127.0.0.1:4566
+      DATATAP_TEST_REDIS_URL: redis://127.0.0.1:6379
     steps:
       - name: Start job timer
         run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
@@ -406,6 +417,38 @@ jobs:
           label: Verify (clickhouse)
           max-seconds: "120"
 
+  verify-redis:
+    name: Verify (redis)
+    needs: plan
+    if: needs.plan.outputs.run_verify_redis == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+    env:
+      DATATAP_VERIFY_REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - name: Start job timer
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: useblacksmith/checkout@v1 # v7.0.1
+        with:
+          filter: blob:none
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-repo
+      - run: vp run verify:all -- --destination redis
+      - uses: ./.github/actions/check-budget
+        with:
+          label: Verify (redis)
+          max-seconds: "120"
+
   ci:
     name: CI gate
     if: always()
@@ -422,6 +465,7 @@ jobs:
       - verify-s3
       - verify-runtimes
       - verify-clickhouse
+      - verify-redis
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 2
     steps:

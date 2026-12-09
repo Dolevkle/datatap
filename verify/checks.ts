@@ -3,6 +3,7 @@ import { clickhouseInvariants, clickhouseSteps } from "./clickhouse/checks.ts";
 import type { Evidence } from "./checker.ts";
 import { FIRST_CURSOR, START, TOUCHED_CURSOR } from "./cursors.ts";
 import { dependentSteps } from "./dependent.checks.ts";
+import { redisInvariants, redisSteps } from "./redis/checks.ts";
 import { resumeSteps, servedOrders } from "./resume.checks.ts";
 import { searchSteps } from "./search.checks.ts";
 import { sqlSourceSteps } from "./sql-source/checks.ts";
@@ -399,13 +400,16 @@ const STEPS = new Map<string, Step>([
 
 const FILESYSTEM_STEPS = new Map<string, Step>(filesystemSteps);
 const CLICKHOUSE_STEPS = new Map<string, Step>(clickhouseSteps);
+const REDIS_STEPS = new Map<string, Step>(redisSteps);
 
 export const checkStep = (step: string, evidence: Evidence) => {
   const filesystem = evidence.destination === "filesystem";
   const clickhouse = evidence.destination === "clickhouse";
+  const redis = evidence.destination === "redis";
   const definition =
     (filesystem ? FILESYSTEM_STEPS.get(step) : undefined) ??
     (clickhouse ? CLICKHOUSE_STEPS.get(step) : undefined) ??
+    (redis ? REDIS_STEPS.get(step) : undefined) ??
     STEPS.get(step);
   const journey = step.split("/")[0] ?? step;
   const checker = new Checker(step, {
@@ -426,6 +430,10 @@ export const checkStep = (step: string, evidence: Evidence) => {
 
   if (clickhouse) {
     clickhouseInvariants(step, checker);
+  }
+
+  if (redis) {
+    redisInvariants(step, checker);
   }
 
   return { results: checker.results, notes: checker.notes };

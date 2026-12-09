@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
-import { checkFull, checkIncremental, checkKeys, checkTypes } from "./checks.ts";
+import { checkFull, checkIncremental, checkKeys, checkSaved, checkTypes } from "./checks.ts";
 import type { SourceContract, SourceHarness } from "./harness.ts";
 import { checkResume } from "./resume.ts";
 import {
@@ -39,6 +39,14 @@ export const describeSourceContract = (contract: SourceContract) => {
           expect(actual).toStrictEqual(expected);
         }),
       { arbitrary: { runs: runs?.full ?? 40, size: 30 } },
+    );
+
+    it.effect("reads a table that datatap loaded, with the load id of the run that reads it", () =>
+      withHarness(contract.create, async (harness) => {
+        const { actual, expected } = await checkSaved(harness);
+
+        expect(actual).toStrictEqual(expected);
+      }),
     );
 
     it.effect.prop(
