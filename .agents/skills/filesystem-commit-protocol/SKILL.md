@@ -70,7 +70,7 @@ Line numbers are for `packages/filesystem/src/filesystem.ts` unless another file
 | `CompleteUpload`, `CompleteFails`, `CompleteLandsButFails`           | `:225-228`, `:407-411`                                       | `upload.complete` makes one file visible. It can fail cleanly, or fail after the file became visible. On a failure `commit` removes `completedKeys()`.                                                                                      |
 | `StartMerge`, `MergeKeeps`, `MergeDrops`, `MergeStartsRewrite`       | `:256-309`                                                   | `manifestOf` merges up to 8 previous files at once. Each file is kept, dropped, or rewritten into a new upload whose key is pushed to `rewrites` before its bytes are sent.                                                                 |
 | `RewriteLands`, `RewriteFails`, `MergeReadFails`                     | `:231-254`, `:263-271`                                       | A rewrite's upload completes, or fails and is aborted. A read of a previous file fails, for example because another writer removed it.                                                                                                      |
-| `MergeGivesUp`                                                       | `:292-299`, `:407-411`, `packages/core/src/internal.ts:85`   | After one file's merge fails, the rewrites in flight still run to their end, because `fromEffect` runs `commit` uninterruptibly. Only then does `commit` remove `completedKeys()`.                                                          |
+| `MergeGivesUp`                                                       | `:292-299`, `:407-411`, `packages/core/src/internal.ts:88`   | After one file's merge fails, the rewrites in flight still run to their end, because `fromEffect` runs `commit` uninterruptibly. Only then does `commit` remove `completedKeys()`.                                                          |
 | `MergeEnds`                                                          | `:300-308`                                                   | Every previous file is merged, and the manifest and its obsolete files are known.                                                                                                                                                           |
 | `LockState`, `StateLocked`, `UnlockState`                            | `local-directory.ts:71-97`                                   | `storage.write` creates the `.lock` file with `open(lock, "wx")`, fails with `StateLocked` when it exists, and removes it in `finally`. A killed writer leaves it. S3's conditional `PutObject` (`s3.ts:134-157`) is these steps in a row. |
 | `StoreState`, `WriteConflicts`                                       | `:348-362`                                                   | The conditional write lands, or the version changed. A `StateConflict` or `StateLocked` removes `runKeys()`.                                                                                                                                |
@@ -96,28 +96,29 @@ Line numbers are for `packages/filesystem/src/filesystem.ts` unless another file
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff e4ba350c99a749dd3343e114884f3b855a9860d2 -- \
+   git diff c94dd5d6ae0d4aeefce85634033ded339cf34008 -- \
      packages/filesystem/src/filesystem.ts \
      packages/filesystem/src/state.ts \
      packages/filesystem/src/local-directory.ts \
      packages/filesystem/src/s3.ts \
-     packages/filesystem/src/storage.ts
+     packages/filesystem/src/storage.ts \
+     packages/core/src/internal.ts
    ```
 2. If you changed the order of the commit, an error branch, the lock, a cleanup or `rollback`, change the actions in `verify/formal/filesystem-commit/FilesystemCommit.tla` to match. Keep one action for one indivisible step of the code. A broken variant is a branch on `Is("<name>")` in the spec plus an entry in `model.json`. If the change removes the code a variant breaks, replace the variant with one that breaks the new code.
 3. Run both commands above. Both must exit `0`.
 4. Tell a bug from a modeling error. Read the result with `/statechart`, then walk the shortest path against the real lines in the mapping.
    - If every step can happen, it is a bug in the code. Reproduce it as a test in `packages/filesystem/src/filesystem.test.ts` or `overlap.test.ts`, then fix the code. Never weaken an invariant to make it pass.
-   - If a step cannot happen, the model is too loose. Tighten that step's guard and name the line that forbids it. Run the path against the code before you call it a bug: a first version of this model abandoned a merge rewrite in flight when another file failed, and a replay showed the code waits for it (`internal.ts:85`). That path is now the `interruptible-commit` variant.
+   - If a step cannot happen, the model is too loose. Tighten that step's guard and name the line that forbids it. Run the path against the code before you call it a bug: a first version of this model abandoned a merge rewrite in flight when another file failed, and a replay showed the code waits for it (`internal.ts:88`). That path is now the `interruptible-commit` variant.
 5. Move the sync commit below forward only after you confirmed that the model describes the covered files at the new commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
 
 ## Coverage record
 
-- **Sync commit:** `75e926237852fadd210297dff4ad358f7f005435`
+- **Sync commit:** `c94dd5d6ae0d4aeefce85634033ded339cf34008`
 - **Covered files and functions:**
   - `packages/filesystem/src/filesystem.ts`: `removeFiles`, `removeOrphans`, `conflictIfChanged`, `closeFile`, `openFile`, `write`, `upsert`, `completeFiles`, `storeRewrite`, `mergeFile`, `manifestOf`, `confirmWritten`, `writeManifest`, `completedKeys`, `claim`, `truncate`, `writeState`, `commit`, `rollback`.
   - `packages/filesystem/src/state.ts`: `loadState`, `isConflict`.
   - `packages/filesystem/src/local-directory.ts`: `write`, `upload`, `read`, `delete`, `list`.
   - `packages/filesystem/src/s3.ts`: `read`, `write`, `upload`, `delete`, `list`.
   - `packages/filesystem/src/storage.ts`: `Storage`, `Upload`, `WriteCondition`, `ListedObject`.
-  - `packages/core/src/internal.ts`: the `uninterruptible` commit in `fromEffect` (`:85`).
-- **Replayed against the code at the sync commit:** a merge run over two previous files, where reading the second file fails while the rewrite of the first is in flight, leaves no stray file. With `uninterruptible: true` changed to `false` at `internal.ts:85`, the same run leaves the rewritten copy in `<table>/`, as `interruptible-commit` predicts.
+  - `packages/core/src/internal.ts`: the `uninterruptible` commit in `fromEffect` (`:88`).
+- **Replayed against the code at the sync commit:** a merge run over two previous files, where reading the second file fails while the rewrite of the first is in flight, leaves no stray file. With `uninterruptible: true` changed to `false` at `internal.ts:88`, the same run leaves the rewritten copy in `<table>/`, as `interruptible-commit` predicts.

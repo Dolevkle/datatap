@@ -126,7 +126,7 @@ cd verify/formal/clickhouse-commit
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff d70de9f59308c7830c2e3fa128989381070aa6ba -- \
+   git diff c94dd5d6ae0d4aeefce85634033ded339cf34008 -- \
      packages/clickhouse/src/protocol.ts \
      packages/clickhouse/src/names.ts \
      packages/clickhouse/src/marker.ts \
@@ -145,7 +145,7 @@ cd verify/formal/clickhouse-commit
 
 ## Coverage record
 
-- **Sync commit:** `75e926237852fadd210297dff4ad358f7f005435`
+- **Sync commit:** `c94dd5d6ae0d4aeefce85634033ded339cf34008`
 - **Covered files and functions:**
   - `packages/clickhouse/src/protocol.ts`: `listObjects`, `stillPending`, `apply`, `settle`, `transaction` (`stageFor`, `applyChange`, `write`, `commit`, `claim`, `truncate`, `writeState`, `rollback`).
   - `packages/clickhouse/src/names.ts`: `markerName`, `stageName`, `parseObjectName`, `listPrefixes` (the version in a name).
