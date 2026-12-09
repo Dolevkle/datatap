@@ -274,7 +274,6 @@ const transaction = (client: Client): EffectTransaction => {
 
     if (pending !== undefined) {
       yield* apply(client, current.table, pending).pipe(
-        Effect.andThen(drop(client, pending.stage)),
         Effect.mapError(
           (error) =>
             new DriverError({
@@ -285,6 +284,7 @@ const transaction = (client: Client): EffectTransaction => {
             }),
         ),
       );
+      yield* dropQuietly(client, pending.stage, "Could not drop the stage of an applied commit");
     }
 
     yield* Effect.forEach(
