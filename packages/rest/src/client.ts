@@ -3,6 +3,7 @@ import { Clock, Context, Duration, Effect, Layer, Predicate, Ref, Schedule, Sche
 
 import { authorize } from "./auth.ts";
 import { HttpError, RequestError, ResponseError } from "./errors.ts";
+import type { BodyFailureOf } from "./failure.ts";
 import type { JsonValue } from "./json.ts";
 import { redact, TokenResponse, tokenFailureOf, tokenRequestOf } from "./oauth2.ts";
 import type { ClientCredentials } from "./oauth2.ts";
@@ -17,6 +18,7 @@ export interface RestRequest {
   readonly request: PageRequest;
   readonly headers: Headers;
   readonly signal: AbortSignal;
+  readonly failureOf?: BodyFailureOf | undefined;
 }
 
 export interface RestResponse {
@@ -39,11 +41,12 @@ const JsonText = Schema.fromJsonString(Schema.Json);
 
 const describe = (cause: unknown) => (Predicate.isError(cause) ? cause.message : String(cause));
 
+const excerptOfText = (text: string, secrets: ReadonlyArray<string>) =>
+  text === "" ? "" : `: ${redact(text, secrets).slice(0, EXCERPT_LENGTH)}`;
+
 const excerptOf = (response: Response, secrets: ReadonlyArray<string>) =>
   Effect.tryPromise(() => response.text()).pipe(
-    Effect.map((text) =>
-      text === "" ? "" : `: ${redact(text, secrets).slice(0, EXCERPT_LENGTH)}`,
-    ),
+    Effect.map((text) => excerptOfText(text, secrets)),
     Effect.orElseSucceed(() => ""),
   );
 
@@ -349,6 +352,21 @@ export class RestClient extends Context.Service<
               }),
           ),
         );
+        const failure = request.failureOf?.(response.headers, body);
+
+        if (failure !== undefined) {
+          const now = yield* Clock.currentTimeMillis;
+
+          return yield* new HttpError({
+            url: href,
+            status: response.status,
+            message: `${first.method} ${href} returned ${response.status} ${redact(response.statusText, secrets)}${excerptOfText(failure.message, secrets)}`,
+            retryAfterMs: retryAfterMillis(response.headers.get("retry-after"), now),
+            kind: failure.kind,
+            hint: failure.hint,
+          });
+        }
+
         const result: RestResponse = { request: current, headers: response.headers, body };
 
         return result;

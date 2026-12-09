@@ -30,7 +30,7 @@ const RATE_LIMITED: HttpFailure = {
   hint: "Lower requestsPerSecond, raise retry.maxRetries, or run less often.",
 };
 
-const signalsRateLimit = (headers: Headers) =>
+export const signalsRateLimit = (headers: Headers) =>
   headers.has("retry-after") || headers.get("x-ratelimit-remaining")?.trim() === "0";
 
 const HTTP_FAILURES: ReadonlyArray<

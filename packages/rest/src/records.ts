@@ -2,6 +2,7 @@ import type { CursorValue } from "@datatap/core";
 import { Effect, Option, Stream } from "effect";
 
 import { RestClient } from "./client.ts";
+import type { BodyFailureOf } from "./failure.ts";
 import { PaginationError, ResponseError } from "./errors.ts";
 import { selectRecords } from "./json.ts";
 import type { JsonObject } from "./json.ts";
@@ -18,6 +19,7 @@ export interface ResolvedEndpoint {
   readonly request: PageRequest;
   readonly headers: Headers;
   readonly reader: PageReader;
+  readonly failureOf?: BodyFailureOf | undefined;
 }
 
 export const restReader = (paginator: Paginator, dataPath: string | undefined): PageReader => ({
@@ -90,7 +92,12 @@ export const streamPages = (
 
       visited.add(describeRequest(request));
 
-      const response = yield* client.get({ request, headers: endpoint.headers, signal });
+      const response = yield* client.get({
+        request,
+        headers: endpoint.headers,
+        signal,
+        failureOf: endpoint.failureOf,
+      });
 
       visited.add(describeRequest(response.request));
 
