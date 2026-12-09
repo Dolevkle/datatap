@@ -1,11 +1,13 @@
 import { DatabaseSync } from "node:sqlite";
 
 import { options } from "../options.ts";
+import { select } from "../mysql/target.ts";
 import { customers, order } from "../shop.fixture.ts";
 
 export type SourceTarget =
   | { readonly kind: "sqlite"; readonly path: string }
   | { readonly kind: "postgres"; readonly url: string; readonly schema: string }
+  | { readonly kind: "mysql"; readonly url: string; readonly database: string }
   | { readonly kind: "duckdb"; readonly path: string };
 
 type Value = string | number | null;
@@ -24,11 +26,14 @@ export const sourceTarget = (): SourceTarget | undefined => {
   const given = [
     options["source-sqlite"],
     options["source-postgres"],
+    options["source-mysql"],
     options["source-duckdb"],
   ].filter((value) => value !== undefined);
 
   if (given.length > 1) {
-    console.error("Pass at most one of --source-sqlite, --source-postgres and --source-duckdb");
+    console.error(
+      "Pass at most one of --source-sqlite, --source-postgres, --source-mysql and --source-duckdb",
+    );
     process.exit(2);
   }
 
@@ -41,6 +46,14 @@ export const sourceTarget = (): SourceTarget | undefined => {
       kind: "postgres",
       url: options["source-postgres"],
       schema: options["source-schema"] ?? "public",
+    };
+  }
+
+  if (options["source-mysql"] !== undefined) {
+    return {
+      kind: "mysql",
+      url: options["source-mysql"],
+      database: options["source-schema"] ?? "verify",
     };
   }
 
@@ -89,6 +102,22 @@ const openPostgres = async (url: string): Promise<Database> => {
   };
 };
 
+const openMysql = async (url: string): Promise<Database> => {
+  const { createConnection } = await import("mysql2/promise");
+  const connection = await createConnection({ uri: url });
+
+  await connection.query("SET time_zone = '+00:00', autocommit = 0");
+
+  return {
+    run: async (sql, parameters = []) => {
+      await connection.query(sql, [...parameters]);
+    },
+    firstColumn: async (sql) =>
+      (await select(connection, sql)).map((row) => String(Object.values(row)[0])),
+    close: () => connection.end(),
+  };
+};
+
 const openDuckdb = async (path: string): Promise<Database> => {
   const { DuckDBInstance } = await import("@duckdb/node-api");
   const instance = await DuckDBInstance.create(path);
@@ -115,12 +144,19 @@ const open = (target: SourceTarget) =>
     ? Promise.resolve(openSqlite(target.path))
     : target.kind === "postgres"
       ? openPostgres(target.url)
-      : openDuckdb(target.path);
+      : target.kind === "mysql"
+        ? openMysql(target.url)
+        : openDuckdb(target.path);
 
-const quoted = (name: string) => `"${name}"`;
+const quoted = (target: SourceTarget, name: string) =>
+  target.kind === "mysql" ? `\`${name}\`` : `"${name}"`;
 
 const qualify = (target: SourceTarget, table: string) =>
-  target.kind === "postgres" ? `${quoted(target.schema)}.${quoted(table)}` : quoted(table);
+  target.kind === "postgres"
+    ? `${quoted(target, target.schema)}.${quoted(target, table)}`
+    : target.kind === "mysql"
+      ? `${quoted(target, target.database)}.${quoted(target, table)}`
+      : quoted(target, table);
 
 const placeholder = (target: SourceTarget, index: number) =>
   target.kind === "postgres" ? `$${index}` : "?";
@@ -128,24 +164,32 @@ const placeholder = (target: SourceTarget, index: number) =>
 const timestamp = (target: SourceTarget, index: number) =>
   target.kind === "sqlite"
     ? placeholder(target, index)
-    : `${placeholder(target, index)}::timestamptz`;
+    : target.kind === "mysql"
+      ? `STR_TO_DATE(${placeholder(target, index)}, '%Y-%m-%dT%H:%i:%s.%fZ')`
+      : `${placeholder(target, index)}::timestamptz`;
 
 const jsonText = (target: SourceTarget, index: number) =>
-  target.kind === "sqlite" ? placeholder(target, index) : `${placeholder(target, index)}::json`;
+  target.kind === "postgres" || target.kind === "duckdb"
+    ? `${placeholder(target, index)}::json`
+    : placeholder(target, index);
 
 const create = async (database: Database, target: SourceTarget, total: number) => {
   const sqlite = target.kind === "sqlite";
   const insertCustomer = `INSERT INTO ${qualify(target, "customers")} VALUES (${[1, 2, 3, 4].map((index) => placeholder(target, index)).join(", ")})`;
 
   if (target.kind === "postgres") {
-    await database.run(`CREATE SCHEMA IF NOT EXISTS ${quoted(target.schema)}`);
+    await database.run(`CREATE SCHEMA IF NOT EXISTS ${quoted(target, target.schema)}`);
+  }
+
+  if (target.kind === "mysql") {
+    await database.run(`CREATE DATABASE IF NOT EXISTS ${quoted(target, target.database)}`);
   }
 
   await database.run(
     `CREATE TABLE ${qualify(target, "customers")} (id integer PRIMARY KEY, name text NOT NULL, address_city text NOT NULL, address_zip text NOT NULL)`,
   );
   await database.run(
-    `CREATE TABLE ${qualify(target, "orders")} (id integer PRIMARY KEY, customer_id integer NOT NULL, status text NOT NULL, total_cents integer NOT NULL, items ${sqlite ? "text" : "json"} NOT NULL, updated_at ${sqlite ? "text" : "timestamptz"} NOT NULL)`,
+    `CREATE TABLE ${qualify(target, "orders")} (id integer PRIMARY KEY, customer_id integer NOT NULL, status text NOT NULL, total_cents integer NOT NULL, items ${sqlite ? "text" : "json"} NOT NULL, updated_at ${sqlite ? "text" : target.kind === "mysql" ? "timestamp(6)" : "timestamptz"} NOT NULL)`,
   );
 
   for (const customer of customers) {
@@ -225,7 +269,7 @@ export const seedSource = async (
 const tableNamesSql = (target: SourceTarget) =>
   target.kind === "sqlite"
     ? "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    : `SELECT table_name FROM information_schema.tables WHERE table_schema = '${target.kind === "postgres" ? target.schema.replaceAll("'", "''") : "main"}' ORDER BY table_name`;
+    : `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = '${target.kind === "postgres" ? target.schema.replaceAll("'", "''") : target.kind === "mysql" ? target.database.replaceAll("'", "''") : "main"}' ORDER BY table_name`;
 
 export const sourceRowCounts = async (target: SourceTarget) => {
   const database = await open(target);

@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
 
-ALL_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet postgres clickhouse redis s3"
+ALL_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet postgres mysql clickhouse redis s3"
 NO_DOCKER_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet"
 
 usage() {
-  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|redis|s3]... [--no-docker] [--runtime node|bun|deno]" >&2
+  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|mysql|clickhouse|redis|s3]... [--no-docker] [--runtime node|bun|deno]" >&2
   exit 2
 }
 
@@ -21,7 +21,7 @@ while [ $# -gt 0 ]; do
     --destination)
       [ $# -ge 2 ] || usage
       case "$2" in
-        sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|redis|s3)
+        sqlite|duckdb|filesystem|filesystem-parquet|postgres|mysql|clickhouse|redis|s3)
           destinations="$destinations $2"
           ;;
         *)
@@ -67,7 +67,7 @@ if [ -z "$destinations" ]; then
 elif [ "$no_docker" -eq 1 ]; then
   for dest in $destinations; do
     case "$dest" in
-      postgres|clickhouse|redis|s3)
+      postgres|mysql|clickhouse|redis|s3)
         echo "verify-all: --no-docker cannot be combined with --destination $dest" >&2
         exit 2
         ;;
@@ -82,14 +82,17 @@ evidence_root="$root/.verify-evidence/verify-all-$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence_root"
 
 export DATATAP_VERIFY_PG="datatap-verify-pg-$$"
+export DATATAP_VERIFY_MYSQL="datatap-verify-mysql-$$"
 export DATATAP_VERIFY_FLOCI="datatap-verify-floci-$$"
 export DATATAP_VERIFY_CH="datatap-verify-ch-$$"
 export DATATAP_VERIFY_REDIS="datatap-verify-redis-$$"
 started_pg=0
+started_mysql=0
 started_ch=0
 started_redis=0
 started_floci=0
 postgres_url="${DATATAP_VERIFY_PG_URL:-}"
+mysql_url="${DATATAP_VERIFY_MYSQL_URL:-}"
 clickhouse_url="${DATATAP_VERIFY_CH_URL:-}"
 redis_url="${DATATAP_VERIFY_REDIS_URL:-}"
 s3_endpoint="${DATATAP_VERIFY_S3_ENDPOINT:-}"
@@ -97,6 +100,9 @@ s3_endpoint="${DATATAP_VERIFY_S3_ENDPOINT:-}"
 cleanup() {
   if [ "$started_pg" -eq 1 ]; then
     "$scripts_dir/postgres.sh" down >/dev/null 2>&1 || true
+  fi
+  if [ "$started_mysql" -eq 1 ]; then
+    "$scripts_dir/mysql.sh" down >/dev/null 2>&1 || true
   fi
   if [ "$started_ch" -eq 1 ]; then
     "$scripts_dir/clickhouse.sh" down >/dev/null 2>&1 || true
@@ -115,11 +121,11 @@ passed=""
 failed=""
 
 journeys() {
-  if [ -n "$postgres_url" ]; then
-    "$scripts_dir/journeys.sh" --runtime "$runtime" --source-postgres "$postgres_url" "$@"
-  else
-    "$scripts_dir/journeys.sh" --runtime "$runtime" "$@"
-  fi
+  sources=""
+  [ -z "$postgres_url" ] || sources="$sources --source-postgres $postgres_url"
+  [ -z "$mysql_url" ] || sources="$sources --source-mysql $mysql_url"
+  # shellcheck disable=SC2086
+  "$scripts_dir/journeys.sh" --runtime "$runtime" $sources "$@"
 }
 
 run_destination() {
@@ -142,6 +148,9 @@ run_destination() {
       ;;
     postgres)
       journeys --postgres "$postgres_url" --evidence "$dest_evidence"
+      ;;
+    mysql)
+      journeys --mysql "$mysql_url" --evidence "$dest_evidence"
       ;;
     clickhouse)
       if [ -z "$clickhouse_url" ]; then
@@ -172,6 +181,15 @@ case " $destinations " in
     if [ -z "$postgres_url" ]; then
       started_pg=1
       postgres_url="$("$scripts_dir/postgres.sh" up)"
+    fi
+    ;;
+esac
+
+case " $destinations " in
+  *" mysql "*)
+    if [ -z "$mysql_url" ]; then
+      started_mysql=1
+      mysql_url="$("$scripts_dir/mysql.sh" up)"
     fi
     ;;
 esac

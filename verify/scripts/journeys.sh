@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --clickhouse URL | --redis URL | --filesystem DIR | --s3 ENDPOINT [--source-postgres URL] [--format jsonl|parquet] [--runtime node|bun|deno] [--evidence DIR] [--journey NAME]..." >&2
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --mysql URL | --duckdb FILE | --clickhouse URL | --redis URL | --filesystem DIR | --s3 ENDPOINT [--source-postgres URL] [--source-mysql URL] [--format jsonl|parquet] [--runtime node|bun|deno] [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
   echo "filesystem and s3 runs these and skips the rest with a reason: $FILE_JOURNEYS" >&2
   echo "duckdb runs these and skips the rest with a reason: $DUCKDB_JOURNEYS" >&2
@@ -11,12 +11,12 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final crash-open-stage"
-FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
-DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
-CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final crash-open-stage"
+ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
+FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
+DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
+CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
 CLICKHOUSE_ONLY_JOURNEYS="pending-apply pending-final crash-open-stage"
-REDIS_JOURNEYS="crash-open-stage windows crash resume deadline incremental failure schema overlap-subset overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
+REDIS_JOURNEYS="crash-open-stage windows crash resume deadline incremental failure schema overlap-subset overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
 SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
@@ -69,6 +69,7 @@ harness="$root/verify/pipeline.ts"
 runtime_name="node"
 sqlite_base=""
 postgres_url=""
+mysql_url=""
 duckdb_base=""
 clickhouse_url=""
 ch_database=""
@@ -76,6 +77,7 @@ redis_url=""
 filesystem_base=""
 s3_endpoint=""
 source_postgres_url=""
+source_mysql_url=""
 source_target=""
 format="jsonl"
 evidence="$root/.verify-evidence/journeys-$(date +%Y%m%d-%H%M%S)"
@@ -86,12 +88,14 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --sqlite) sqlite_base="$2" ;;
     --postgres) postgres_url="$2" ;;
+    --mysql) mysql_url="$2" ;;
     --duckdb) duckdb_base="$2" ;;
     --clickhouse) clickhouse_url="$2" ;;
     --redis) redis_url="$2" ;;
     --filesystem) filesystem_base="$2" ;;
     --s3) s3_endpoint="$2" ;;
     --source-postgres) source_postgres_url="$2" ;;
+    --source-mysql) source_mysql_url="$2" ;;
     --format) format="$2" ;;
     --runtime) runtime_name="$2" ;;
     --evidence) evidence="$2" ;;
@@ -117,11 +121,12 @@ case "$runtime_name" in
     ;;
 esac
 targets=0
-for value in "$sqlite_base" "$postgres_url" "$duckdb_base" "$clickhouse_url" "$redis_url" "$filesystem_base" "$s3_endpoint"; do
+for value in "$sqlite_base" "$postgres_url" "$mysql_url" "$duckdb_base" "$clickhouse_url" "$redis_url" "$filesystem_base" "$s3_endpoint"; do
   [ -z "$value" ] || targets=$((targets + 1))
 done
 [ "$targets" -eq 1 ] || usage
 source_postgres_url="${source_postgres_url:-${postgres_url:-${DATATAP_VERIFY_PG_URL:-}}}"
+source_mysql_url="${source_mysql_url:-${mysql_url:-${DATATAP_VERIFY_MYSQL_URL:-}}}"
 files=""
 [ -z "$filesystem_base$s3_endpoint" ] || files=1
 format_args=""
@@ -169,6 +174,19 @@ cleanup() {
 trap cleanup EXIT
 trap 'cleanup; exit 143' INT TERM
 
+lock_waits_visible() {
+  [ -n "$postgres_url" ] || [ -n "$mysql_url" ]
+}
+
+wait_blocked() {
+  if [ -n "$mysql_url" ]; then
+    # shellcheck disable=SC2086
+    node "$harness" wait-blocked $target >"$1" 2>&1 || true
+  else
+    node "$harness" wait-blocked --postgres "$postgres_url" >"$1" 2>&1 || true
+  fi
+}
+
 wait_for() {
   tries=0
   until grep -q "$2" "$1" 2>/dev/null; do
@@ -206,6 +224,8 @@ use_database() {
     ch_database="${schema_prefix}_$(echo "$1" | tr - _)"
     node "$harness" create-database --clickhouse "$clickhouse_url" --database "$ch_database" >/dev/null
     target="--clickhouse $clickhouse_url --database $ch_database"
+  elif [ -n "$mysql_url" ]; then
+    target="--mysql $mysql_url --database ${schema_prefix}_$(echo "$1" | tr - _)"
   elif [ -n "$redis_url" ]; then
     key_prefix="${schema_prefix}_$(echo "$1" | tr - _)"
     target="--redis $redis_url --key-prefix $key_prefix"
@@ -410,8 +430,8 @@ journey_overlap_locked() {
   serve overlap-locked-race.server-a
   run_later overlap-locked-race.run-a "$api"
   waiting_pid=$run_pid
-  if [ -n "$postgres_url" ]; then
-    node "$harness" wait-blocked --postgres "$postgres_url" >"$evidence/overlap-locked-race.blocked.log" 2>&1 || true
+  if lock_waits_visible; then
+    wait_blocked "$evidence/overlap-locked-race.blocked.log"
   else
     wait_for "$evidence/overlap-locked-race.server-a.log" '^served /customers' "$waiting_pid" || true
   fi
@@ -504,10 +524,10 @@ journey_cancel_lock() {
   holder_pid=$run_pid
   wait_for "$evidence/cancel-lock-race.server-b.log" '^hanging /orders' "$holder_pid" || true
   serve cancel-lock-race.server-a
-  if [ -n "$postgres_url" ]; then
+  if lock_waits_visible; then
     run_later cancel-lock-race.run-a "$api"
     waiting_pid=$run_pid
-    node "$harness" wait-blocked --postgres "$postgres_url" >"$evidence/cancel-lock-race.blocked.log" 2>&1 || true
+    wait_blocked "$evidence/cancel-lock-race.blocked.log"
   else
     run_later cancel-lock-race.run-a "$api" --busy-timeout-ms 60000
     waiting_pid=$run_pid
@@ -544,9 +564,9 @@ journey_cancel_commit() {
   pids="$pids $holder_pid"
   wait_for "$holder_log" '^holding commits' "$holder_pid" || true
   serve cancel-commit-race.server
-  if [ -n "$postgres_url" ]; then
+  if lock_waits_visible; then
     run_later cancel-commit-race.run "$api"
-    node "$harness" wait-blocked --postgres "$postgres_url" >"$evidence/cancel-commit-race.blocked.log" 2>&1 || true
+    wait_blocked "$evidence/cancel-commit-race.blocked.log"
     kill -TERM "$run_pid" 2>/dev/null || true
     wait_for "$evidence/cancel-commit-race.run.log" '^cancel-requested' "$run_pid" || true
   else
@@ -621,6 +641,22 @@ journey_destination_failure() {
     stop "$server_b"
     check destination-failure/race
     plain_step destination-failure settle
+  elif [ -n "$mysql_url" ]; then
+    bad_password_url="$(echo "$mysql_url" | sed 's#^\(mysql://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
+    refused_url="$(echo "$mysql_url" | sed 's#@\([^:/]*\):[0-9]*/#@\1:1/#')"
+    my_database="${schema_prefix}_destination_failure"
+    failing_destination_run auth "--mysql $bad_password_url --database $my_database"
+    failing_destination_run refused "--mysql $refused_url --database $my_database"
+    serve destination-failure-dropped.server --hang-on-page 4
+    run_later destination-failure-dropped.run "$api" --no-checkpoints
+    wait_for "$evidence/destination-failure-dropped.server.log" '^hanging /orders' "$run_pid" || true
+    # shellcheck disable=SC2086
+    node "$harness" drop-idle $target >"$evidence/destination-failure-dropped.drop.log" 2>&1 || true
+    release "$api"
+    finish "$run_pid" destination-failure-dropped.run
+    stop "$server_pid"
+    check destination-failure/dropped
+    plain_step destination-failure recover
   else
     bad_password_url="$(echo "$postgres_url" | sed 's#^\(postgres\(ql\)\{0,1\}://[^:/@]*\):[^@]*@#\1:not-the-password@#')"
     refused_url="$(echo "$postgres_url" | sed 's#@\([^:/]*\):[0-9]*/#@\1:1/#')"
@@ -701,6 +737,7 @@ sql_source_journey() {
     sqlite) source_target="--source-sqlite $evidence/$journey.source.db" ;;
     duckdb) source_target="--source-duckdb $evidence/$journey.source.duckdb" ;;
     postgres) source_target="--source-postgres $source_postgres_url --source-schema ${schema_prefix}_$(echo "$journey" | tr - _)_src" ;;
+    mysql) source_target="--source-mysql $source_mysql_url --source-schema ${schema_prefix}_$(echo "$journey" | tr - _)_src" ;;
   esac
   seed_source
   run_source "$journey-load.run"
@@ -727,6 +764,10 @@ journey_sql_source_duckdb() {
 
 journey_sql_source_postgres() {
   sql_source_journey postgres
+}
+
+journey_sql_source_mysql() {
+  sql_source_journey mysql
 }
 
 run_through_move_holder() {
@@ -821,6 +862,10 @@ for journey in $journeys; do
     echo "== $journey (skipped: it reads a Postgres source; pass --source-postgres URL, or run against --postgres)"
     continue
   fi
+  if [ "$journey" = sql-source-mysql ] && [ -z "$source_mysql_url" ]; then
+    echo "== $journey (skipped: it reads a MySQL source; pass --source-mysql URL, or run against --mysql)"
+    continue
+  fi
   if [ -z "$clickhouse_url" ]; then
     case " $CLICKHOUSE_ONLY_JOURNEYS " in
       *" $journey "*)
@@ -873,7 +918,7 @@ for journey in $journeys; do
       continue
       ;;
   esac
-  if [ -n "$postgres_url" ]; then
+  if lock_waits_visible; then
     case " $PG_SERIAL_JOURNEYS " in
       *" $journey "*)
         serial_journeys="$serial_journeys $journey"

@@ -9,7 +9,7 @@ const GROWN = 2;
 const BATCH_ROWS = 50;
 const MAXIMUM_RESUME_RUNS = 80;
 
-const KINDS = ["sqlite", "duckdb", "postgres"] as const;
+const KINDS = ["sqlite", "duckdb", "postgres", "mysql"] as const;
 
 const LOADED_CURSOR: CursorState = {
   field: "updated_at",
