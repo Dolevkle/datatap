@@ -17,9 +17,9 @@ datatap creates tables or data files from the records: nested objects become `pa
 
 Preconditions:
 
-- An empty SQLite or DuckDB path, a Postgres URL from `postgres.sh up`, a MySQL URL from `mysql.sh up`, a ClickHouse URL from `clickhouse.sh up`, an empty directory for `--filesystem` (with `--format jsonl` or `--format parquet`), or an S3 endpoint from `floci.sh up` (or `--s3 aws`).
+- An empty SQLite or DuckDB path, a Postgres URL from `postgres.sh up`, a MySQL URL from `mysql.sh up`, a ClickHouse URL from `clickhouse.sh up`, a Redis URL from `redis.sh up`, an empty directory for `--filesystem` (with `--format jsonl` or `--format parquet`), or an S3 endpoint from `floci.sh up` (or `--s3 aws`).
 
-- **Whole journey.** Run `verify/scripts/journeys.sh --journey schema --sqlite <file>`, `--duckdb <file>`, `--postgres <url>`, `--mysql <url>`, `--clickhouse <url>`, `--filesystem <dir> [--format jsonl|parquet]` or `--s3 <endpoint> [--format jsonl|parquet]`.
+- **Whole journey.** Run `verify/scripts/journeys.sh --journey schema --sqlite <file>`, `--duckdb <file>`, `--postgres <url>`, `--mysql <url>`, `--clickhouse <url>`, `--redis <url>`, `--filesystem <dir> [--format jsonl|parquet]` or `--s3 <endpoint> [--format jsonl|parquet]`.
 - **`schema/first` checks.** Everything `incremental/seed` checks, plus the columns in the `result` line's `create-table` changes and in the stored schema: `customers` is `_datatap_load_id:text`, `id:bigint:pk`, `name:text`, `address__city:text`, `address__zip:text` with write mode `replace`; `orders` is `_datatap_load_id:text`, `id:bigint:pk`, `customer_id:bigint`, `status:text`, `total_cents:bigint`, `items:json`, `updated_at:timestamp` with write mode `merge` on every destination (plus `no-stray-files` on files destinations).
 - **`schema/replace` checks.** A second run: `customers` has 5 rows whose only load id is this run's (replace emptied it, and deleted the old file on files destinations so `no-stray-files` stays `[]`), `orders:loaded:0`, and `orders-load-ids` is still the first run's.
 - **`schema/full-refresh` checks.** `run --full-refresh`: ten `/orders` requests starting at `since=2026-01-01T00:00:00.000Z`, `orders:loaded:250`, both tables hold only this run's load id, and on files destinations old `customers` and `orders` files are removed (`no-stray-files` is `[]`).
