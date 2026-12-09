@@ -186,6 +186,54 @@ describe.each(MOVE_FAULTS)("a commit whose move into the table $name", (moveFaul
   );
 });
 
+describe("a commit whose stage drop fails after its move", () => {
+  const database = useDatabase();
+
+  it.effect.prop(
+    "still reports the commit, and the next run drops the stage it left",
+    [Fault],
+    ([{ write, seed, first }]) =>
+      Effect.promise(async () => {
+        const { client, destination } = database();
+        const table = tableOf(freshName("drop"), write);
+        const dropFails = when(
+          new RegExp(`^DROP TABLE IF EXISTS ._datatap_stage__${table.name}__v`),
+          () => Promise.reject(new Error("drop failed")),
+        );
+        let moved = false;
+
+        await commitRound(destination(), table, false, seed, "seed");
+
+        const connection = await clickhouse({
+          client: intercepting(client, (query, run) => {
+            moved ||= moves.test(query);
+
+            return moved ? dropFails(query, run) : run();
+          }),
+        }).connect();
+        const staged = await stageWrites(connection, table, true, first, "first");
+        const outcome = await settled(staged.transaction.commit(signal));
+        const after = folded(write, folded(write, [], seed), first);
+
+        expect(outcome).toBe("committed");
+        expect(await connection.readState(table.name, signal)).toBe("first");
+        expect(await readItems(client, table)).toStrictEqual(sorted(after));
+
+        const next = await destination().connect();
+        const settler = await next.begin();
+
+        await settler.claim(table.name, signal);
+        await settler.rollback();
+        await next.close();
+        await connection.close();
+
+        expect(await readItems(client, table)).toStrictEqual(sorted(after));
+        expect(await stagesOf(client, table.name)).toStrictEqual([]);
+      }),
+    { arbitrary: { runs: 6 } },
+  );
+});
+
 const Ambiguity = Schema.Struct({
   write: WriteMode,
   seed: Batches,
