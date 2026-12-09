@@ -21,6 +21,8 @@ const withoutCheckpoints = (source: Resource): Resource => ({
   },
 });
 
+const closers: Array<() => Promise<void>> = [];
+
 const destination = async (): Promise<Destination> => {
   if (options.filesystem !== undefined || options.s3 !== undefined) {
     const { filesystemDestination, filesystemTarget } = await import("./filesystem.ts");
@@ -64,8 +66,21 @@ const destination = async (): Promise<Destination> => {
     }
   }
 
+  if (options.redis !== undefined) {
+    const { redisDestination, redisTarget } = await import("./redis/target.ts");
+    const target = redisTarget(options);
+
+    if (target !== undefined) {
+      const opened = redisDestination(target);
+
+      closers.push(opened.close);
+
+      return opened.destination;
+    }
+  }
+
   console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --redis <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
   );
   return process.exit(2);
 };
@@ -262,6 +277,7 @@ const run = async () => {
 
     console.log(`wall-clock-ms ${Date.now() - startedAt}`);
     process.exitCode = failed ? 1 : 0;
+    await Promise.all(closers.map((close) => close()));
     return;
   }
 
@@ -282,6 +298,7 @@ const run = async () => {
   const [mainFailed] = await Promise.all([mainAttempt(), holder]);
 
   process.exitCode = mainFailed ? 1 : 0;
+  await Promise.all(closers.map((close) => close()));
 };
 
 const snapshot = async () => {
@@ -327,8 +344,20 @@ const snapshot = async () => {
     }
   }
 
+  if (options.redis !== undefined) {
+    const [{ redisTarget }, { snapshotRedis }] = await Promise.all([
+      import("./redis/target.ts"),
+      import("./redis/snapshot.ts"),
+    ]);
+    const target = redisTarget(options);
+
+    if (target !== undefined) {
+      return { destination: "redis" as const, snapshot: await snapshotRedis(target) };
+    }
+  }
+
   console.error(
-    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
+    "Pass --sqlite <file>, --postgres <url>, --duckdb <file>, --clickhouse <url>, --redis <url>, --filesystem <dir> or --s3 <endpoint> --bucket <name>",
   );
   return process.exit(2);
 };
@@ -342,7 +371,7 @@ const check = async (step: string | undefined) => {
 
   if (step === undefined || evidence === undefined) {
     console.error(
-      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE | --clickhouse URL [--database NAME] | --filesystem DIR | --s3 URL --bucket NAME)",
+      "Usage: check <journey>/<step> --evidence DIR (--sqlite FILE | --postgres URL | --duckdb FILE | --clickhouse URL [--database NAME] | --redis URL [--key-prefix NAME] | --filesystem DIR | --s3 URL --bucket NAME)",
     );
     process.exit(2);
   }

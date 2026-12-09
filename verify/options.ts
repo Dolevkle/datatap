@@ -42,6 +42,8 @@ export const { positionals, values: options } = parseArgs({
     "source-duckdb": { type: "string" },
     clickhouse: { type: "string" },
     database: { type: "string", default: "verify" },
+    redis: { type: "string" },
+    "key-prefix": { type: "string", default: "verify" },
     table: { type: "string", default: "orders" },
     skip: { type: "string", default: "0" },
     filesystem: { type: "string" },

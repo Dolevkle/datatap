@@ -1,4 +1,5 @@
 import { datatap, memory, RunError } from "datatap";
+import { entry, redis } from "datatap/redis";
 import { rest } from "datatap/rest";
 
 export const smoke = async (api: string) => {
@@ -29,6 +30,14 @@ export const smoke = async (api: string) => {
         .tables()
         .find((table) => table.name === "customers")
         ?.columns.map((column) => column.name),
+    ],
+    [
+      "redis-key",
+      "shop:customer:42",
+      redis({ client: { sendCommand: async () => null }, keyPrefix: "shop" }).keyOf(
+        entry({ key: (row) => ["customer", row["id"]] }),
+        { id: 42 },
+      ),
     ],
     [
       "aborted-run",

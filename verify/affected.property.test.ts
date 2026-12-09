@@ -16,6 +16,7 @@ const ALL_PACKAGES = [
   "duckdb",
   "filesystem",
   "postgres",
+  "redis",
   "rest",
   "sql",
   "sqlite",
@@ -58,6 +59,7 @@ const allPlannedVerifyTargets = (plan: ReturnType<typeof planSelection>) =>
     ...(plan.verifyPostgres ? ["postgres"] : []),
     ...(plan.verifyS3 ? ["s3"] : []),
     ...(plan.verifyClickhouse ? ["clickhouse"] : []),
+    ...(plan.verifyRedis ? ["redis"] : []),
   ]);
 
 describe("affected selection planner", () => {
@@ -74,8 +76,9 @@ describe("affected selection planner", () => {
       expect(plan.verifyPostgres).toBe(true);
       expect(plan.verifyS3).toBe(true);
       expect(plan.verifyClickhouse).toBe(true);
+      expect(plan.verifyRedis).toBe(true);
       expect(plan.verifyTargets).toHaveLength(4);
-      expect(allPlannedPackages(plan).size).toBe(9);
+      expect(allPlannedPackages(plan).size).toBe(10);
     },
   );
 
@@ -110,7 +113,7 @@ describe("affected selection planner", () => {
         !packages.includes("sql") ||
           (["sqlite", "postgres", "duckdb"] as const).every((dep) => baseSet.has(dep)),
       ).toBe(true);
-      expect(!packages.includes("core") || (baseSet.size === 9 && baseVerify.size === 7)).toBe(
+      expect(!packages.includes("core") || (baseSet.size === 10 && baseVerify.size === 8)).toBe(
         true,
       );
       expect([...baseSet].every((pkg) => grownSet.has(pkg))).toBe(true);
@@ -119,7 +122,7 @@ describe("affected selection planner", () => {
     },
   );
 
-  it.prop("runs all 7 verify destinations when packages/datatap changes", [FileLeaf], ([leaf]) => {
+  it.prop("runs all 8 verify destinations when packages/datatap changes", [FileLeaf], ([leaf]) => {
     const plan = planSelection({
       event: "pull_request",
       changedFiles: [`packages/datatap/${leaf}`],
@@ -136,6 +139,7 @@ describe("affected selection planner", () => {
         "postgres",
         "s3",
         "clickhouse",
+        "redis",
       ]),
     );
   });
@@ -178,8 +182,8 @@ describe("affected selection planner", () => {
       });
 
       expect(plan.full).toBe(true);
-      expect(allPlannedPackages(plan).size).toBe(9);
-      expect(allPlannedVerifyTargets(plan).size).toBe(7);
+      expect(allPlannedPackages(plan).size).toBe(10);
+      expect(allPlannedVerifyTargets(plan).size).toBe(8);
       expect(plan.formal).toBe(true);
       expect(plan.build).toBe(true);
     },

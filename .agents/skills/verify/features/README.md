@@ -9,6 +9,7 @@ This directory is the maintained source for proving datatap's user-facing behavi
 - DuckDB: the same, a path that does not exist yet. `journeys.sh --duckdb <base>.duckdb` gives each journey its own `<base>-<journey>.duckdb`. It skips `overlap-subset`, `overlap-concurrent` and `cancel-commit` and prints why: DuckDB lets one process write a file, and its `COMMIT` never waits. Its same-process overlap runs through `run --hold-api` in `overlap-locked` and `cancel-lock`.
 - Postgres: `verify/scripts/postgres.sh up` printed a URL, and each run uses a fresh `--schema`. The `sql-source-postgres` journey also reads its source tables from a Postgres server (`--source-postgres URL`, else the `--postgres` URL), in a schema of its own.
 - ClickHouse: `verify/scripts/clickhouse.sh up` printed a URL (Docker running). `journeys.sh --clickhouse <url>` makes one database per journey, runs every journey except `cancel-lock` (no lock to wait on), and adds `pending-apply`, `pending-final` and `crash-open-stage`.
+- Redis: `verify/scripts/redis.sh up` printed a URL (Docker running). `journeys.sh --redis <url>` gives each journey its own key prefix on that server and skips `overlap-locked`, `cancel-lock` and `cancel-commit` with a reason: the destination takes no lock, and its commit is one script.
 - Filesystem: a directory path that does not exist yet, passed to `--filesystem <dir>` with `--format jsonl` (default) or `--format parquet`. `journeys.sh` gives each journey `<dir>/<journey>`, runs `crash`, `resume`, `deadline`, `incremental`, `failure`, `schema`, `overlap-concurrent`, `cancel`, `destination-failure`, `dependent`, `dependent-drop`, `dependent-concurrent` and `search`, and skips any other requested journey with a reason.
 - S3: `verify/scripts/floci.sh up` printed a local Floci endpoint URL for `--s3 <url>` (or `--s3 aws` with AWS credentials for real S3), with `--format jsonl` or `--format parquet`. `journeys.sh` creates a fresh bucket per journey and runs the same journey set as `--filesystem`.
 - The fixture API is started by this run (`serve`) and killed by this run, and the SQL source journeys make their source databases themselves (`seed-source`). Never point the harness at an API or database the user owns.
@@ -18,7 +19,7 @@ This directory is the maintained source for proving datatap's user-facing behavi
 - Start each recipe from an empty database unless its preconditions say otherwise.
 - Wait for server log lines (`listening`, `hanging`, `failing`) instead of sleeping. `GET /release` on the fixture server answers every hanging request.
 - Run the harness with `node`, not `vpx`, so the PID you `kill -9` is the process that runs datatap.
-- Run each recipe on SQLite, Postgres, DuckDB, ClickHouse and files (`--filesystem` in `jsonl` and `parquet`, plus `--s3`) for the journeys each destination runs, when the change touches a destination or the engine. A result on one destination does not prove the other.
+- Run each recipe on SQLite, Postgres, DuckDB, ClickHouse, Redis and files (`--filesystem` in `jsonl` and `parquet`, plus `--s3`) for the journeys each destination runs, when the change touches a destination or the engine. A result on one destination does not prove the other.
 
 ## Proof and skip reporting
 

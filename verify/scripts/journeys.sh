@@ -2,11 +2,12 @@
 set -eu
 
 usage() {
-  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --clickhouse URL | --filesystem DIR | --s3 ENDPOINT [--source-postgres URL] [--format jsonl|parquet] [--runtime node|bun|deno] [--evidence DIR] [--journey NAME]..." >&2
+  echo "usage: journeys.sh --sqlite FILE | --postgres URL | --duckdb FILE | --clickhouse URL | --redis URL | --filesystem DIR | --s3 ENDPOINT [--source-postgres URL] [--format jsonl|parquet] [--runtime node|bun|deno] [--evidence DIR] [--journey NAME]..." >&2
   echo "journeys: $ALL_JOURNEYS" >&2
   echo "filesystem and s3 runs these and skips the rest with a reason: $FILE_JOURNEYS" >&2
   echo "duckdb runs these and skips the rest with a reason: $DUCKDB_JOURNEYS" >&2
   echo "clickhouse runs these and skips the rest with a reason: $CLICKHOUSE_JOURNEYS" >&2
+  echo "redis runs these and skips the rest with a reason: $REDIS_JOURNEYS" >&2
   exit 2
 }
 
@@ -15,6 +16,7 @@ FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurre
 DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
 CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final crash-open-stage"
 CLICKHOUSE_ONLY_JOURNEYS="pending-apply pending-final crash-open-stage"
+REDIS_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
 SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
@@ -30,6 +32,19 @@ clickhouse_skip_reason() {
       ;;
     *)
       echo "not supported on the ClickHouse destination"
+      ;;
+  esac
+}
+redis_skip_reason() {
+  case "$1" in
+    overlap-locked | cancel-lock)
+      echo "the Redis destination takes no lock, so a second run has nothing to wait on"
+      ;;
+    cancel-commit)
+      echo "a Redis commit is one script that Redis runs to its end, so no commit can be held and cancelled"
+      ;;
+    *)
+      echo "not supported on the Redis destination"
       ;;
   esac
 }
@@ -57,6 +72,7 @@ postgres_url=""
 duckdb_base=""
 clickhouse_url=""
 ch_database=""
+redis_url=""
 filesystem_base=""
 s3_endpoint=""
 source_postgres_url=""
@@ -72,6 +88,7 @@ while [ $# -gt 0 ]; do
     --postgres) postgres_url="$2" ;;
     --duckdb) duckdb_base="$2" ;;
     --clickhouse) clickhouse_url="$2" ;;
+    --redis) redis_url="$2" ;;
     --filesystem) filesystem_base="$2" ;;
     --s3) s3_endpoint="$2" ;;
     --source-postgres) source_postgres_url="$2" ;;
@@ -100,7 +117,7 @@ case "$runtime_name" in
     ;;
 esac
 targets=0
-for value in "$sqlite_base" "$postgres_url" "$duckdb_base" "$clickhouse_url" "$filesystem_base" "$s3_endpoint"; do
+for value in "$sqlite_base" "$postgres_url" "$duckdb_base" "$clickhouse_url" "$redis_url" "$filesystem_base" "$s3_endpoint"; do
   [ -z "$value" ] || targets=$((targets + 1))
 done
 [ "$targets" -eq 1 ] || usage
@@ -114,6 +131,8 @@ if [ -z "$journeys" ]; then
     journeys="$FILE_JOURNEYS"
   elif [ -n "$clickhouse_url" ]; then
     journeys="$CLICKHOUSE_JOURNEYS"
+  elif [ -n "$redis_url" ]; then
+    journeys="$REDIS_JOURNEYS"
   else
     journeys="$ALL_JOURNEYS"
   fi
@@ -187,6 +206,9 @@ use_database() {
     ch_database="${schema_prefix}_$(echo "$1" | tr - _)"
     node "$harness" create-database --clickhouse "$clickhouse_url" --database "$ch_database" >/dev/null
     target="--clickhouse $clickhouse_url --database $ch_database"
+  elif [ -n "$redis_url" ]; then
+    key_prefix="${schema_prefix}_$(echo "$1" | tr - _)"
+    target="--redis $redis_url --key-prefix $key_prefix"
   elif [ -n "$filesystem_base" ]; then
     directory="$filesystem_base/$1"
     if [ -e "$directory" ]; then
@@ -556,6 +578,9 @@ journey_destination_failure() {
     failing_destination_run auth "--clickhouse $bad_password_url --database $ch_database"
     failing_destination_run refused "--clickhouse $refused_url --database $ch_database"
     plain_step destination-failure recover
+  elif [ -n "$redis_url" ]; then
+    failing_destination_run refused "--redis redis://127.0.0.1:1 --key-prefix $key_prefix"
+    plain_step destination-failure recover
   elif [ -n "$filesystem_base" ]; then
     mkdir -p "$directory/_datatap"
     : >"$directory/_datatap/customers.json.lock"
@@ -809,6 +834,15 @@ for journey in $journeys; do
       *" $journey "*) ;;
       *)
         echo "== $journey (skipped: $(clickhouse_skip_reason "$journey"))"
+        continue
+        ;;
+    esac
+  fi
+  if [ -n "$redis_url" ]; then
+    case " $REDIS_JOURNEYS " in
+      *" $journey "*) ;;
+      *)
+        echo "== $journey (skipped: $(redis_skip_reason "$journey"))"
         continue
         ;;
     esac

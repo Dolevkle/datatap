@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
 
-ALL_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet postgres clickhouse s3"
+ALL_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet postgres clickhouse redis s3"
 NO_DOCKER_DESTINATIONS="sqlite duckdb filesystem filesystem-parquet"
 
 usage() {
-  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|s3]... [--no-docker] [--runtime node|bun|deno]" >&2
+  echo "usage: verify-all.sh [--destination sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|redis|s3]... [--no-docker] [--runtime node|bun|deno]" >&2
   exit 2
 }
 
@@ -21,7 +21,7 @@ while [ $# -gt 0 ]; do
     --destination)
       [ $# -ge 2 ] || usage
       case "$2" in
-        sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|s3)
+        sqlite|duckdb|filesystem|filesystem-parquet|postgres|clickhouse|redis|s3)
           destinations="$destinations $2"
           ;;
         *)
@@ -67,7 +67,7 @@ if [ -z "$destinations" ]; then
 elif [ "$no_docker" -eq 1 ]; then
   for dest in $destinations; do
     case "$dest" in
-      postgres|clickhouse|s3)
+      postgres|clickhouse|redis|s3)
         echo "verify-all: --no-docker cannot be combined with --destination $dest" >&2
         exit 2
         ;;
@@ -84,11 +84,14 @@ mkdir -p "$evidence_root"
 export DATATAP_VERIFY_PG="datatap-verify-pg-$$"
 export DATATAP_VERIFY_FLOCI="datatap-verify-floci-$$"
 export DATATAP_VERIFY_CH="datatap-verify-ch-$$"
+export DATATAP_VERIFY_REDIS="datatap-verify-redis-$$"
 started_pg=0
 started_ch=0
+started_redis=0
 started_floci=0
 postgres_url="${DATATAP_VERIFY_PG_URL:-}"
 clickhouse_url="${DATATAP_VERIFY_CH_URL:-}"
+redis_url="${DATATAP_VERIFY_REDIS_URL:-}"
 s3_endpoint="${DATATAP_VERIFY_S3_ENDPOINT:-}"
 
 cleanup() {
@@ -97,6 +100,9 @@ cleanup() {
   fi
   if [ "$started_ch" -eq 1 ]; then
     "$scripts_dir/clickhouse.sh" down >/dev/null 2>&1 || true
+  fi
+  if [ "$started_redis" -eq 1 ]; then
+    "$scripts_dir/redis.sh" down >/dev/null 2>&1 || true
   fi
   if [ "$started_floci" -eq 1 ]; then
     "$scripts_dir/floci.sh" down >/dev/null 2>&1 || true
@@ -143,6 +149,13 @@ run_destination() {
         clickhouse_url="$("$scripts_dir/clickhouse.sh" up)"
       fi
       journeys --clickhouse "$clickhouse_url" --evidence "$dest_evidence"
+      ;;
+    redis)
+      if [ -z "$redis_url" ]; then
+        started_redis=1
+        redis_url="$("$scripts_dir/redis.sh" up)"
+      fi
+      journeys --redis "$redis_url" --evidence "$dest_evidence"
       ;;
     s3)
       if [ -z "$s3_endpoint" ]; then

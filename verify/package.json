@@ -2,7 +2,7 @@
   "name": "@datatap/verify",
   "version": "0.0.0",
   "private": true,
-  "description": "Harness behind the verify agent skill: real datatap runs against a local fixture API and real SQLite, Postgres, DuckDB and ClickHouse databases, local directories and S3.",
+  "description": "Harness behind the verify agent skill: real datatap runs against a local fixture API and real SQLite, Postgres, DuckDB and ClickHouse databases, local directories, S3 and Redis.",
   "license": "MIT",
   "type": "module",
   "dependencies": {
@@ -11,7 +11,8 @@
     "@duckdb/node-api": "catalog:",
     "datatap": "workspace:*",
     "hyparquet": "catalog:",
-    "pg": "catalog:"
+    "pg": "catalog:",
+    "redis": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
