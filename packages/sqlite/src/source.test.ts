@@ -1,4 +1,4 @@
-import { datatap, memory, resource, RunError } from "@datatap/core";
+import { datatap, memory, RunError } from "@datatap/core";
 import type { Resource } from "@datatap/core";
 import { SqlReadError, sqlSource } from "@datatap/sql";
 import { Effect, Layer } from "effect";
@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { classifySqliteError } from "./failures.ts";
 import { sqliteReader } from "./reader.ts";
 import { sqliteSource } from "./source.ts";
-import { sqlite } from "./sqlite.ts";
 
 let directory: string;
 
@@ -263,24 +262,5 @@ describe("sqliteSource", () => {
   it("rejects a busyTimeoutMs that is not a non-negative integer at construction", () => {
     expect(() => sqliteSource({ database, busyTimeoutMs: -1 })).toThrow(TypeError);
     expect(() => sqliteSource({ database, busyTimeoutMs: 1.5 })).toThrow(TypeError);
-  });
-});
-
-describe("a table that datatap loaded", () => {
-  it("is read back without the load id of the run that wrote it", async () => {
-    const path = join(directory, "saved.db");
-    const cache = memory();
-
-    await datatap({ destination: sqlite({ path }) }).run(
-      resource("customers", { primaryKey: "id", load: () => [{ id: 1, name: "Ada" }] }),
-    );
-
-    const cached = await datatap({ destination: cache }).run(
-      sqliteSource({ path }).table("customers", { primaryKey: "id" }),
-    );
-
-    expect(cache.rows("customers")).toStrictEqual([
-      { _datatap_load_id: cached.loadId, id: 1, name: "Ada" },
-    ]);
   });
 });

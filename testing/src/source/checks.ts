@@ -46,6 +46,30 @@ export const checkFull = async (harness: SourceHarness, scenario: typeof FullSce
   };
 };
 
+const SAVED: ReadonlyArray<SourceColumn> = [
+  { name: "_datatap_load_id", type: "text" },
+  ...LABELLED,
+];
+
+export const checkSaved = async (harness: SourceHarness) => {
+  const destination = memory();
+
+  await harness.createTable("items", SAVED, ["id"]);
+  await harness.insertRows("items", [{ _datatap_load_id: "an-earlier-run", ...labelled(1) }]);
+
+  const run = await datatap({ destination }).run(
+    harness.source.table("items", { primaryKey: ["id"] }),
+  );
+
+  return {
+    actual: {
+      loadIds: destination.rows("items").map((row) => row["_datatap_load_id"]),
+      rows: byId(storedRows(destination, "items")),
+    },
+    expected: { loadIds: [run.loadId], rows: [labelled(1)] },
+  };
+};
+
 export const checkIncremental = async (
   harness: SourceHarness,
   scenario: typeof IncrementalScenario.Type,

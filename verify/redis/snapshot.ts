@@ -38,6 +38,17 @@ export const snapshotRedis = async ({ url, keyPrefix }: RedisTarget): Promise<Sn
     );
     const indexed = new Set(stored.flatMap(({ keys }) => keys));
     const existing = await client.keys(`${keyPrefix}:*`);
+    const stages = await Promise.all(
+      existing
+        .filter((key) => key.startsWith(`${internal}stage:`))
+        .map(async (key) => {
+          const transaction = key.slice(internal.length + "stage:".length);
+
+          return (await client.pTTL(key)) > 0
+            ? `stage:${transaction}`
+            : `immortal-stage:${transaction}`;
+        }),
+    );
     const orders = rows.get("orders") ?? [];
 
     return {
@@ -61,9 +72,7 @@ export const snapshotRedis = async ({ url, keyPrefix }: RedisTarget): Promise<Sn
       ).length,
       state: Object.keys(states).length === 0 ? "missing" : states,
       strays: [
-        ...existing
-          .filter((key) => key.startsWith(`${internal}stage:`))
-          .map((key) => `stage:${key.slice(internal.length + "stage:".length)}`),
+        ...stages,
         ...existing
           .filter((key) => !key.startsWith(internal) && !indexed.has(key))
           .map((key) => `unindexed:${key}`),

@@ -16,7 +16,7 @@ FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurre
 DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
 CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres pending-apply pending-final crash-open-stage"
 CLICKHOUSE_ONLY_JOURNEYS="pending-apply pending-final crash-open-stage"
-REDIS_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
+REDIS_JOURNEYS="crash-open-stage windows crash resume deadline incremental failure schema overlap-subset overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search sql-source-sqlite sql-source-duckdb sql-source-postgres"
 SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
 duckdb_skip_reason() {
@@ -824,8 +824,10 @@ for journey in $journeys; do
   if [ -z "$clickhouse_url" ]; then
     case " $CLICKHOUSE_ONLY_JOURNEYS " in
       *" $journey "*)
-        echo "== $journey (skipped: $(clickhouse_only_reason))"
-        continue
+        if [ -z "$redis_url" ] || [ "$journey" != crash-open-stage ]; then
+          echo "== $journey (skipped: $(clickhouse_only_reason))"
+          continue
+        fi
         ;;
     esac
   fi
