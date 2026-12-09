@@ -1,0 +1,48 @@
+{
+  "module": "RedisCommit",
+  "invariants": ["RowsAndStateTogether", "CompletePromote", "NoLostUpdate", "HonestOutcome"],
+  "configs": [
+    {
+      "name": "two writers, every pair of four workloads, a new table or one with a committed row",
+      "constants": {
+        "Writers": "{1, 2}",
+        "Choices": "{1, 2, 3, 4}",
+        "Existing": "{FALSE, TRUE}"
+      }
+    }
+  ],
+  "variants": {
+    "baseline": {
+      "description": "Faithful model of packages/redis/src/protocol.ts: claim in one read, staged batches, the stage TTL, the commit script (transaction check, version check, count check, promote, state), the lost reply and its one resend, rollback and SIGKILL.",
+      "expected": null
+    },
+    "promote-outside-script": {
+      "description": "insert and upsert write the final keys at once, and the commit script writes only the state.",
+      "expected": "RowsAndStateTogether"
+    },
+    "no-count-check": {
+      "description": "The commit script does not compare the number of staged fields with the number the run staged, so a stage that expired between two batches commits.",
+      "expected": "CompletePromote"
+    },
+    "replace-keeps-old": {
+      "description": "The commit script of a replace run does not remove the index members that the run did not stage.",
+      "expected": "CompletePromote"
+    },
+    "no-version-check": {
+      "description": "The commit script does not compare the stored version with the version the run claimed.",
+      "expected": "NoLostUpdate"
+    },
+    "claim-two-reads": {
+      "description": "claim reads the state and the version with two commands instead of one HMGET.",
+      "expected": "NoLostUpdate"
+    },
+    "resend-without-tx-check": {
+      "description": "The commit script does not return ok when the stored tx is this transaction, so the resend of a commit that landed is answered as a conflict.",
+      "expected": "HonestOutcome"
+    },
+    "resend-conflict-reported-as-conflict": {
+      "description": "commit reports StateConflict for a conflict answer to a resend, although the first send possibly landed before another run committed.",
+      "expected": "HonestOutcome"
+    }
+  }
+}
