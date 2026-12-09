@@ -7,6 +7,7 @@ import { selectRecords } from "./json.ts";
 import type { JsonObject } from "./json.ts";
 import { estimatedTotalOf, firstPage, nextPage } from "./pagination.ts";
 import type { Paginator } from "./pagination.ts";
+import type { PageReader } from "./page.ts";
 import type { ResourcePlan } from "./plan.ts";
 import { describeRequest, withParam } from "./request.ts";
 import type { PageRequest } from "./request.ts";
@@ -16,9 +17,15 @@ const LEADING_SLASHES = /^\/+/;
 export interface ResolvedEndpoint {
   readonly request: PageRequest;
   readonly headers: Headers;
-  readonly dataPath: string | undefined;
-  readonly paginator: Paginator;
+  readonly reader: PageReader;
 }
+
+export const restReader = (paginator: Paginator, dataPath: string | undefined): PageReader => ({
+  first: (request) => firstPage(paginator, request),
+  select: (body) => selectRecords(body, dataPath),
+  next: (page) => nextPage(paginator, page),
+  estimatedTotal: (page) => estimatedTotalOf(paginator, page),
+});
 
 const endpointHeaders = (plan: ResourcePlan) => {
   const headers = new Headers({ accept: "application/json", ...plan.headers });
@@ -58,8 +65,7 @@ export const resolveEndpoint = (
           )
         : request,
     headers: endpointHeaders(plan),
-    dataPath: plan.dataPath,
-    paginator: plan.paginator,
+    reader: restReader(plan.paginator, plan.dataPath),
   };
 };
 
@@ -88,7 +94,7 @@ export const streamPages = (
 
       visited.add(describeRequest(response.request));
 
-      const selection = selectRecords(response.body, endpoint.dataPath);
+      const selection = endpoint.reader.select(response.body);
 
       if (selection.kind === "invalid") {
         return yield* new ResponseError({
@@ -104,8 +110,8 @@ export const streamPages = (
         body: response.body,
         recordCount: selection.records.length,
       };
-      const next = nextPage(endpoint.paginator, page);
-      const estimatedTotal = estimatedTotalOf(endpoint.paginator, page);
+      const next = endpoint.reader.next(page);
+      const estimatedTotal = endpoint.reader.estimatedTotal(page);
 
       if (estimatedTotal !== undefined) {
         setEstimatedTotal?.(estimatedTotal);
@@ -140,5 +146,5 @@ export const streamPages = (
       return result;
     });
 
-    return Stream.paginate(resumeAt ?? firstPage(endpoint.paginator, endpoint.request), fetchPage);
+    return Stream.paginate(resumeAt ?? endpoint.reader.first(endpoint.request), fetchPage);
   });

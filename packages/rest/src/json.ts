@@ -1,5 +1,7 @@
 import { Predicate } from "effect";
 
+import type { Selection } from "./page.ts";
+
 export type JsonValue = null | number | boolean | string | ReadonlyArray<JsonValue> | JsonObject;
 
 export interface JsonObject {
@@ -7,10 +9,6 @@ export interface JsonObject {
 }
 
 export type RestRecord = object;
-
-type Selection =
-  | { readonly kind: "records"; readonly records: ReadonlyArray<JsonObject> }
-  | { readonly kind: "invalid"; readonly message: string };
 
 export const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>
   Predicate.isObject(value) && !Array.isArray(value);
