@@ -61,15 +61,15 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 
 | Action in `RestTokenCache.tla`                                        | Code                                              | What it models                                                                                                                                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Interrupted`                                                         | `token-cache.ts:68-71`, `:89`, `client.ts:224-270` | The fiber is interrupted where it can be: before the mask, while it waits on the `Deferred`, while it sends the request, or before `discardToken`. The cache is not touched.               |
+| `Interrupted`                                                         | `token-cache.ts:68-71`, `:89`, `client.ts:247-293` | The fiber is interrupted where it can be: before the mask, while it waits on the `Deferred`, while it sends the request, or before `discardToken`. The cache is not touched.               |
 | `UseCachedToken`, `WaitForFetch`, `ClaimFetch`                        | `token-cache.ts:38-48`, `:69-77`                  | One `Ref.modify(cache, stepOf(now, claim))` with the clock value read just before: a hit, a wait on the fetch in flight, or the claim of a new fetch.                                      |
 | `AttachSettle`                                                        | the code before `89614c4`                         | Only in `interruptible-claim-before-settle`: the gap between the claim and `onExit(settle)`.                                                                                               |
-| `FetchGrantSucceeds`, `FetchGrantFails`, `FetchGrantInterrupted`      | `token-cache.ts:79`, `client.ts:208-214`          | `restore(fetchGrant)`: the grant request, the only interruptible part inside the mask. Every way it ends goes on to `settle`.                                                              |
+| `FetchGrantSucceeds`, `FetchGrantFails`, `FetchGrantInterrupted`      | `token-cache.ts:79`, `client.ts:231-237`          | `restore(fetchGrant)`: the grant request, the only interruptible part inside the mask. Every way it ends goes on to `settle`.                                                              |
 | `SettleRef`                                                           | `token-cache.ts:50-62`                            | The first step of `settle`: the cache becomes `fresh` with the expiry counted from the time the fetch started, or `none`.                                                                  |
 | `SettleDeferred`                                                      | `token-cache.ts:62`, `:81`                        | The second step of `settle`: `Deferred.done` gives the exit to every fiber that waits on it. The fetcher goes on with the token, or ends as failed or interrupted.                         |
 | `AwaitReturns`                                                        | `token-cache.ts:89-93`                            | The waiter gets the shared exit: it uses the token, fails with the fetch's error, or loops back to `stepOf` when the exit has interrupts.                                                  |
-| `SendReturns`, `SendGets401`                                          | `client.ts:224-270`                               | The API request with the token. A first 401 goes to `discardToken`, anything else ends the request.                                                                                        |
-| `DiscardToken`                                                        | `token-cache.ts:97-98`, `client.ts:266-269`       | `Ref.update` clears the cache only when it is `fresh` with the token that was sent, then the request tries once more.                                                                      |
+| `SendReturns`, `SendGets401`                                          | `client.ts:247-293`                               | The API request with the token. A first 401 goes to `discardToken`, anything else ends the request.                                                                                        |
+| `DiscardToken`                                                        | `token-cache.ts:97-98`, `client.ts:289-292`       | `Ref.update` clears the cache only when it is `fresh` with the token that was sent, then the request tries once more.                                                                      |
 | `Tick`                                                                | `token-cache.ts:69`                               | The clock moves one step, so a token can expire before a read and while a fetch is in flight.                                                                                              |
 
 ## Bounds and assumptions
@@ -79,13 +79,13 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 - Reading the clock and `Ref.modify` see the same tick: no I/O separates `token-cache.ts:69` and `:73`.
 - Effect v4 does what its documentation says: `Ref.modify`, `Ref.update` and `Ref.set` are atomic, nothing interrupts inside `uninterruptibleMask` outside `restore` or inside `onExit`, and an interrupted waiter ends without changing the cache.
 - Each successful grant returns a token that no earlier grant returned. If a server issues the same string twice, a late 401 for it does name the cached token.
-- Not covered: four or more fibers, the skew arithmetic of `expiryOf` (`token-cache.property.test.ts`), the outer retry schedule, throttling, redirects, credential stripping across origins, decoding the token response, and secret redaction.
+- Not covered: four or more fibers, the skew arithmetic of `expiryOf` (`token-cache.property.test.ts`), the outer retry schedule, throttling, redirects, credential stripping across origins, decoding the token response, secret redaction, and the `failureOf` hook that fails a 200 response from its body.
 
 ## Workflow when changing covered code
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff e4ba350c99a749dd3343e114884f3b855a9860d2 -- \
+   git diff f4453e8e180a83fc96b6e7ea2b9cf95464efa72e -- \
      packages/rest/src/token-cache.ts \
      packages/rest/src/client.ts
    ```
@@ -98,7 +98,7 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 
 ## Coverage record
 
-- **Sync commit:** `e4ba350c99a749dd3343e114884f3b855a9860d2`
+- **Sync commit:** `f4453e8e180a83fc96b6e7ea2b9cf95464efa72e`
 - **Covered files and functions:**
   - `packages/rest/src/token-cache.ts`: `TokenState` (`:8-11`), `Step` (`:13-16`), `expiryOf` (`:26-34`), `stepOf` (`:38-48`), `settle` (`:50-62`), `accessToken` (`:64-95`), `discardToken` (`:97-98`).
-  - `packages/rest/src/client.ts`: `credentialsFor` (`:197-217`), `sendOnce` (`:224-257`), `send` (`:259-270`).
+  - `packages/rest/src/client.ts`: `credentialsFor` (`:220-240`), `sendOnce` (`:247-280`), `send` (`:282-293`).
