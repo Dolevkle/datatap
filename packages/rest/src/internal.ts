@@ -1,5 +1,5 @@
 export { jsonSnapshot, pagedClient, validatorFor } from "./facade/shared.ts";
-export { validateOptions } from "./facade/options.ts";
+export { requireNonEmpty, validateOptions } from "./facade/options.ts";
 export { isJsonObject, readPath } from "./json.ts";
 export type { RestRecord } from "./json.ts";
 export { loadPaged } from "./load.ts";
