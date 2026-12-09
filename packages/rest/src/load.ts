@@ -1,14 +1,12 @@
 import type { CursorValue, Position, ResourceContext } from "@datatap/core";
 import { Clock, Effect, Stream } from "effect";
-import type { Layer } from "effect";
 
-import type { RestClient } from "./client.ts";
 import { ResponseError } from "./errors.ts";
 import type { RestError } from "./errors.ts";
 import type { RestRecord } from "./json.ts";
-import { fillPath, includeParent } from "./parent.ts";
-import type { ParentLink, ResourcePlan } from "./plan.ts";
-import { resolveEndpoint, streamPages } from "./records.ts";
+import { includeParent } from "./parent.ts";
+import type { PagedPlan, PagedSource, ParentLink } from "./plan.ts";
+import { streamPages } from "./records.ts";
 import type { RecordPage, ResolvedEndpoint } from "./records.ts";
 import type { PageRequest } from "./request.ts";
 import { DONE, positionOfNext, positionOfWindows, requestAt, windowsAt } from "./resume.ts";
@@ -23,28 +21,25 @@ interface Fetched {
   readonly parent: { readonly record: RestRecord; readonly link: ParentLink } | undefined;
 }
 
-const pathFor = Effect.fnUntraced(function* (plan: ResourcePlan, parent: RestRecord, url: URL) {
-  const filled = fillPath(plan.path, parent);
+const endpointOf = Effect.fnUntraced(function* (
+  plan: PagedPlan,
+  lastValue: CursorValue | undefined,
+  parent: { readonly record: RestRecord; readonly url: URL } | undefined,
+) {
+  const endpoint = plan.endpointAt(lastValue, parent?.record);
 
-  if (filled.kind === "invalid") {
-    return yield* new ResponseError({
-      url: url.href,
-      message: `Resource "${plan.name}" cannot build its path "${plan.path}" from the parent record fetched from ${url.href}: ${filled.message}.`,
-      cause: parent,
-    });
+  if (!("kind" in endpoint)) {
+    return endpoint;
   }
 
-  return filled.path;
+  return yield* new ResponseError({
+    url: parent === undefined ? plan.baseUrl : parent.url.href,
+    message: `Resource "${plan.name}" cannot build ${endpoint.what}${
+      parent === undefined ? "" : ` from the parent record fetched from ${parent.url.href}`
+    }: ${endpoint.message}.`,
+    cause: parent?.record,
+  });
 });
-
-export interface PagedSource {
-  readonly name: string;
-  readonly baseUrl: string;
-  readonly validate: ResourcePlan["validate"];
-  readonly keep: ResourcePlan["keep"];
-  readonly credentialParam: string | undefined;
-  readonly client: Layer.Layer<RestClient>;
-}
 
 const keptRecords = (source: PagedSource) =>
   Effect.fnUntraced(function* ({ records, url, next }: RecordPage) {
@@ -92,17 +87,16 @@ const pagedPages = (
     : Stream.unwrap(Effect.map(requestAt(source, method, resumeFrom), own));
 };
 
-const methodOf = (plan: ResourcePlan) => (plan.postBody === undefined ? "GET" : "POST");
-
 const windowedPages = (
-  plan: ResourcePlan,
+  plan: PagedPlan,
   window: WindowPlan,
   resumeFrom: string | undefined,
   signal: AbortSignal,
 ): Stream.Stream<Fetched, RestError> =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const resourceMethod = methodOf(plan);
+      const endpoint = yield* endpointOf(plan, undefined, undefined);
+      const resourceMethod = endpoint.request.method;
       const resumed =
         resumeFrom === undefined
           ? {
@@ -112,7 +106,6 @@ const windowedPages = (
             }
           : yield* windowsAt(plan, resourceMethod, window, resumeFrom);
       const { end } = resumed;
-      const endpoint = resolveEndpoint(plan, plan.path, undefined);
       const nextPending = (
         iterator: ReturnType<typeof spansOf>,
       ):
@@ -197,7 +190,7 @@ const windowedPages = (
   );
 
 const fetchPages = (
-  plan: ResourcePlan,
+  plan: PagedPlan,
   lastValue: CursorValue | undefined,
   resumeFrom: string | undefined,
   signal: AbortSignal,
@@ -208,26 +201,24 @@ const fetchPages = (
       return windowedPages(plan, plan.window, resumeFrom, signal);
     }
 
-    return pagedPages(
-      plan,
-      resolveEndpoint(plan, plan.path, lastValue),
-      resumeFrom,
-      signal,
-      setEstimatedTotal,
+    return Stream.unwrap(
+      Effect.map(endpointOf(plan, lastValue, undefined), (endpoint) =>
+        pagedPages(plan, endpoint, resumeFrom, signal, setEstimatedTotal),
+      ),
     );
   }
 
   const link = plan.parent;
 
-  const childPages = ({ record, url }: { readonly record: RestRecord; readonly url: URL }) =>
+  const childPages = (parent: { readonly record: RestRecord; readonly url: URL }) =>
     Stream.unwrap(
-      Effect.map(pathFor(plan, record, url), (path) =>
-        ownPages(plan, resolveEndpoint(plan, path, lastValue), undefined, signal, undefined).pipe(
+      Effect.map(endpointOf(plan, lastValue, parent), (endpoint) =>
+        ownPages(plan, endpoint, undefined, signal, undefined).pipe(
           Stream.map(({ records, url }) => ({
             records,
             url,
             position: undefined,
-            parent: { record, link },
+            parent: { record: parent.record, link },
           })),
         ),
       ),
@@ -249,7 +240,7 @@ const fetchPages = (
       );
 };
 
-const shape = (plan: ResourcePlan) =>
+const shape = (plan: PagedPlan) =>
   Effect.fnUntraced(function* (page: Fetched) {
     const { records, url, parent } = page;
 
@@ -295,7 +286,7 @@ const itemsOf = ({ records, position }: Fetched) => {
   return items;
 };
 
-export const loadPages = (plan: ResourcePlan, context: ResourceContext) =>
+export const loadPages = (plan: PagedPlan, context: ResourceContext) =>
   fetchPages(
     plan,
     context.lastValue,
@@ -305,19 +296,4 @@ export const loadPages = (plan: ResourcePlan, context: ResourceContext) =>
   ).pipe(
     Stream.mapEffect(shape(plan)),
     Stream.flatMap((page) => Stream.fromIterable(itemsOf(page))),
-  );
-
-export const loadPaged = (
-  source: PagedSource,
-  endpoint: ResolvedEndpoint,
-  context: ResourceContext,
-) =>
-  Stream.toAsyncIterable(
-    pagedPages(
-      source,
-      endpoint,
-      context.resumeFrom,
-      context.signal,
-      context.setEstimatedTotal,
-    ).pipe(Stream.flatMap((page) => Stream.fromIterable(itemsOf(page)))),
   );

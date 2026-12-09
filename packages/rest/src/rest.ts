@@ -8,9 +8,11 @@ import type { JsonObject, RestRecord } from "./json.ts";
 import { loadPages } from "./load.ts";
 import type { Paginate, Paginator } from "./pagination.ts";
 import { requireInteger, requireNonEmpty, validateOptions } from "./facade/options.ts";
-import { placeholdersOf } from "./parent.ts";
+import { fillPath, placeholdersOf } from "./parent.ts";
 import { planOf, registerPlan } from "./plan.ts";
-import type { ParentLink, ResourcePlan } from "./plan.ts";
+import type { PagedPlan, ParentLink } from "./plan.ts";
+import { resolveEndpoint } from "./records.ts";
+import type { RestEndpoint } from "./records.ts";
 import type {
   ItemOf,
   RestOptions,
@@ -193,6 +195,16 @@ const windowOf = (name: string, options: AnyResourceOptions): WindowPlan | undef
   };
 };
 
+const endpointAtOf =
+  (spec: RestEndpoint, path: string): PagedPlan["endpointAt"] =>
+  (lastValue, parent) => {
+    const filled = fillPath(path, parent);
+
+    return filled.kind === "invalid"
+      ? { kind: "invalid", what: `its path "${path}"`, message: filled.message }
+      : resolveEndpoint(spec, filled.path, lastValue);
+  };
+
 const writesOf = ({ write, primaryKey }: AnyResourceOptions): Writes =>
   write === "merge" ? { write, primaryKey: primaryKey ?? [] } : { write, primaryKey };
 
@@ -214,16 +226,19 @@ export const rest = (options: RestOptions): RestSource => {
   function resource(name: string, resourceOptions: AnyResourceOptions = {}): Resource {
     const path = resourceOptions.path ?? name;
     const { cursor, schema } = resourceOptions;
-    const plan: ResourcePlan = {
-      name,
+    const spec: RestEndpoint = {
       baseUrl: options.baseUrl,
-      path,
       params: resourceOptions.params ?? {},
       headers: { ...options.headers, ...resourceOptions.headers },
       dataPath: resourceOptions.dataPath,
       postBody: postBodyOf(name, resourceOptions),
       paginator: toPaginator(resourceOptions.paginate ?? options.paginate ?? "auto"),
       cursor: cursor === undefined ? undefined : { param: cursor.param, toParam: cursor.toParam },
+    };
+    const plan: PagedPlan = {
+      name,
+      baseUrl: options.baseUrl,
+      endpointAt: endpointAtOf(spec, path),
       validate: schema === undefined ? undefined : validatorFor(name, schema),
       keep: resourceOptions.filter,
       parent: parentLinkOf(name, path, resourceOptions),

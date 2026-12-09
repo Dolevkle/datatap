@@ -1,16 +1,18 @@
 import { resource as coreResource } from "@datatap/core";
-import type { CursorValue, Resource, ResourceContext, Writes } from "@datatap/core";
+import type { CursorValue, Resource, Writes } from "@datatap/core";
 import type { JsonObject, JsonValue } from "@datatap/rest";
 import {
   jsonSnapshot,
-  loadPaged,
+  loadPages,
   pagedClient,
+  registerPlan,
   requireNonEmpty,
   validateOptions,
   validatorFor,
 } from "@datatap/rest/internal";
-import type { PagedSource, ResolvedEndpoint, RestRecord } from "@datatap/rest/internal";
+import type { PagedPlan, RestRecord } from "@datatap/rest/internal";
 import type { StandardSchemaV1 } from "@standard-schema/spec";
+import { Stream } from "effect";
 
 import { connectionReader } from "./connection.ts";
 import { graphqlFailureOf } from "./failure.ts";
@@ -88,17 +90,6 @@ export const graphql = (options: GraphqlOptions): GraphqlSource => {
     }
 
     const variables = variablesOf(name, resourceOptions.variables);
-    const source: PagedSource = {
-      name,
-      baseUrl: options.url,
-      validate: schema === undefined ? undefined : validatorFor(name, schema),
-      keep: resourceOptions.filter,
-      credentialParam:
-        options.auth?.type === "api-key" && options.auth.location === "query"
-          ? options.auth.name
-          : undefined,
-      client,
-    };
     const reader = connectionReader(dataPath);
     const variablesAt = (lastValue: CursorValue | undefined): JsonObject => {
       if (cursor === undefined || lastValue === undefined) {
@@ -111,25 +102,43 @@ export const graphql = (options: GraphqlOptions): GraphqlSource => {
           cursor.toVariable === undefined ? lastValue : cursor.toVariable(lastValue),
       };
     };
-    const endpointAt = ({ lastValue }: ResourceContext): ResolvedEndpoint => ({
-      request: {
-        method: "POST",
-        url: new URL(options.url),
-        body: { query, variables: variablesAt(lastValue) },
-      },
-      headers: new Headers({ accept: "application/json", ...options.headers }),
-      reader,
-      failureOf: graphqlFailureOf,
-    });
+    const plan: PagedPlan = {
+      name,
+      baseUrl: options.url,
+      validate: schema === undefined ? undefined : validatorFor(name, schema),
+      keep: resourceOptions.filter,
+      credentialParam:
+        options.auth?.type === "api-key" && options.auth.location === "query"
+          ? options.auth.name
+          : undefined,
+      client,
+      parent: undefined,
+      concurrency: 1,
+      window: undefined,
+      endpointAt: (lastValue) => ({
+        request: {
+          method: "POST",
+          url: new URL(options.url),
+          body: { query, variables: variablesAt(lastValue) },
+        },
+        headers: new Headers({ accept: "application/json", ...options.headers }),
+        reader,
+        failureOf: graphqlFailureOf,
+      }),
+    };
 
     const writes: Writes = resourceOptions;
 
-    return coreResource(name, {
+    const created = coreResource(name, {
       ...writes,
       table: resourceOptions.table,
       cursor: cursor === undefined ? undefined : { field: cursor.field, start: cursor.start },
-      load: (context) => loadPaged(source, endpointAt(context), context),
+      load: (context) => Stream.toAsyncIterable(loadPages(plan, context)),
     });
+
+    registerPlan(created, plan);
+
+    return created;
   }
 
   return { resource };

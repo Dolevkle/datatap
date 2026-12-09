@@ -2,7 +2,7 @@ import { Predicate } from "effect";
 
 import type { RestRecord } from "./json.ts";
 
-const readField = (record: RestRecord, path: string) =>
+export const readField = (record: RestRecord | undefined, path: string) =>
   path
     .split(".")
     .reduce<unknown>(
@@ -63,7 +63,7 @@ const segmentOf = (field: string, value: unknown) => {
 
 export const fillPath = (
   path: string,
-  record: RestRecord,
+  record: RestRecord | undefined,
 ):
   | { readonly kind: "path"; readonly path: string }
   | { readonly kind: "invalid"; readonly message: string } => {

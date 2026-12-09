@@ -1,15 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { http, HttpResponse } from "msw/http";
 
 import { pagedClient } from "./facade/shared.ts";
 import { isJsonObject } from "./json.ts";
 import type { JsonValue } from "./json.ts";
-import { loadPaged } from "./load.ts";
-import type { PagedSource } from "./load.ts";
+import { loadPages } from "./load.ts";
 import { listenDuringTests, server } from "./msw.test-utils.ts";
 import { API, liveSignal } from "./oauth2.test-utils.ts";
 import type { BodyFailureOf, Page, PageReader } from "./page.ts";
+import type { PagedPlan } from "./plan.ts";
 import { positionValueOf } from "./position.test-utils.ts";
 import { withParam } from "./request.ts";
 import type { PageRequest } from "./request.ts";
@@ -17,6 +17,8 @@ import type { PageRequest } from "./request.ts";
 listenDuringTests();
 
 const THINGS = `${API}/things`;
+
+const FIRST_PAGE = `${THINGS}?page=1`;
 
 const pageNumber = (request: PageRequest) => Number(request.url.searchParams.get("page"));
 
@@ -41,14 +43,22 @@ const rejectsErrors: BodyFailureOf = (_headers, body) =>
     ? { kind: "data", hint: "Check the query.", message: "errors in body" }
     : undefined;
 
-const source: PagedSource = {
-  name: "things",
+const planOf = (
+  endpointAt: PagedPlan["endpointAt"],
+  name = "things",
+  parent: PagedPlan["parent"] = undefined,
+): PagedPlan => ({
+  name,
   baseUrl: API,
   validate: undefined,
   keep: undefined,
   credentialParam: undefined,
   client: pagedClient({ baseUrl: API, retry: { maxRetries: 0 } }),
-};
+  parent,
+  concurrency: 1,
+  window: undefined,
+  endpointAt,
+});
 
 const endpointOf = (failureOf: BodyFailureOf | undefined) => ({
   request: { method: "GET", url: new URL(THINGS) } satisfies PageRequest,
@@ -61,6 +71,8 @@ const Sizes = Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 1, maxim
   Schema.isMinLength(1),
   Schema.isMaxLength(4),
 );
+
+const Word = Schema.String.check(Schema.isPattern(/^[a-z]{1,8}$/));
 
 const Total = Schema.UndefinedOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 })));
 
@@ -89,26 +101,39 @@ const pagesOf = (sizes: ReadonlyArray<number>) =>
     Array.from({ length: size }, (_, row) => ({ id: index * 10 + row + 1 })),
   );
 
-const collect = (resumeFrom: string | undefined, setEstimatedTotal: (count: number) => void) =>
+const collectFrom = (
+  plan: PagedPlan,
+  resumeFrom: string | undefined,
+  setEstimatedTotal: (count: number) => void,
+) =>
   Effect.tryPromise(async () => {
     const items: Array<unknown> = [];
 
-    for await (const item of loadPaged(source, endpointOf(rejectsErrors), {
-      lastValue: undefined,
-      resumeFrom,
-      signal: liveSignal(),
-      setEstimatedTotal,
-    })) {
+    for await (const item of Stream.toAsyncIterable(
+      loadPages(plan, {
+        lastValue: undefined,
+        resumeFrom,
+        signal: liveSignal(),
+        setEstimatedTotal,
+      }),
+    )) {
       items.push(item);
     }
 
     return items;
   });
 
+const collect = (resumeFrom: string | undefined, setEstimatedTotal: (count: number) => void) =>
+  collectFrom(
+    planOf(() => endpointOf(rejectsErrors)),
+    resumeFrom,
+    setEstimatedTotal,
+  );
+
 const shapeOf = (items: ReadonlyArray<unknown>) =>
   items.map((item) => positionValueOf(item) ?? item);
 
-describe("loadPaged", () => {
+describe("loadPages with a plan of its own", () => {
   it.effect.prop(
     "yields each page's records, then the position of the next page, and resumes from any of them",
     [Sizes, Total],
@@ -157,5 +182,60 @@ describe("loadPaged", () => {
         });
       }),
     { arbitrary: { runs: 15 } },
+  );
+
+  it.effect.prop(
+    "fails with a response error that names the resource and what it cannot build, before any request",
+    [Word, Word],
+    ([what, message]) =>
+      Effect.gen(function* () {
+        serve(pagesOf([1]), undefined, undefined);
+
+        const error = yield* Effect.flip(
+          collectFrom(
+            planOf(() => ({ kind: "invalid", what, message })),
+            undefined,
+            () => undefined,
+          ),
+        );
+
+        expect(error).toMatchObject({
+          cause: {
+            _tag: "ResponseError",
+            url: API,
+            message: `Resource "things" cannot build ${what}: ${message}.`,
+          },
+        });
+      }),
+    { arbitrary: { runs: 10 } },
+  );
+
+  it.effect.prop(
+    "fails a child with a response error that names the child, what it cannot build and the parent's URL",
+    [Word, Word],
+    ([what, message]) =>
+      Effect.gen(function* () {
+        serve(pagesOf([1]), undefined, undefined);
+
+        const error = yield* Effect.flip(
+          collectFrom(
+            planOf(() => ({ kind: "invalid", what, message }), "children", {
+              plan: planOf(() => endpointOf(rejectsErrors)),
+              include: [],
+            }),
+            undefined,
+            () => undefined,
+          ),
+        );
+
+        expect(error).toMatchObject({
+          cause: {
+            _tag: "ResponseError",
+            url: FIRST_PAGE,
+            message: `Resource "children" cannot build ${what} from the parent record fetched from ${FIRST_PAGE}: ${message}.`,
+          },
+        });
+      }),
+    { arbitrary: { runs: 10 } },
   );
 });
