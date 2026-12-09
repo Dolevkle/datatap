@@ -2,6 +2,7 @@ import { isRetryableKind } from "@datatap/core";
 import { Clock, Context, Duration, Effect, Layer, Predicate, Ref, Schedule, Schema } from "effect";
 
 import { authorize } from "./auth.ts";
+import type { Auth } from "./auth.ts";
 import { HttpError, RequestError, ResponseError } from "./errors.ts";
 import type { BodyFailureOf } from "./page.ts";
 import type { JsonValue } from "./json.ts";
@@ -80,6 +81,26 @@ export const redacted = (url: URL) => {
 const isRetryable = (request: RestRequest) => (error: FetchError) =>
   !request.signal.aborted && isRetryableKind(error.kind);
 
+const secretsOf = (auth: Auth | undefined): ReadonlyArray<string> => {
+  switch (auth?.type) {
+    case "bearer": {
+      return [auth.token];
+    }
+    case "api-key": {
+      return [auth.value];
+    }
+    case "basic": {
+      return [auth.password];
+    }
+    case "oauth2-client-credentials": {
+      return [auth.clientSecret];
+    }
+    case undefined: {
+      return [];
+    }
+  }
+};
+
 export class RestClient extends Context.Service<
   RestClient,
   { readonly get: (request: RestRequest) => Effect.Effect<RestResponse, FetchError> }
@@ -92,8 +113,7 @@ export class RestClient extends Context.Service<
     Layer.sync(RestClient, () => {
       const fetchImpl = options.fetch ?? globalThis.fetch;
       const origin = new URL(options.baseUrl).origin;
-      const clientSecrets =
-        options.auth?.type === "oauth2-client-credentials" ? [options.auth.clientSecret] : [];
+      const clientSecrets = secretsOf(options.auth).filter((secret) => secret !== "");
       const retry = {
         maxRetries: options.retry?.maxRetries ?? DEFAULT_RETRY.maxRetries,
         baseDelayMs: options.retry?.baseDelayMs ?? DEFAULT_RETRY.baseDelayMs,
