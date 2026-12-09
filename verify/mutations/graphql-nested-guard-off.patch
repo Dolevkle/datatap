@@ -1,0 +1,13 @@
+description: A nested connection with more pages is not noticed, so a record is stored with only the first page of its nested records.
+diff --git a/packages/graphql/src/connection.ts b/packages/graphql/src/connection.ts
+--- a/packages/graphql/src/connection.ts
++++ b/packages/graphql/src/connection.ts
+@@ -67,7 +67,7 @@
+ 
+   const { pageInfo } = value;
+ 
+-  return isJsonObject(pageInfo) && pageInfo["hasNextPage"] === true
++  return isJsonObject(pageInfo) && pageInfo["hasNextPage"] === "never"
+     ? path
+     : firstMore(Object.entries(value), (key) => `${path}.${key}`);
+ };

@@ -19,7 +19,7 @@ Preconditions:
 - `bun` on the `PATH` for the Bun runs. The Workers run needs nothing: `packed.sh` installs `wrangler` into its temporary app. Docker only for `--runtime bun` with the `postgres`, `mysql`, `clickhouse`, `redis` and `s3` destinations.
 
 - **Packed tarballs.** `vp run verify:packed` (or `verify/scripts/packed.sh [--runtime node|bun|deno|workers]...`, default `node workers`). It builds and packs every package, installs the tarballs into a new app in a temporary directory with `pnpm` overrides, starts the fixture API and runs `verify/packed/main.ts` on each runtime, or `verify/packed/worker.ts` under `wrangler dev`. A runtime passes when every line it prints is `PASS <its user agent> <check>`, so a run on the wrong runtime fails.
-- **Journeys on Bun.** `vp run verify:all -- --runtime bun`, or `verify/scripts/journeys.sh --runtime bun --sqlite <file>` for one destination. Only `run` moves to the named runtime: `serve`, `seed-source`, `check`, `create-bucket` and the lock helpers stay on Node. `journeys.sh` first asks the runtime for its user agent (`pipeline.ts runtime`), prints it as `runtime: Bun/<version>` and exits 2 when it is not the runtime you named.
+- **Journeys on Bun.** `vp run verify:all -- --runtime bun`, or `verify/scripts/journeys.sh --runtime bun --sqlite <file>` for one destination. Only `run` moves to the named runtime: every other harness step (`serve`, `seed-source`, `check`, `create-bucket`, `create-database`, `drop-idle` and the helpers `wait-blocked`, `hold-commits` and `hold-moves`) stays on Node. `journeys.sh` first asks the runtime for its user agent (`pipeline.ts runtime`), prints it as `runtime: Bun/<version>` and exits 2 when it is not the runtime you named.
 
 ## Gotchas
 
