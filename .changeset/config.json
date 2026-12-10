@@ -3,7 +3,7 @@
   "changelog": [
     "@changesets/changelog-github",
     {
-      "repo": "Dolevkle/datatap"
+      "repo": "schlepjs/datatap"
     }
   ],
   "commit": false,
