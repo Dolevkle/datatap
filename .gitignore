@@ -24,3 +24,5 @@ coverage
 
 .stryker-tmp/
 reports/
+
+packages/datatap/README.md

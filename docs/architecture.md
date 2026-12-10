@@ -1,6 +1,6 @@
 # datatap architecture
 
-datatap is a TypeScript library that moves data from sources (APIs, databases, files) into the app developer's own database. It borrows dlt's proven concepts and ships them as an npm package for app developers.
+datatap is a TypeScript library that moves data from sources (APIs, databases, files) into the app developer's own database. It ships as an npm package for app developers.
 
 ## Goals
 
@@ -86,7 +86,7 @@ Cursor values are compared by meaning, not by text, so the stored state keeps th
 
 ### Write modes
 
-A resource's `write` option. (The stored table schema calls it `writeDisposition`, dlt's name, which destinations read.)
+A resource's `write` option. (The stored table schema calls it `writeDisposition`, which destinations read.)
 
 | `write`            | Behavior                                                                    |
 | ------------------ | --------------------------------------------------------------------------- |
@@ -99,7 +99,7 @@ A resource's `write` option. (The stored table schema calls it `writeDisposition
 - Column types: `text`, `bigint`, `double`, `bool`, `timestamp`, and `json` (from arrays). A value is a `timestamp` when it is a `Date`, or a string in ISO 8601 date-time form with a time zone (`2026-01-02T03:04:05Z`, `…+02:00`), that names an instant from year 1 up to the year 10000 in UTC, with an offset up to ±15:59. Outside that range, a `Date` is stored as its ISO text and a string stays `text`, so every destination stores every timestamp as the instant datatap reads. Date-only strings and times without a zone stay `text`, because their meaning is ambiguous. A timestamp string still fits an existing `text` column, so turning detection on never breaks existing tables.
 - A field that is `null` or missing everywhere so far creates no column until a typed value shows up.
 - New fields become `add-columns` changes. Columns are never dropped or narrowed.
-- An integer value fits a `double` column. Any other type mismatch goes into a _variant column_, `<column>__v_<type>`, so no data is lost and no existing column changes type. This is dlt's rule.
+- An integer value fits a `double` column. Any other type mismatch goes into a _variant column_, `<column>__v_<type>`, so no data is lost and no existing column changes type.
 - Primary key columns cannot get variants. A mismatched or missing primary key value fails the run with a `DataError`.
 - Two fields of one record that normalize to the same column (`fooBar` and `foo_bar`, or a field named `_datatap_load_id`) fail the run with a `DataError` naming both fields and the column, instead of one silently overwriting the other.
 - A `merge` table keeps the primary key it was created with. If `primaryKey` changes to a different set of columns, the run fails with a `DataError`; drop the table to change the key.
