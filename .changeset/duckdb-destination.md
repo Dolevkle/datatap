@@ -1,8 +1,0 @@
----
-"@datatap/duckdb": minor
-"datatap": minor
----
-
-Add `@datatap/duckdb` and the `datatap/duckdb` subpath, a DuckDB destination on `@duckdb/node-api`, which you install only if you load into DuckDB. `duckdb({ path })` opens or creates a database file and `duckdb({ instance })` writes to a `DuckDBInstance` you own. Columns get native types (`BIGINT`, `DOUBLE`, `BOOLEAN`, `TIMESTAMPTZ`, `JSON`, `VARCHAR`), `merge` upserts by `primaryKey`, schema changes run inside the load transaction, and the sync state is queryable `JSON` in `_datatap_state`. DuckDB fails a conflicting transaction instead of waiting for it, so the destination takes an in-process lock for each table before it begins: runs of one table wait for each other and filter with the cursor the first one committed, and runs of different tables or databases never wait. A second process on the same file fails with a `transient` error, because DuckDB lets one process write a file. Conflicts, a locked file, a file that cannot be written, a read-only database and rejected values are classified as `transient`, `auth` and `data`.
-
-`duckdb({ path })` closes the database file once no run in the process uses it, so another process can open the file after `run()` resolves. An instance passed with `{ instance }` is never closed: pass one to read the file in the same process while datatap runs, because a second `DuckDBInstance.create` on the same file opens a separate database. ISO timestamps written in lower case, such as `2026-01-02t03:04:05z`, are stored as the instant they name, like SQLite and Postgres do. When a writer outside datatap's lock commits a conflicting key first, the run's `COMMIT` fails with a `transient` error whose hint says a rerun writes over the other change.
