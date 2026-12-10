@@ -1,5 +1,24 @@
 # datatap
 
+## 0.1.1
+
+### Patch Changes
+
+- [#76](https://github.com/schlepjs/datatap/pull/76) [`959202c`](https://github.com/schlepjs/datatap/commit/959202c2f6df86f1ab49cf14449da30f68e8d466) Thanks [@Dolevkle](https://github.com/Dolevkle)! - Publish the README on npm, link the documentation site as the package homepage, and drop the `dlt`, `elt` and `etl` keywords.
+
+- [#74](https://github.com/schlepjs/datatap/pull/74) [`eb91290`](https://github.com/schlepjs/datatap/commit/eb91290a1eff4843055e4eedeeb6b47e05a03de5) Thanks [@Dolevkle](https://github.com/Dolevkle)! - Point the `repository` field at `schlepjs/datatap`, where the code now lives.
+- Updated dependencies [[`eb91290`](https://github.com/schlepjs/datatap/commit/eb91290a1eff4843055e4eedeeb6b47e05a03de5)]:
+  - @datatap/core@0.1.1
+  - @datatap/rest@0.1.1
+  - @datatap/graphql@0.1.1
+  - @datatap/sqlite@0.1.1
+  - @datatap/postgres@0.1.1
+  - @datatap/mysql@0.1.1
+  - @datatap/duckdb@0.1.1
+  - @datatap/clickhouse@0.1.1
+  - @datatap/redis@0.1.1
+  - @datatap/filesystem@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes
