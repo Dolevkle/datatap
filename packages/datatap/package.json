@@ -5,10 +5,7 @@
   "keywords": [
     "clickhouse",
     "data-pipeline",
-    "dlt",
     "duckdb",
-    "elt",
-    "etl",
     "graphql",
     "incremental",
     "mysql",
@@ -18,8 +15,10 @@
     "rest",
     "s3",
     "sqlite",
-    "sync"
+    "sync",
+    "typescript"
   ],
+  "homepage": "https://datatap.mintlify.site/",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -64,7 +63,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "vp pack",
+    "build": "vp pack && node -e \"require('node:fs').copyFileSync('../../README.md', 'README.md')\"",
     "dev": "vp pack --watch",
     "test": "vp test"
   },

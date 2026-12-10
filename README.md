@@ -1,12 +1,12 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="https://raw.githubusercontent.com/schlepjs/datatap/main/assets/icon.svg" width="64" height="64" alt="">
 
 # datatap
 
 Tap into any data source from TypeScript. datatap pulls data from APIs, databases and files into your own database, with incremental sync, schema inference and typed tables.
 
-**[Documentation](https://datatap.mintlify.site/)**
+[![npm](https://img.shields.io/npm/v/datatap)](https://www.npmjs.com/package/datatap) [![license](https://img.shields.io/npm/l/datatap)](https://github.com/schlepjs/datatap/blob/main/LICENSE)
 
-> Early development. Nothing is published yet.
+**[Documentation](https://datatap.mintlify.site/)** · **[npm](https://www.npmjs.com/package/datatap)** · **[GitHub](https://github.com/schlepjs/datatap)**
 
 ## Quick start
 
@@ -64,7 +64,7 @@ import { bearer, rest } from "datatap/rest";
 import { Pool } from "pg";
 
 const github = rest({
-  baseUrl: "https://api.github.com/repos/dlt-hub/dlt",
+  baseUrl: "https://api.github.com/repos/schlepjs/datatap",
   auth: bearer(process.env.GITHUB_TOKEN),
   paginate: "link-header",
 });
@@ -158,7 +158,7 @@ import { duckdb } from "datatap/duckdb";
 const tap = datatap({ destination: duckdb({ path: "orders.duckdb" }) });
 ```
 
-Pass `{ instance }` instead of `{ path }` to write to a `DuckDBInstance` you own, in memory or on disk. Tables get native types (`BIGINT`, `DOUBLE`, `BOOLEAN`, `TIMESTAMPTZ`, `JSON`), `merge` upserts by `primaryKey`, and the sync state is queryable `JSON` in `_datatap_state`. DuckDB lets one process write a file at a time, so a run in a second process on the same file fails with a `transient` error until the first process closes it. `duckdb({ path })` closes the file once no run in your process uses it, so another process can open it after `run()` resolves. To read the file in the same process while datatap runs, open one `DuckDBInstance` yourself and pass it with `{ instance }`. datatap never closes an instance you pass, and a second `DuckDBInstance.create` on the same file opens a separate database that does not see datatap's writes. Runs of one table in one process wait for each other, and runs of different tables do not. [examples/products-duckdb.ts](examples/products-duckdb.ts) loads DummyJSON into a file and queries it.
+Pass `{ instance }` instead of `{ path }` to write to a `DuckDBInstance` you own, in memory or on disk. Tables get native types (`BIGINT`, `DOUBLE`, `BOOLEAN`, `TIMESTAMPTZ`, `JSON`), `merge` upserts by `primaryKey`, and the sync state is queryable `JSON` in `_datatap_state`. DuckDB lets one process write a file at a time, so a run in a second process on the same file fails with a `transient` error until the first process closes it. `duckdb({ path })` closes the file once no run in your process uses it, so another process can open it after `run()` resolves. To read the file in the same process while datatap runs, open one `DuckDBInstance` yourself and pass it with `{ instance }`. datatap never closes an instance you pass, and a second `DuckDBInstance.create` on the same file opens a separate database that does not see datatap's writes. Runs of one table in one process wait for each other, and runs of different tables do not. [examples/products-duckdb.ts](https://github.com/schlepjs/datatap/blob/main/examples/products-duckdb.ts) loads DummyJSON into a file and queries it.
 
 ### MySQL
 
@@ -208,7 +208,7 @@ await datatap({ destination: duckdb({ path: "analytics.duckdb" }) }).run([
 - Values keep their precision: 64-bit integers past 2^53 stay exact, `timestamptz` keeps its microseconds and becomes a `timestamp` column, and `numeric` becomes a number when it has at most 15 significant digits and stays exact text when it is wider (in a `<column>__v_text` column when the column already holds numbers). JSON objects are flattened into columns and arrays are stored as JSON, like records from an API. Dates and timestamps without a time zone are stored as the text the database prints.
 - A row whose cursor column is `NULL` has no place in the order. A first load without `cursor.start` fails on it with a `data` error. A load bounded by a cursor value does not see it.
 
-[examples/sqlite-to-duckdb.ts](examples/sqlite-to-duckdb.ts) copies a SQLite table into DuckDB and loads only the changed rows on the second run.
+[examples/sqlite-to-duckdb.ts](https://github.com/schlepjs/datatap/blob/main/examples/sqlite-to-duckdb.ts) copies a SQLite table into DuckDB and loads only the changed rows on the second run.
 
 ### ClickHouse
 
@@ -223,7 +223,7 @@ const tap = datatap({
 });
 ```
 
-Pass `{ client }` instead of `{ url }` to use a `ClickHouseClient` you own; datatap never closes it. The database in the url must exist. ClickHouse has no transactions, so a run writes to a staging table and publishes it with one atomic partition move when it commits: a run that dies leaves no visible row, and the next run finishes or discards what it left. Tables use `MergeTree`, or `ReplacingMergeTree ORDER BY` the `primaryKey` for `merge`, so read a `merge` table with `FINAL` to see one row per key. Every column except a key is `Nullable`, and timestamps are UTC text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`) because `DateTime64` cannot hold years 1 to 9999. The sync state lives in the comment of a `_datatap_state__<table>__v<n>` table. Two runs of one table at the same time do not wait for each other: the second to commit fails with a `transient` error and a rerun loads it. [examples/orders-clickhouse.ts](examples/orders-clickhouse.ts) loads a CSV file and queries the result.
+Pass `{ client }` instead of `{ url }` to use a `ClickHouseClient` you own; datatap never closes it. The database in the url must exist. ClickHouse has no transactions, so a run writes to a staging table and publishes it with one atomic partition move when it commits: a run that dies leaves no visible row, and the next run finishes or discards what it left. Tables use `MergeTree`, or `ReplacingMergeTree ORDER BY` the `primaryKey` for `merge`, so read a `merge` table with `FINAL` to see one row per key. Every column except a key is `Nullable`, and timestamps are UTC text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`) because `DateTime64` cannot hold years 1 to 9999. The sync state lives in the comment of a `_datatap_state__<table>__v<n>` table. Two runs of one table at the same time do not wait for each other: the second to commit fails with a `transient` error and a rerun loads it. [examples/orders-clickhouse.ts](https://github.com/schlepjs/datatap/blob/main/examples/orders-clickhouse.ts) loads a CSV file and queries the result.
 
 ### Redis
 
@@ -280,7 +280,7 @@ await cache.get(orders, { customer_id: 42, id: 7 });
 - **Commit.** Rows are staged in a hidden hash and one Lua script makes them visible together with the new state, so a run that fails or is killed leaves no visible row. Two runs of one table do not wait for each other: the second to commit fails with a `transient` error and a rerun loads it. If Redis does not confirm a commit, the run fails as `transient` with `CommitOutcomeUnknown`: the commit landed in full or not at all, and the next run continues from the stored state.
 - **Limits.** The commit script blocks Redis for about 2 ms for each 1,000 rows of one transaction (250 ms for 100,000 small rows on a laptop), and staged rows are stored twice until the commit. A SQL source with a `primaryKey` commits each page, which keeps commits small. Use the `noeviction` or a `volatile-*` eviction policy: datatap's own keys (`<keyPrefix>:_datatap:*`) have no expiry, so those policies never remove them. On Redis Cluster the prefix needs a hash tag (`keyPrefix: "{shop}"`), and Cluster is not tested. Two entries must not produce the same key, so start each key with the entity name.
 
-[examples/sqlite-to-redis.ts](examples/sqlite-to-redis.ts) saves two tables to SQLite, caches them in Redis and reads rows back.
+[examples/sqlite-to-redis.ts](https://github.com/schlepjs/datatap/blob/main/examples/sqlite-to-redis.ts) saves two tables to SQLite, caches them in Redis and reads rows back.
 
 ### Files and S3
 
@@ -320,7 +320,7 @@ const files = (await committedFiles(localDirectory("lake"), "issues")) ?? [];
 Some endpoints need a field of another record, such as the comments of each issue. Pass that other resource as the `parent` and put the field in the path:
 
 ```ts
-const github = rest({ baseUrl: "https://api.github.com/repos/dlt-hub/dlt" });
+const github = rest({ baseUrl: "https://api.github.com/repos/schlepjs/datatap" });
 const issues = github.resource("issues", { params: { state: "all" } });
 const comments = github.resource("comments", {
   path: "issues/{number}/comments",
@@ -439,7 +439,7 @@ const issues = github.resource("issues", {
       }
     }
   }`,
-  variables: { owner: "dlt-hub", name: "dlt" },
+  variables: { owner: "schlepjs", name: "datatap" },
   dataPath: "repository.issues",
   write: "merge",
   primaryKey: "id",
@@ -563,7 +563,7 @@ try {
 - **Names before this release.** Earlier development builds dropped non-ASCII letters from table, column and primary key names (`café` became `caf`) and keyed cursors by resource name. Those names now keep their letters and cursors are keyed by table name, so data stored under an old name stays where it is, an old cursor is not read, and a `merge` table whose old key name changes fails until you drop it.
 - **State before this release.** Earlier development builds kept one `_datatap_state` row per pipeline, keyed by `pipeline_name`. This release keys it by `table_name` and cannot read the old table. Drop `_datatap_state` before the first run. Each resource then loads again from its `start`, so `append` tables get those records a second time.
 
-See [examples/](examples/) for runnable programs against GitHub (into SQLite, Postgres and MySQL), PokéAPI, DummyJSON (into SQLite and DuckDB) a local CSV file (into SQLite, ClickHouse and Parquet files) and a SQLite database (into DuckDB and Redis), and [docs/architecture.md](docs/architecture.md) for how it works and what comes next.
+See [examples/](https://github.com/schlepjs/datatap/tree/main/examples) for runnable programs against GitHub (into SQLite, Postgres and MySQL), PokéAPI, DummyJSON (into SQLite and DuckDB) a local CSV file (into SQLite, ClickHouse and Parquet files) and a SQLite database (into DuckDB and Redis), and [docs/architecture.md](https://github.com/schlepjs/datatap/blob/main/docs/architecture.md) for how it works and what comes next.
 
 ## Development
 
@@ -581,7 +581,7 @@ vp run changeset   # record a user-facing change
 
 The commit hook runs `vp check --fix` on staged files. CI runs the same checks on every pull request.
 
-See [CLAUDE.md](CLAUDE.md) for project conventions. It is written for coding agents and humans alike.
+See [CLAUDE.md](https://github.com/schlepjs/datatap/blob/main/CLAUDE.md) for project conventions. It is written for coding agents and humans alike.
 
 ## License
 
