@@ -23,7 +23,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Dolevkle/datatap.git",
+    "url": "git+https://github.com/schlepjs/datatap.git",
     "directory": "packages/datatap"
   },
   "files": [
