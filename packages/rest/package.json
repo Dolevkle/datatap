@@ -1,6 +1,6 @@
 {
   "name": "@datatap/rest",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Declarative REST API source for datatap: pagination, auth, retries and incremental parameters.",
   "license": "MIT",
   "repository": {
