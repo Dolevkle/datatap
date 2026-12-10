@@ -8,7 +8,6 @@ import type { JsonObject } from "./json.ts";
 import { estimatedTotalOf, firstPage, nextPage } from "./pagination.ts";
 import type { Paginator } from "./pagination.ts";
 import type { BodyFailureOf, PageReader } from "./page.ts";
-import type { ResourcePlan } from "./plan.ts";
 import { describeRequest, withParam } from "./request.ts";
 import type { PageRequest } from "./request.ts";
 
@@ -28,33 +27,48 @@ const restReader = (paginator: Paginator, dataPath: string | undefined): PageRea
   estimatedTotal: (page) => estimatedTotalOf(paginator, page),
 });
 
-const endpointHeaders = (plan: ResourcePlan) => {
-  const headers = new Headers({ accept: "application/json", ...plan.headers });
+const endpointHeaders = (spec: RestEndpoint) => {
+  const headers = new Headers({ accept: "application/json", ...spec.headers });
 
-  if (plan.postBody !== undefined) {
+  if (spec.postBody !== undefined) {
     headers.delete("content-type");
   }
 
   return headers;
 };
 
+interface CursorParam {
+  readonly param: string;
+  readonly toParam: ((value: CursorValue) => string) | undefined;
+}
+
+export interface RestEndpoint {
+  readonly baseUrl: string;
+  readonly params: Readonly<Record<string, string | number | boolean>>;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly dataPath: string | undefined;
+  readonly postBody: JsonObject | undefined;
+  readonly paginator: Paginator;
+  readonly cursor: CursorParam | undefined;
+}
+
 export const resolveEndpoint = (
-  plan: ResourcePlan,
+  spec: RestEndpoint,
   path: string,
   lastValue: CursorValue | undefined,
 ): ResolvedEndpoint => {
-  const base = plan.baseUrl.endsWith("/") ? plan.baseUrl : `${plan.baseUrl}/`;
+  const base = spec.baseUrl.endsWith("/") ? spec.baseUrl : `${spec.baseUrl}/`;
   const url = new URL(path.replace(LEADING_SLASHES, ""), base);
-  const { cursor } = plan;
+  const { cursor } = spec;
 
-  for (const [name, value] of Object.entries(plan.params)) {
+  for (const [name, value] of Object.entries(spec.params)) {
     url.searchParams.set(name, String(value));
   }
 
   const request: PageRequest =
-    plan.postBody === undefined
+    spec.postBody === undefined
       ? { method: "GET", url }
-      : { method: "POST", url, body: plan.postBody };
+      : { method: "POST", url, body: spec.postBody };
 
   return {
     request:
@@ -65,8 +79,8 @@ export const resolveEndpoint = (
             cursor.toParam === undefined ? lastValue : cursor.toParam(lastValue),
           )
         : request,
-    headers: endpointHeaders(plan),
-    reader: restReader(plan.paginator, plan.dataPath),
+    headers: endpointHeaders(spec),
+    reader: restReader(spec.paginator, spec.dataPath),
   };
 };
 

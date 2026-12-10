@@ -357,4 +357,216 @@ describe("connectionReader", () => {
       }).toStrictEqual({ first: request, total: undefined });
     },
   );
+
+  describe("nested connections", () => {
+    const Form = Schema.Literals(["nodes", "edges", "list", "single"]);
+    const Place = Schema.Literals(["field", "deep", "in-array"]);
+    const Quiet = Schema.Literals([
+      "no-more",
+      "flag-text",
+      "flag-missing",
+      "pageinfo-null",
+      "pageinfo-text",
+      "pageinfo-list",
+      "absent",
+    ]);
+    const Position = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 }));
+
+    const nestedValue = (place: typeof Place.Type, connection: JsonValue): JsonObject =>
+      place === "field"
+        ? { comments: connection }
+        : place === "deep"
+          ? { author: { repos: connection } }
+          : { groups: [{ label: "a" }, connection] };
+
+    const suffixOf = (place: typeof Place.Type) =>
+      place === "field" ? ".comments" : place === "deep" ? ".author.repos" : ".groups[1]";
+
+    const quietConnection = (kind: typeof Quiet.Type): JsonValue | undefined => {
+      switch (kind) {
+        case "no-more": {
+          return { nodes: [], pageInfo: { hasNextPage: false } };
+        }
+        case "flag-text": {
+          return { nodes: [], pageInfo: { hasNextPage: "true" } };
+        }
+        case "flag-missing": {
+          return { nodes: [], pageInfo: { endCursor: "c" } };
+        }
+        case "pageinfo-null": {
+          return { nodes: [], pageInfo: null };
+        }
+        case "pageinfo-text": {
+          return { nodes: [], pageInfo: "more" };
+        }
+        case "pageinfo-list": {
+          return { nodes: [], pageInfo: [{ hasNextPage: true }] };
+        }
+        case "absent": {
+          return { nodes: [] };
+        }
+      }
+    };
+
+    const bodyOf = (
+      dataPath: string,
+      form: typeof Form.Type,
+      records: ReadonlyArray<JsonObject>,
+      lead: boolean,
+    ) => {
+      const pageInfo = { hasNextPage: false };
+
+      switch (form) {
+        case "nodes": {
+          return dataAt(dataPath, { nodes: lead ? [null, ...records] : records, pageInfo });
+        }
+        case "edges": {
+          const edges = records.map((node) => ({ cursor: "c", node }));
+
+          return dataAt(dataPath, { edges: lead ? [null, ...edges] : edges, pageInfo });
+        }
+        case "list": {
+          return dataAt(dataPath, records);
+        }
+        case "single": {
+          return dataAt(dataPath, records[0] ?? {});
+        }
+      }
+    };
+
+    const pathOf = (dataPath: string, form: typeof Form.Type, index: number, lead: boolean) => {
+      const slot = lead && (form === "nodes" || form === "edges") ? index + 1 : index;
+
+      switch (form) {
+        case "nodes": {
+          return `data.${dataPath}.nodes[${slot}]`;
+        }
+        case "edges": {
+          return `data.${dataPath}.edges[${slot}].node`;
+        }
+        case "list": {
+          return `data.${dataPath}[${slot}]`;
+        }
+        case "single": {
+          return `data.${dataPath}`;
+        }
+      }
+    };
+
+    it.prop(
+      "rejects a record whose nested connection has more pages, names its path, and gives both ways out",
+      [DataPath, Form, Place, Items, Position, Schema.Boolean, Cursor],
+      ([dataPath, form, place, items, position, lead, endCursor]) => {
+        const records: Array<JsonObject> = [{ id: 0, title: "a" }, ...items];
+        const index = form === "single" ? 0 : position % records.length;
+        const connection = { nodes: [], pageInfo: { hasNextPage: true, endCursor } };
+
+        records[index] = { ...records[index], ...nestedValue(place, connection) };
+
+        const selection = connectionReader(dataPath).select(bodyOf(dataPath, form, records, lead));
+        const path = `${pathOf(dataPath, form, index, lead)}${suffixOf(place)}`;
+
+        expect(selection).toMatchObject({ kind: "invalid" });
+        expect(selection.kind === "invalid" ? selection.message : "").toContain(
+          `${path} has more pages`,
+        );
+        expect(selection.kind === "invalid" ? selection.message : "").toMatch(
+          /parent.*leave pageInfo out of the nested selection/,
+        );
+      },
+    );
+
+    it.prop(
+      "keeps the records of a nested connection that does not announce more pages",
+      [DataPath, Form, Place, Items, Quiet, Schema.Boolean],
+      ([dataPath, form, place, items, quiet, lead]) => {
+        const records: Array<JsonObject> = [{ id: 0, title: "a" }, ...items].map((record) => {
+          const connection = quietConnection(quiet);
+
+          return connection === undefined
+            ? record
+            : { ...record, ...nestedValue(place, connection) };
+        });
+        const expected = form === "single" ? records.slice(0, 1) : records;
+
+        expect(
+          connectionReader(dataPath).select(bodyOf(dataPath, form, records, lead)),
+        ).toStrictEqual({
+          kind: "records",
+          records: expected,
+        });
+      },
+    );
+
+    it.prop(
+      "still pages the top-level connection by its own pageInfo when a nested one is quiet",
+      [DataPath, Items, Cursor],
+      ([dataPath, items, endCursor]) => {
+        const value = {
+          nodes: items.map((item) => ({ ...item, comments: { nodes: [] } })),
+          pageInfo: { hasNextPage: true, endCursor },
+        };
+
+        expect(nextOf(dataPath, value, []).next).toMatchObject({ kind: "next" });
+      },
+    );
+  });
+
+  describe("estimatedTotal", () => {
+    const Count = Schema.Int.check(
+      Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+    );
+    const Unusable = Schema.Union([
+      Schema.Int.check(Schema.isBetween({ minimum: -50, maximum: -1 })),
+      Schema.Literals([1.5, Number.MAX_SAFE_INTEGER + 2, "4", true]),
+      Schema.Null,
+    ]);
+
+    it.prop(
+      "is the totalCount of a nodes or edges connection when it is a non-negative safe integer",
+      [DataPath, Items, Count, Schema.Literals(["nodes", "edges"])],
+      ([dataPath, items, totalCount, form]) => {
+        const value =
+          form === "nodes"
+            ? { nodes: items, totalCount }
+            : { edges: items.map((node) => ({ node })), totalCount };
+
+        expect(connectionReader(dataPath).estimatedTotal(pageWith(dataAt(dataPath, value)))).toBe(
+          totalCount,
+        );
+      },
+    );
+
+    it.prop(
+      "is undefined for a totalCount that is not a non-negative safe integer, or a missing one",
+      [DataPath, Items, Unusable, Schema.Literals(["nodes", "edges"])],
+      ([dataPath, items, totalCount, form]) => {
+        const records =
+          form === "nodes" ? { nodes: items } : { edges: items.map((node) => ({ node })) };
+        const reader = connectionReader(dataPath);
+
+        expect([
+          reader.estimatedTotal(pageWith(dataAt(dataPath, { ...records, totalCount }))),
+          reader.estimatedTotal(pageWith(dataAt(dataPath, records))),
+        ]).toStrictEqual([undefined, undefined]);
+      },
+    );
+
+    it.prop(
+      "is undefined for a list, a single object, an empty page and a pageInfo without records",
+      [DataPath, Item, Count],
+      ([dataPath, item, totalCount]) => {
+        const reader = connectionReader(dataPath);
+
+        expect(
+          [
+            [item],
+            { ...item, totalCount },
+            null,
+            { pageInfo: { hasNextPage: false }, totalCount },
+          ].map((value) => reader.estimatedTotal(pageWith(dataAt(dataPath, value)))),
+        ).toStrictEqual([undefined, undefined, undefined, undefined]);
+      },
+    );
+  });
 });

@@ -19,6 +19,7 @@ export const { positionals, values: options } = parseArgs({
     notes: { type: "boolean", default: false },
     search: { type: "boolean", default: false },
     graphql: { type: "boolean", default: false },
+    nested: { type: "boolean", default: false },
     throttle: { type: "string", default: "0" },
     "throttle-after": { type: "string", default: "0" },
     "partial-on-page": { type: "string" },

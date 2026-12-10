@@ -211,3 +211,54 @@ describe("a graphql resource that yields positions", () => {
     { arbitrary: { runs: 30 } },
   );
 });
+
+const LEGACY_POSITION =
+  '{"version":1,"resource":"issues","resourceMethod":"POST","method":"POST","url":"https://api.example.com/graphql","body":{"query":"query ($after: String) { issues { nodes { id title updatedAt } pageInfo { hasNextPage endCursor } } }","variables":{"after":"cursor-2"}}}';
+
+describe("a graphql resource handed a position stored before positions moved to the shared plan", () => {
+  it("resumes at the stored request and loads the rest", async () => {
+    const seen: Array<Seen> = [];
+    const scenario = {
+      titles: ["a", "b", "c", "d"],
+      pageSize: 2,
+      form: "nodes",
+      dataPath: "issues",
+    } satisfies Scenario;
+
+    serve(scenario, seen, () => 0);
+
+    const issues = graphql({ url: API, retry: { maxRetries: 0 } }).resource("issues", {
+      query: ISSUES_QUERY,
+      dataPath: "issues",
+    });
+    const items: Array<unknown> = [];
+
+    for await (const item of issues.load({
+      lastValue: undefined,
+      resumeFrom: LEGACY_POSITION,
+      signal: new AbortController().signal,
+      setEstimatedTotal: () => undefined,
+    })) {
+      items.push(item);
+    }
+
+    expect({
+      requests: seen.map(({ query, variables }) => ({ query, variables })),
+      records: items.filter(Array.isArray),
+    }).toStrictEqual({
+      requests: [
+        {
+          query:
+            "query ($after: String) { issues { nodes { id title updatedAt } pageInfo { hasNextPage endCursor } } }",
+          variables: { after: "cursor-2" },
+        },
+      ],
+      records: [
+        [
+          { id: 3, title: "c", updatedAt: 3 },
+          { id: 4, title: "d", updatedAt: 4 },
+        ],
+      ],
+    });
+  });
+});

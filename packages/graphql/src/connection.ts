@@ -1,6 +1,7 @@
 import type { JsonObject, JsonValue } from "@datatap/rest";
 import { isJsonObject, readPath } from "@datatap/rest/internal";
 import type { NextPage, Page, PageReader, Selection } from "@datatap/rest/internal";
+import { Option, Schema } from "effect";
 
 type Shape =
   | { readonly kind: "empty" }
@@ -55,15 +56,81 @@ const NO_VARIABLES: JsonObject = {};
 
 const invalid = (message: string) => ({ kind: "invalid", message }) as const;
 
-const objectsOf = (items: ReadonlyArray<JsonValue>, where: string): Selection =>
-  items.every(isJsonObject)
-    ? { kind: "records", records: items }
-    : invalid(`${where} contains items that are not JSON objects.`);
+const moreBeneath = (value: JsonValue, path: string): string | undefined => {
+  if (Array.isArray(value)) {
+    return firstMore(value.entries(), (index) => `${path}[${index}]`);
+  }
+
+  if (!isJsonObject(value)) {
+    return undefined;
+  }
+
+  const { pageInfo } = value;
+
+  return isJsonObject(pageInfo) && pageInfo["hasNextPage"] === true
+    ? path
+    : firstMore(Object.entries(value), (key) => `${path}.${key}`);
+};
+
+const firstMore = <Key>(
+  entries: Iterable<readonly [Key, JsonValue]>,
+  pathAt: (key: Key) => string,
+) => {
+  for (const [key, inner] of entries) {
+    const found = moreBeneath(inner, pathAt(key));
+
+    if (found !== undefined) {
+      return found;
+    }
+  }
+
+  return undefined;
+};
+
+const unfetchedPage = (path: string) =>
+  invalid(
+    `${path} has more pages (its pageInfo.hasNextPage is true), but datatap does not fetch the further pages of a nested connection, so the rest of its records would be lost. Load it as its own resource with parent and parentVariables, or leave pageInfo out of the nested selection to keep only its first page on purpose.`,
+  );
+
+const recordsAt = (found: ReadonlyArray<readonly [JsonObject, string]>): Selection => {
+  for (const [record, path] of found) {
+    const nested = firstMore(Object.entries(record), (key) => `${path}.${key}`);
+
+    if (nested !== undefined) {
+      return unfetchedPage(nested);
+    }
+  }
+
+  return { kind: "records", records: found.map(([record]) => record) };
+};
+
+const objectsOf = (
+  items: ReadonlyArray<JsonValue>,
+  label: string,
+  skipNull: boolean,
+  pathAt: (index: number) => string,
+): Selection => {
+  const found: Array<readonly [JsonObject, string]> = [];
+
+  for (const [index, item] of items.entries()) {
+    if (skipNull && item === null) {
+      continue;
+    }
+
+    if (!isJsonObject(item)) {
+      return invalid(`${label} contains items that are not JSON objects.`);
+    }
+
+    found.push([item, pathAt(index)]);
+  }
+
+  return recordsAt(found);
+};
 
 const nodesOfEdges = (edges: ReadonlyArray<JsonValue>, where: string): Selection => {
-  const records: Array<JsonObject> = [];
+  const found: Array<readonly [JsonObject, string]> = [];
 
-  for (const edge of edges) {
+  for (const [index, edge] of edges.entries()) {
     if (edge === null) {
       continue;
     }
@@ -80,10 +147,10 @@ const nodesOfEdges = (edges: ReadonlyArray<JsonValue>, where: string): Selection
       );
     }
 
-    records.push(node);
+    found.push([node, `${where}.edges[${index}].node`]);
   }
 
-  return { kind: "records", records };
+  return recordsAt(found);
 };
 
 const select = (shape: Shape, where: string): Selection => {
@@ -92,13 +159,10 @@ const select = (shape: Shape, where: string): Selection => {
       return { kind: "records", records: [] };
     }
     case "list": {
-      return objectsOf(shape.items, where);
+      return objectsOf(shape.items, where, false, (index) => `${where}[${index}]`);
     }
     case "nodes": {
-      return objectsOf(
-        shape.items.filter((item) => item !== null),
-        `${where}.nodes`,
-      );
+      return objectsOf(shape.items, `${where}.nodes`, true, (index) => `${where}.nodes[${index}]`);
     }
     case "edges": {
       return nodesOfEdges(shape.items, where);
@@ -109,13 +173,28 @@ const select = (shape: Shape, where: string): Selection => {
       );
     }
     case "single": {
-      return { kind: "records", records: [shape.object] };
+      return recordsAt([[shape.object, where]]);
     }
     case "scalar": {
       return invalid(`${where} is not an object or an array.`);
     }
   }
 };
+
+const TotalCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const Counted = Schema.Union([
+  Schema.Struct({ nodes: Schema.Array(Schema.Unknown), totalCount: TotalCount }),
+  Schema.Struct({ edges: Schema.Array(Schema.Unknown), totalCount: TotalCount }),
+]);
+
+const totalOf = (body: JsonValue, dataPath: string) =>
+  Option.getOrUndefined(
+    Option.map(
+      Schema.decodeUnknownOption(Counted)(readPath(body, `data.${dataPath}`)),
+      ({ totalCount }) => totalCount,
+    ),
+  );
 
 const DONE: NextPage = { kind: "done" };
 
@@ -189,6 +268,6 @@ export const connectionReader = (dataPath: string): PageReader => {
     first: (request) => request,
     select: (body) => select(classify(body, dataPath), where),
     next: (page) => next(classify(page.body, dataPath), page),
-    estimatedTotal: () => undefined,
+    estimatedTotal: (page) => totalOf(page.body, dataPath),
   };
 };

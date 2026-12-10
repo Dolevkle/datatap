@@ -4,7 +4,7 @@ import type { CursorState } from "./report.ts";
 
 type Step = (check: Checker) => void;
 
-const NOTES_CURSOR: CursorState = {
+export const NOTES_CURSOR: CursorState = {
   field: "updated_at",
   value: "2026-01-01T00:02:00.000Z",
   boundary: ["[103]", "[203]", "[303]", "[403]", "[503]"],
