@@ -1,5 +1,14 @@
 # @datatap/sqlite
 
+## 0.1.1
+
+### Patch Changes
+
+- [#74](https://github.com/schlepjs/datatap/pull/74) [`eb91290`](https://github.com/schlepjs/datatap/commit/eb91290a1eff4843055e4eedeeb6b47e05a03de5) Thanks [@Dolevkle](https://github.com/Dolevkle)! - Point the `repository` field at `schlepjs/datatap`, where the code now lives.
+- Updated dependencies [[`eb91290`](https://github.com/schlepjs/datatap/commit/eb91290a1eff4843055e4eedeeb6b47e05a03de5)]:
+  - @datatap/core@0.1.1
+  - @datatap/sql@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes

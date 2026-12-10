@@ -1,6 +1,6 @@
 {
   "name": "@datatap/graphql",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Declarative GraphQL source for datatap: connection pagination, auth, retries and incremental variables.",
   "license": "MIT",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "@datatap/sqlite",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SQLite destination and source for datatap, built on node:sqlite.",
   "license": "MIT",
   "repository": {
