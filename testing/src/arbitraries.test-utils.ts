@@ -53,6 +53,16 @@ const scenarioFields = {
   failAt: intBetween(0, 5),
 };
 
+const Operation = Schema.Struct({ id: intBetween(0, 4), deleted: Schema.Boolean });
+
+export const DeleteScenario = Schema.Struct({
+  batchSize: intBetween(1, 3),
+  runs: Schema.Array(Schema.Array(Operation).check(Schema.isMaxLength(6))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(3),
+  ),
+});
+
 export const MergeScenario = Schema.Struct({
   write: Schema.Literals(["append", "replace", "merge"]),
   ...scenarioFields,

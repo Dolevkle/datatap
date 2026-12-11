@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect";
 import {
   AdversarialText,
   AppendOnlyScenario,
+  DeleteScenario,
   Int64,
   MergeScenario,
   toInt64,
@@ -39,6 +40,7 @@ export interface ContractRuns {
 export interface DestinationContract {
   readonly name: string;
   readonly supportsMerge: boolean;
+  readonly supportsDelete?: boolean;
   readonly rowIdentity?: RowIdentity;
   readonly runs?: ContractRuns;
   readonly create: () => Promise<DestinationHarness>;
@@ -119,6 +121,59 @@ const checkMergeInt64 = async (harness: DestinationHarness, ids: ReadonlyArray<b
   };
 };
 
+const checkDeletes = async (harness: DestinationHarness, scenario: typeof DeleteScenario.Type) => {
+  const tap = datatap({ destination: harness.destination, batchSize: scenario.batchSize });
+  const model = new Map<number, number>();
+  const counts: Array<{ readonly rowCount: number; readonly deletedCount: number }> = [];
+  const expectedCounts: Array<{ readonly rowCount: number; readonly deletedCount: number }> = [];
+  let version = 0;
+
+  for (const operations of scenario.runs) {
+    const records = operations.map(({ id, deleted }) => ({ id, deleted, version: version++ }));
+    const result = await tap.run(
+      resource("items", {
+        write: "merge",
+        primaryKey: "id",
+        deleted: (record: { readonly deleted: boolean }) => record.deleted,
+        load: () => records,
+      }),
+    );
+    const [outcome] = result.resources;
+
+    for (const record of records) {
+      if (record.deleted) {
+        model.delete(record.id);
+      } else {
+        model.set(record.id, record.version);
+      }
+    }
+
+    counts.push({ rowCount: outcome?.rowCount ?? -1, deletedCount: outcome?.deletedCount ?? -1 });
+    expectedCounts.push({
+      rowCount: records.filter(({ deleted }) => !deleted).length,
+      deletedCount: records.filter(({ deleted }) => deleted).length,
+    });
+  }
+
+  const state = await readDecodedState(harness.destination, "items");
+  const stored = state?.schema === undefined ? [] : await harness.readRows("items");
+
+  return {
+    actual: {
+      counts,
+      stored: stored
+        .map((row) => ({ id: Number(row["id"]), version: Number(row["version"]) }))
+        .toSorted((left, right) => left.id - right.id),
+    },
+    expected: {
+      counts: expectedCounts,
+      stored: [...model]
+        .map(([id, kept]) => ({ id, version: kept }))
+        .toSorted((left, right) => left.id - right.id),
+    },
+  };
+};
+
 const checkAppendInt64 = async (harness: DestinationHarness, ids: ReadonlyArray<bigint>) => {
   const tap = datatap({ destination: harness.destination });
   const accounts = resource("accounts", {
@@ -188,6 +243,20 @@ export const describeDestinationContract = (contract: DestinationContract) => {
         }),
       { arbitrary: { runs: differentialRuns, size: 30 } },
     );
+
+    if (contract.supportsDelete === true) {
+      it.effect.prop(
+        "leaves exactly the rows a fold of live and deleted records with the last operation per key winning",
+        [DeleteScenario],
+        ([scenario]) =>
+          withHarness(contract.create, async (harness) => {
+            const result = await checkDeletes(harness, scenario);
+
+            expect(result.actual).toStrictEqual(result.expected);
+          }),
+        { arbitrary: { runs: differentialRuns, size: 30 } },
+      );
+    }
 
     it.effect.prop(
       "round-trips adversarial text, quotes, placeholders, escapes and Unicode verbatim",
