@@ -22,7 +22,7 @@ import type {
 } from "./types.ts";
 import type { WindowOptions, WindowPlan } from "./window.ts";
 
-interface AnyResourceOptions {
+type AnyResourceOptions = {
   readonly path?: string | undefined;
   readonly parent?: RestResource | undefined;
   readonly include?: ReadonlyArray<string> | undefined;
@@ -44,9 +44,7 @@ interface AnyResourceOptions {
       }
     | undefined;
   readonly window?: WindowOptions | undefined;
-  readonly write?: "append" | "replace" | "merge" | undefined;
-  readonly primaryKey?: string | ReadonlyArray<string> | undefined;
-}
+} & Writes;
 
 const toPaginator = (paginate: Paginate): Paginator =>
   typeof paginate === "string" ? { type: paginate } : paginate;
@@ -205,9 +203,6 @@ const endpointAtOf =
       : resolveEndpoint(spec, filled.path, lastValue);
   };
 
-const writesOf = ({ write, primaryKey }: AnyResourceOptions): Writes =>
-  write === "merge" ? { write, primaryKey: primaryKey ?? [] } : { write, primaryKey };
-
 export const rest = (options: RestOptions): RestSource => {
   validateOptions(options, "baseUrl");
 
@@ -250,8 +245,9 @@ export const rest = (options: RestOptions): RestSource => {
       concurrency: options.concurrency ?? 1,
       client,
     };
+    const writes: Writes = resourceOptions;
     const created = coreResource(name, {
-      ...writesOf(resourceOptions),
+      ...writes,
       table: resourceOptions.table,
       cursor: cursor === undefined ? undefined : { field: cursor.field, start: cursor.start },
       load: (context) => Stream.toAsyncIterable(loadPages(plan, context)),

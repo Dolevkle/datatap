@@ -415,6 +415,7 @@ describe("a run over a source that yields positions", () => {
                     resource: "items",
                     table: "items",
                     rowCount: 0,
+                    deletedCount: 0,
                     schemaChanges: [],
                   },
                 ],

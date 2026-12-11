@@ -17,6 +17,7 @@ const counted = <const Statuses extends ReadonlyArray<string>>(statuses: Statuse
     resource: Schema.String,
     table: Schema.String,
     rowCount: Schema.Int,
+    deletedCount: Schema.Int,
     schemaChanges: Schema.Array(SchemaChange),
   });
 

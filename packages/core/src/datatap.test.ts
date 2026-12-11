@@ -27,6 +27,7 @@ describe("datatap", () => {
         resource: "issues",
         table: "issues",
         rowCount: 2,
+        deletedCount: 0,
         schemaChanges: [{ kind: "create-table", table: destination.tables()[0] }],
       },
     ]);

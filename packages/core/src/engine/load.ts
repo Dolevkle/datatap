@@ -2,7 +2,8 @@ import { Clock, Effect, Pull, Schema, Stream } from "effect";
 import type { NonEmptyReadonlyArray } from "effect/Array";
 
 import type { Row, SchemaChange } from "../destination.ts";
-import { StateError, TableTakenOver } from "../errors.ts";
+import { DataError, StateError, TableTakenOver } from "../errors.ts";
+import { describeCause } from "../failure.ts";
 import type { ResourceResult } from "../outcomes.ts";
 import { positionOf } from "../position.ts";
 import type { Resource } from "../resource.ts";
@@ -31,6 +32,7 @@ type StoredProgress = NonNullable<StoredState["progress"]>;
 
 interface Written {
   readonly rowCount: number;
+  readonly deletedCount: number;
   readonly schemaChanges: ReadonlyArray<SchemaChange>;
 }
 
@@ -58,12 +60,27 @@ const carryAfter = (carry: Carry, closed: Closed): Carry => ({
   progress: closed.progress,
   tracker: closed.tracker,
   rowCount: carry.rowCount + closed.rowCount,
+  deletedCount: carry.deletedCount + closed.deletedCount,
   schemaChanges: [...carry.schemaChanges, ...closed.schemaChanges],
 });
 
-const lastRowPerKey = (rows: ReadonlyArray<Row>, table: TableSchema) => [
-  ...new Map(rows.map((row) => [primaryKeyOf(table, row), row])).values(),
+interface Operation {
+  readonly row: Row;
+  readonly deleted: boolean;
+}
+
+const lastOperationPerKey = (operations: ReadonlyArray<Operation>, table: TableSchema) => [
+  ...new Map(
+    operations.map((operation) => [primaryKeyOf(table, operation.row), operation]),
+  ).values(),
 ];
+
+const keyOf = (table: TableSchema, row: Row): Row =>
+  Object.fromEntries(
+    table.columns
+      .filter(({ primaryKey }) => primaryKey)
+      .map(({ name }) => [name, row[name] ?? null]),
+  );
 
 const sameProgress = (left: StoredProgress | undefined, right: StoredProgress | undefined) =>
   left?.loadId === right?.loadId && left?.position === right?.position;
@@ -165,7 +182,41 @@ export const loadResource = Effect.fn("loadResource")(function* (
     let claimed: Claim | undefined;
     let pending: Array<unknown> = [];
     let pulled = 0;
-    let written: Written = { rowCount: 0, schemaChanges: [] };
+    let written: Written = { rowCount: 0, deletedCount: 0, schemaChanges: [] };
+
+    if (resource.deleted !== undefined && transaction.delete === undefined) {
+      return yield* new DataError({
+        resource: resource.name,
+        message: `Resource "${resource.name}" marks records as deleted, but destination "${client.destination}" does not support deletes.`,
+        hint: "Remove the deleted option, or load into a destination that supports deletes.",
+      });
+    }
+
+    const remove = transaction.delete;
+
+    const markDeleted = (records: ReadonlyArray<object>) => {
+      const { deleted } = resource;
+
+      return deleted === undefined
+        ? Effect.succeed(records.map(() => false))
+        : Effect.try({
+            try: () =>
+              records.map((record) => {
+                const verdict: unknown = deleted(record);
+
+                if (typeof verdict !== "boolean") {
+                  throw new TypeError(`it returned ${String(verdict)}, not a boolean`);
+                }
+
+                return verdict;
+              }),
+            catch: (cause) =>
+              new DataError({
+                resource: resource.name,
+                message: `The deleted function of resource "${resource.name}" failed: ${describeCause(cause)}`,
+              }),
+          });
+    };
 
     const claimTable = Effect.fnUntraced(function* () {
       const current = yield* decodeState(resource.table, yield* transaction.claim(resource.table));
@@ -211,22 +262,44 @@ export const loadResource = Effect.fn("loadResource")(function* (
         yield* transaction.applySchemaChanges(evolution.changes);
       }
 
-      yield* resource.write === "merge"
-        ? transaction.upsert(evolution.table, lastRowPerKey(evolution.rows, evolution.table))
-        : transaction.insert(evolution.table, evolution.rows);
+      const flags = yield* markDeleted(records);
+      const deletedCount = flags.filter(Boolean).length;
+      const liveCount = evolution.rows.length - deletedCount;
+
+      if (resource.write === "merge") {
+        const survivors = lastOperationPerKey(
+          evolution.rows.map((row, index) => ({ row, deleted: flags[index] === true })),
+          evolution.table,
+        );
+        const live = survivors.filter(({ deleted }) => !deleted).map(({ row }) => row);
+        const gone = survivors
+          .filter(({ deleted }) => deleted)
+          .map(({ row }) => keyOf(evolution.table, row));
+
+        if (live.length > 0) {
+          yield* transaction.upsert(evolution.table, live);
+        }
+
+        if (gone.length > 0 && remove !== undefined) {
+          yield* remove(evolution.table, gone);
+        }
+      } else {
+        yield* transaction.insert(evolution.table, evolution.rows);
+      }
 
       const updated: Claim = { ...open, table: evolution.table };
 
       claimed = updated;
       written = {
-        rowCount: written.rowCount + evolution.rows.length,
+        rowCount: written.rowCount + liveCount,
+        deletedCount: written.deletedCount + deletedCount,
         schemaChanges: [...written.schemaChanges, ...evolution.changes],
       };
 
       yield* progress.report({
         kind: "batch-loaded",
         resource: resource.name,
-        rows: evolution.rows.length,
+        rows: liveCount,
         totalRows: carry.rowCount + written.rowCount,
         estimatedTotal,
       });
@@ -315,6 +388,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
     resource: resource.name,
     table: resource.table,
     rowCount: committed.rowCount,
+    deletedCount: committed.deletedCount,
     schemaChanges: committed.schemaChanges,
   });
 
@@ -332,6 +406,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
       progress: hint.progress,
       tracker: undefined,
       rowCount: 0,
+      deletedCount: 0,
       schemaChanges: [],
     };
 

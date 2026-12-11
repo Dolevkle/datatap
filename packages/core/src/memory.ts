@@ -113,6 +113,15 @@ export const memory = (): MemoryDestination => {
           }
         }
       },
+      delete: async (schema, keys) => {
+        const doomed = new Set(keys.map((key) => primaryKeyOf(schema, key)));
+        const rows = workingTable(schema).rows.filter(
+          (row) => !doomed.has(primaryKeyOf(schema, row)),
+        );
+
+        working.set(schema.name, { rows, positions: undefined });
+        tables.set(schema.name, { schema, rows });
+      },
       writeState: async (table, state) => {
         states.set(table, state);
       },

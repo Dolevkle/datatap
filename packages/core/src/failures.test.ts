@@ -73,6 +73,7 @@ describe("failed runs", () => {
         resource: "good",
         table: "good",
         rowCount: 1,
+        deletedCount: 0,
         schemaChanges: [{ kind: "create-table", table: destination.tables()[0] }],
       },
       { status: "failed", resource: "bad", table: "bad" },

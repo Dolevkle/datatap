@@ -39,11 +39,14 @@ export type ResourceOptions<
   readonly load: (context: ResourceContext) => Items;
 };
 
+type RecordPredicate = { accepts(record: unknown): boolean }["accepts"];
+
 export interface Resource {
   readonly name: string;
   readonly table: string;
   readonly write: "append" | "replace" | "merge";
   readonly primaryKey: ReadonlyArray<string>;
+  readonly deleted: RecordPredicate | undefined;
   readonly cursor: { readonly field: string; readonly start: CursorValue | undefined } | undefined;
   readonly load: (context: ResourceContext) => ResourceItems;
 }
@@ -67,11 +70,18 @@ export const resource = <Items extends ResourceItems, Row = RowOf<Items>>(
     throw new TypeError(`Resource "${name}" uses write: "merge", which needs a primaryKey.`);
   }
 
+  if (options.deleted !== undefined && write !== "merge") {
+    throw new TypeError(
+      `Resource "${name}" sets deleted, which needs write: "merge", not "${write}".`,
+    );
+  }
+
   return {
     name: requireName("resource", name),
     table: normalizeIdentifier(options.table ?? name),
     write,
     primaryKey,
+    deleted: options.deleted,
     cursor:
       options.cursor === undefined
         ? undefined

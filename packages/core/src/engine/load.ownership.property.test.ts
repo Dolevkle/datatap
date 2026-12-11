@@ -57,6 +57,7 @@ const overtaken = (destination: MemoryDestination, at: number, mode: Mode) => {
       let transactions = 0;
 
       return DestinationClient.of({
+        destination: real.destination,
         readState: real.readState,
         transaction: (signal, work) =>
           Effect.suspend(() => {
