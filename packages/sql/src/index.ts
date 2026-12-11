@@ -3,7 +3,7 @@ export { sqlDestination } from "./destination.ts";
 export type { SqlDestinationOptions } from "./destination.ts";
 export { castStateAsText, onConflictDoUpdate, orderNullsFirst } from "./dialect.ts";
 export type { SqlDialect } from "./dialect.ts";
-export { SqlDriver } from "./driver.ts";
+export { SqlDriver, writeWithStatements } from "./driver.ts";
 export type { OpenTransaction } from "./driver.ts";
 export { SqlReadError } from "./errors.ts";
 export { decimalOf, integerOf, isoTimestamptz } from "./decode.ts";

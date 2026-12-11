@@ -1,5 +1,5 @@
 import { attempt } from "@datatap/core/internal";
-import { createStateTable, SqlDriver } from "@datatap/sql";
+import { createStateTable, SqlDriver, writeWithStatements } from "@datatap/sql";
 import type { OpenTransaction, SqlStatement } from "@datatap/sql";
 import { Effect, Layer } from "effect";
 
@@ -52,6 +52,7 @@ export const sqliteDriver = (location: SqliteLocation, busyTimeoutMs: number) =>
       return SqlDriver.of({
         dialect: sqliteDialect,
         execute,
+        write: writeWithStatements(sqliteDialect, execute),
         query: (statement) =>
           retryBusy(attempt(() => prepared(database, statement).all(...bindable(statement)))),
         open,

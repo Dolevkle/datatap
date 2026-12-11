@@ -5,6 +5,7 @@ import { Effect, Layer, Schema } from "effect";
 import type { SqlDialect } from "./dialect.ts";
 import { SqlDriver } from "./driver.ts";
 import type { SqlStatement } from "./statement.ts";
+import { writeRows } from "./tables.ts";
 
 const intBetween = (minimum: number, maximum: number) =>
   Schema.Int.check(Schema.isBetween({ minimum, maximum }));
@@ -111,6 +112,10 @@ export const withDriver = (script: DriverScript = {}) => {
     execute: (statement) => note(`execute ${show(statement)}`),
     query: (statement) =>
       note(`query ${show(statement)}`).pipe(Effect.as(script.rows?.(statement) ?? [])),
+    write: (table, rows, mode) =>
+      Effect.forEach(writeRows(TEST_DIALECT, table, rows, mode), (statement) =>
+        note(`execute ${show(statement)}`),
+      ),
     open: (table) =>
       note(`open ${table}`).pipe(
         Effect.andThen(script.beforeOpen ?? Effect.void),
