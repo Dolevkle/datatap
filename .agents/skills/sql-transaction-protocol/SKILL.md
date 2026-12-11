@@ -97,7 +97,7 @@ The actions `DuckdbBeginsBeforeLock`, `EngineRollsBackEarly` and `CommitAbandone
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff 9f4858f170ef98aeee21af6a5dfd39270083737d -- \
+   git diff 8477745287d04f18b6b8c887991ee12609a5f6e8 -- \
      packages/sql/src/connection.ts packages/sql/src/driver.ts \
      packages/sqlite/src/driver.ts packages/sqlite/src/busy.ts \
      packages/postgres/src/driver.ts packages/postgres/src/connection.ts \
@@ -113,7 +113,7 @@ The actions `DuckdbBeginsBeforeLock`, `EngineRollsBackEarly` and `CommitAbandone
 
 ## Coverage record
 
-- **Sync commit:** `9f4858f170ef98aeee21af6a5dfd39270083737d`
+- **Sync commit:** `8477745287d04f18b6b8c887991ee12609a5f6e8`
 - **Covered files and functions:**
   - `packages/sql/src/connection.ts`: `Phase` (`:11-14`), `open` (`:38-47`), `finish` (`:49-60`), `claim`, `commit`, `rollback` (`:63-77`), `begin` (`:88`).
   - `packages/core/src/internal.ts`: `untilAborted` (`:42-57`), the `claim`, `commit` and `rollback` wrappers of `fromEffect` (`:81-89`).
