@@ -1,5 +1,5 @@
-import { SqlDriver, createStateTable } from "@datatap/sql";
-import type { OpenTransaction } from "@datatap/sql";
+import { SqlDriver, createStateTable, writeWithStatements } from "@datatap/sql";
+import type { OpenTransaction, SqlStatement } from "@datatap/sql";
 import { Effect, Layer } from "effect";
 
 import { PostgresClient } from "./connection.ts";
@@ -68,9 +68,13 @@ export const postgresDriver = (location: PostgresLocation, schema: string) =>
         ),
       );
 
+      const execute = (statement: SqlStatement) =>
+        Effect.asVoid(run(statement.sql, statement.values));
+
       return SqlDriver.of({
         dialect,
-        execute: (statement) => Effect.asVoid(run(statement.sql, statement.values)),
+        execute,
+        write: writeWithStatements(dialect, execute),
         query: (statement) =>
           Effect.map(run(statement.sql, statement.values), (result) => result.rows),
         open,

@@ -3,6 +3,7 @@ import { createStateTable, SqlDriver } from "@datatap/sql";
 import type { OpenTransaction, SqlStatement } from "@datatap/sql";
 import { Effect, Exit, Layer, Schema, Scope } from "effect";
 
+import { appendWriter } from "./append.ts";
 import { DuckdbConnection } from "./connection.ts";
 import type { DuckdbLocation } from "./connection.ts";
 import { duckdbDialect } from "./dialect.ts";
@@ -74,6 +75,12 @@ export const duckdbDriver = (location: DuckdbLocation) =>
           }),
         );
 
-      return SqlDriver.of({ dialect: duckdbDialect, execute, query, open });
+      return SqlDriver.of({
+        dialect: duckdbDialect,
+        execute,
+        write: appendWriter(connection),
+        query,
+        open,
+      });
     }),
   ).pipe(Layer.provide(DuckdbConnection.layer(location)));
