@@ -96,7 +96,7 @@ Line numbers are for `packages/filesystem/src/filesystem.ts` unless another file
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff c94dd5d6ae0d4aeefce85634033ded339cf34008 -- \
+   git diff 40ec5490fbd75d8e49803379b7bbe4f6676c0ff1 -- \
      packages/filesystem/src/filesystem.ts \
      packages/filesystem/src/state.ts \
      packages/filesystem/src/local-directory.ts \
@@ -113,7 +113,7 @@ Line numbers are for `packages/filesystem/src/filesystem.ts` unless another file
 
 ## Coverage record
 
-- **Sync commit:** `c94dd5d6ae0d4aeefce85634033ded339cf34008`
+- **Sync commit:** `40ec5490fbd75d8e49803379b7bbe4f6676c0ff1`
 - **Covered files and functions:**
   - `packages/filesystem/src/filesystem.ts`: `removeFiles`, `removeOrphans`, `conflictIfChanged`, `closeFile`, `openFile`, `write`, `upsert`, `completeFiles`, `storeRewrite`, `mergeFile`, `manifestOf`, `confirmWritten`, `writeManifest`, `completedKeys`, `claim`, `truncate`, `writeState`, `commit`, `rollback`.
   - `packages/filesystem/src/state.ts`: `loadState`, `isConflict`.

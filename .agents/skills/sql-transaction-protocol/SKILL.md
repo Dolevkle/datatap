@@ -62,7 +62,7 @@ Each run builds its driver once, then runs up to two engine transactions on that
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `PostgresSetupBegins`, `PostgresSetupLockGranted`, `PostgresSetupCommits` | `postgres/src/driver.ts:29-33` | The setup transaction that runs when the driver is built: `BEGIN`, the `datatap-setup` advisory lock, the schema and the state table, `COMMIT`. |
 | `PostgresSetupFails` | `postgres/src/connection.ts:39-54` | A setup statement fails or the run is cancelled. The layer's scope closes with a failure, and `release` destroys the connection, which ends its transaction and frees the setup lock. |
-| `DuckdbSetupTakesPermit`, `DuckdbSetupEnds`, `DuckdbSetupFails`, `DuckdbSetupWaitInterrupted` | `duckdb/src/driver.ts:41-43` | `locks.setup.withPermit(createStateTable)`: the permit is released however the statement ends, and a cancelled wait takes nothing. |
+| `DuckdbSetupTakesPermit`, `DuckdbSetupEnds`, `DuckdbSetupFails`, `DuckdbSetupWaitInterrupted` | `duckdb/src/driver.ts:42-44` | `locks.setup.withPermit(createStateTable)`: the permit is released however the statement ends, and a cancelled wait takes nothing. |
 | `NextTransaction` | `sql/src/connection.ts:36-37`, `:88` | `begin` gives a new transaction object, with the phase `idle`, on the same driver and connection. |
 | `CommitLandsButReportsFailure` | `postgres/src/driver.ts:36`, `sql/src/connection.ts:49-60` | The server commits, and the connection reports a failure. The phase stays `open`, so the engine's rollback still runs and closes it. |
 | `SignalFires`                                                   | `client.ts:125`, `:138`                                                      | `whenCancelled(signal)` wins `raceFirst`. The work fiber is interrupted, and the call in flight gets its `AbortSignal`.                                      |
@@ -73,13 +73,13 @@ Each run builds its driver once, then runs up to two engine transactions on that
 | `PostgresBegin`, `PostgresWaits`, `PostgresLockGranted`         | `postgres/src/driver.ts:42-55`                                               | `BEGIN`, then `pg_advisory_xact_lock`. The whole Postgres `open` is interruptible.                                                                           |
 | `PostgresInterrupted`                                           | `postgres/src/driver.ts:56-68`, `postgres/src/connection.ts:39-45`, `:72-73` | `onInterrupt` destroys the pool client. The server ends that backend, which rolls back and frees what it held.                                               |
 | `PostgresLockFails`                                             | `postgres/src/driver.ts:57-68`                                               | `onError` runs `ROLLBACK` on a connection that was not destroyed.                                                                                            |
-| `DuckdbTakesLock`, `DuckdbWaits`, `DuckdbWaitInterrupted`       | `duckdb/src/driver.ts:45-50`, `:68`, `duckdb/src/locks.ts`                   | `takeScoped(1)` on the table's semaphore under `restore`, the only interruptible part of the DuckDB `open`.                                                  |
-| `DuckdbBegin`, `DuckdbBeginFails`                               | `duckdb/src/driver.ts:69-70`                                                 | Uninterruptible. The snapshot the transaction reads is taken here. A failure closes the lock scope.                                                          |
+| `DuckdbTakesLock`, `DuckdbWaits`, `DuckdbWaitInterrupted`       | `duckdb/src/driver.ts:46-51`, `:69`, `duckdb/src/locks.ts`                   | `takeScoped(1)` on the table's semaphore under `restore`, the only interruptible part of the DuckDB `open`.                                                  |
+| `DuckdbBegin`, `DuckdbBeginFails`                               | `duckdb/src/driver.ts:70-71`                                                 | Uninterruptible. The snapshot the transaction reads is taken here. A failure closes the lock scope.                                                          |
 | `ReadsStateRow`                                                 | `sql/src/connection.ts:27-33`, `:63-66`                                      | `storedState`, interruptible, with the phase already `open`.                                                                                                 |
-| `WritesRowsAndState`                                            | `sql/src/connection.ts:67-75`                                                | Statements on the open transaction.                                                                                                                          |
+| `WritesRowsAndState`                                            | `sql/src/connection.ts:67-75`, each driver's `write`, `duckdb/src/append.ts` | Statements on the open transaction, on the run's own connection. `insert` and `upsert` call the driver's `write`: SQLite and Postgres run `writeRows` statements, DuckDB fills a temporary stage table through its Appender (one synchronous call) and runs one `INSERT ... SELECT`. Each `await` is a point where an interrupt can land, as before. |
 | `Commit`                                                        | `sql/src/connection.ts:49-60`, `:76`, `internal.ts:87-88`                    | `finish` closes the phase only after the driver's commit succeeded. The fiber is uninterruptible, and the engine does not race it.                           |
 | `SqliteCommitBusy`, `SqliteCommitGivesUp`                       | `sqlite/src/driver.ts:29`                                                    | SQLite marks its commit retry `interruptible`. Each `COMMIT` attempt is atomic, so a retry that times out or is interrupted committed nothing and stays open. |
-| `CommitFails`                                                   | `postgres/src/driver.ts:36`, `duckdb/src/driver.ts:52-59`                    | Postgres and DuckDB end a transaction whose `COMMIT` failed. DuckDB also releases the table lock (`ensuring(end)`).                                          |
+| `CommitFails`                                                   | `postgres/src/driver.ts:36`, `duckdb/src/driver.ts:53-60`                    | Postgres and DuckDB end a transaction whose `COMMIT` failed. DuckDB also releases the table lock (`ensuring(end)`).                                          |
 | `Rollback`                                                      | `sql/src/connection.ts:49-60`, `:77`, each driver's `rollback`               | `finish` runs the driver's rollback only when the phase is `open`.                                                                                           |
 
 The actions `DuckdbBeginsBeforeLock`, `EngineRollsBackEarly` and `CommitAbandonedWhileItLands` exist only for the broken variants.
@@ -91,17 +91,17 @@ The actions `DuckdbBeginsBeforeLock`, `EngineRollsBackEarly` and `CommitAbandone
 - A lock is exclusive: the SQLite write lock, a Postgres advisory lock and an Effect `Semaphore` of one permit are trusted.
 - A destroyed Postgres connection's backend ends at once. On Postgres 14 and later it takes up to `client_connection_check_interval` (1 s), and on older servers it lingers until the holder commits.
 - `ROLLBACK` succeeds. A SQLite or DuckDB `COMMIT` either lands or fails cleanly, because the call is in process. A Postgres `COMMIT` can also land while the connection reports a failure.
-- Not covered: the SQL text, batching and the state table's content (`tables.ts`, `state.ts`), `readState` outside a transaction, and three or more runs. The DuckDB lock registry's reference count (`locks.ts` `fileLocks`) is not modelled either: it is a counter that one synchronous `acquireRelease` changes, with no step another fiber can interleave, so a unit test fits it better than a model.
+- Not covered: the SQL text, batching, the DuckDB Appender write (`append.ts`) and the state table's content (`tables.ts`, `state.ts`). That rows written in a transaction disappear when it rolls back is a test's job: making `append.ts` commit after each batch fails the destination contract in `packages/duckdb/src/duckdb.property.test.ts` and `packages/duckdb/src/failures.test.ts`. Also not covered: `readState` outside a transaction, and three or more runs. The DuckDB lock registry's reference count (`locks.ts` `fileLocks`) is not modelled either: it is a counter that one synchronous `acquireRelease` changes, with no step another fiber can interleave, so a unit test fits it better than a model.
 
 ## Workflow when changing covered code
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff c94dd5d6ae0d4aeefce85634033ded339cf34008 -- \
+   git diff 9f4858f170ef98aeee21af6a5dfd39270083737d -- \
      packages/sql/src/connection.ts packages/sql/src/driver.ts \
      packages/sqlite/src/driver.ts packages/sqlite/src/busy.ts \
      packages/postgres/src/driver.ts packages/postgres/src/connection.ts \
-     packages/duckdb/src/driver.ts packages/duckdb/src/locks.ts \
+     packages/duckdb/src/driver.ts packages/duckdb/src/locks.ts packages/duckdb/src/append.ts \
      packages/core/src/internal.ts packages/core/src/engine/client.ts
    ```
 2. If you changed where a wait is interruptible, what runs on a failed or interrupted `open`, when the phase changes, or what `commit` and `rollback` do, change the actions in `verify/formal/sql-transaction/SqlTransaction.tla` to match, and add each new action to both `Step` and `Next`. One action is one stretch of code that an interrupt or another run cannot split. A broken variant is a branch on `Is("<name>")` in the spec plus an entry in `model.json`. A new SQL driver gets its own `Driver` value, its own `open` actions, a configuration in `model.json` and a chart configuration.
@@ -113,12 +113,13 @@ The actions `DuckdbBeginsBeforeLock`, `EngineRollsBackEarly` and `CommitAbandone
 
 ## Coverage record
 
-- **Sync commit:** `c94dd5d6ae0d4aeefce85634033ded339cf34008`
+- **Sync commit:** `9f4858f170ef98aeee21af6a5dfd39270083737d`
 - **Covered files and functions:**
   - `packages/sql/src/connection.ts`: `Phase` (`:11-14`), `open` (`:38-47`), `finish` (`:49-60`), `claim`, `commit`, `rollback` (`:63-77`), `begin` (`:88`).
   - `packages/core/src/internal.ts`: `untilAborted` (`:42-57`), the `claim`, `commit` and `rollback` wrappers of `fromEffect` (`:81-89`).
   - `packages/core/src/engine/client.ts`: `untilSettled` (`:12-28`), `transaction` (`:121-152`).
   - `packages/sqlite/src/driver.ts`: `transaction` (`:28-31`), `open` (`:33-49`). `packages/sqlite/src/busy.ts`: `retryWhileBusy`.
   - `packages/postgres/src/driver.ts`: the setup transaction (`:29-33`), `transaction` (`:35-40`), `open` (`:42-69`). `packages/postgres/src/connection.ts`: `release` and the client's `acquireRelease` (`:39-55`), `destroy`, `destroyed`.
-  - `packages/duckdb/src/driver.ts`: the setup permit (`:41-43`), `open` (`:45-75`).
+  - `packages/duckdb/src/driver.ts`: the setup permit (`:42-44`), `open` (`:46-76`). `packages/duckdb/src/append.ts`: `appendWriter`, as one `WritesRowsAndState` step.
+  - `packages/sql/src/connection.ts` `insert` and `upsert` (`:70-71`) call `SqlDriver.write`; `writeWithStatements` in `packages/sql/src/driver.ts` is the SQLite and Postgres `write`.
 - **Replayed against the code at the sync commit:** removing the `onError` rollback from the SQLite `open` fails `packages/sqlite/src/sqlite.open.test.ts`, as `sqlite-no-rollback-on-failed-open` predicts.

@@ -85,7 +85,7 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff f4453e8e180a83fc96b6e7ea2b9cf95464efa72e -- \
+   git diff 40ec5490fbd75d8e49803379b7bbe4f6676c0ff1 -- \
      packages/rest/src/token-cache.ts \
      packages/rest/src/client.ts
    ```
@@ -98,7 +98,7 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 
 ## Coverage record
 
-- **Sync commit:** `f4453e8e180a83fc96b6e7ea2b9cf95464efa72e`
+- **Sync commit:** `40ec5490fbd75d8e49803379b7bbe4f6676c0ff1`
 - **Covered files and functions:**
   - `packages/rest/src/token-cache.ts`: `TokenState` (`:8-11`), `Step` (`:13-16`), `expiryOf` (`:26-34`), `stepOf` (`:38-48`), `settle` (`:50-62`), `accessToken` (`:64-95`), `discardToken` (`:97-98`).
   - `packages/rest/src/client.ts`: `credentialsFor` (`:220-240`), `sendOnce` (`:247-280`), `send` (`:282-293`).
