@@ -147,4 +147,21 @@ describe("the DuckDB driver", () => {
       expect(yield* Effect.promise(() => connectionCount(connection))).toBe(baseline);
     }),
   );
+
+  it.effect("writes no rows without touching the table or leaving a stage behind", () =>
+    Effect.gen(function* () {
+      const { instance } = yield* memoryDatabase;
+      const driver = yield* driverOn({ instance });
+      const table = {
+        name: "t",
+        writeDisposition: "append",
+        columns: [{ name: "id", type: "bigint", primaryKey: false }],
+      } as const;
+
+      yield* driver.write(table, [], "insert");
+      yield* driver.write(table, [], "upsert");
+
+      expect(yield* driver.query(sql(tables))).toStrictEqual([]);
+    }),
+  );
 });
