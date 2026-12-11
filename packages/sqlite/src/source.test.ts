@@ -263,4 +263,27 @@ describe("sqliteSource", () => {
     expect(() => sqliteSource({ database, busyTimeoutMs: -1 })).toThrow(TypeError);
     expect(() => sqliteSource({ database, busyTimeoutMs: 1.5 })).toThrow(TypeError);
   });
+
+  it("deletes the rows of table rows the deleted function marks", async () => {
+    database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, removed INTEGER)");
+    database.exec("INSERT INTO items VALUES (1, 0), (2, 0), (3, 0)");
+
+    const destination = memory();
+    const tap = datatap({ destination });
+    const items = sqliteSource({ database }).table("items", {
+      write: "merge",
+      primaryKey: "id",
+      deleted: (row) => "removed" in row && row.removed === 1,
+    });
+
+    await tap.run(items);
+    database.exec("UPDATE items SET removed = 1 WHERE id = 2");
+
+    const second = await tap.run(items);
+
+    expect(destination.rows("items").map((row) => row["id"])).toStrictEqual([1, 3]);
+    expect([second.resources[0]?.rowCount, second.resources[0]?.deletedCount]).toStrictEqual([
+      2, 1,
+    ]);
+  });
 });

@@ -238,4 +238,33 @@ describe("rest", () => {
 
     expect(columnValues(destination, "things", "id")).toStrictEqual([1]);
   });
+
+  it("deletes the rows of records the deleted function marks", async () => {
+    let things = [
+      { id: 1, removed: false },
+      { id: 2, removed: false },
+      { id: 3, removed: false },
+    ];
+
+    server.use(http.get(`${API}/things`, () => HttpResponse.json(things)));
+
+    const destination = memory();
+    const tap = datatap({ destination });
+    const api = rest({ baseUrl: API }).resource("things", {
+      write: "merge",
+      primaryKey: "id",
+      deleted: (thing) => thing["removed"] === true,
+    });
+
+    await tap.run(api);
+
+    things = [{ id: 2, removed: true }];
+
+    const second = await tap.run(api);
+
+    expect(columnValues(destination, "things", "id")).toStrictEqual([1, 3]);
+    expect([second.resources[0]?.rowCount, second.resources[0]?.deletedCount]).toStrictEqual([
+      0, 1,
+    ]);
+  });
 });

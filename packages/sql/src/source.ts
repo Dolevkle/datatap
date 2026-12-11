@@ -5,6 +5,7 @@ import type {
   Position,
   Resource,
   ResourceContext,
+  ResourceItems,
   Writes,
 } from "@datatap/core";
 import { LOAD_ID_COLUMN } from "@datatap/core/internal";
@@ -24,7 +25,7 @@ export interface SqlSource {
   readonly table: (name: string, options?: SqlTableOptions) => Resource;
 }
 
-export type SqlTableOptions = Writes & {
+export type SqlTableOptions = Writes<SourceRow> & {
   readonly table?: string | undefined;
   readonly cursor?:
     | { readonly field: string; readonly start?: CursorValue | undefined }
@@ -149,7 +150,7 @@ export const sqlSource = (options: SqlSourceOptions): SqlSource => ({
       });
     };
 
-    return coreResource(name, {
+    return coreResource<ResourceItems, SourceRow>(name, {
       ...tableOptions,
       load: (context) =>
         Stream.toAsyncIterable(
