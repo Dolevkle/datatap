@@ -20,7 +20,11 @@ const definitionType = (column: ColumnSchema, merges: boolean) =>
 const definition = (column: ColumnSchema, merges: boolean) =>
   `${quoteIdentifier(column.name)} ${definitionType(column, merges)}`;
 
-export const createTable = (name: string, table: TableSchema) => {
+export const createTable = (
+  name: string,
+  table: TableSchema,
+  verb: "CREATE TABLE" | "CREATE OR REPLACE TABLE" = "CREATE TABLE",
+) => {
   const merges = table.writeDisposition === "merge";
   const columns = [
     ...table.columns.map((column) => definition(column, merges)),
@@ -34,12 +38,15 @@ export const createTable = (name: string, table: TableSchema) => {
     .join(", ");
 
   return merges
-    ? `CREATE TABLE ${quoteIdentifier(name)} (${columns}) ENGINE = ReplacingMergeTree(${quoteIdentifier(VERSION_COLUMN)}, ${quoteIdentifier(DELETED_COLUMN)}) ORDER BY (${keys})`
-    : `CREATE TABLE ${quoteIdentifier(name)} (${columns}) ENGINE = MergeTree ORDER BY tuple()`;
+    ? `${verb} ${quoteIdentifier(name)} (${columns}) ENGINE = ReplacingMergeTree(${quoteIdentifier(VERSION_COLUMN)}, ${quoteIdentifier(DELETED_COLUMN)}) ORDER BY (${keys})`
+    : `${verb} ${quoteIdentifier(name)} (${columns}) ENGINE = MergeTree ORDER BY tuple()`;
 };
 
 export const createLike = (name: string, source: string) =>
   `CREATE TABLE ${quoteIdentifier(name)} AS ${quoteIdentifier(source)}`;
+
+export const cloneTable = (name: string, source: string) =>
+  `CREATE OR REPLACE TABLE ${quoteIdentifier(name)} CLONE AS ${quoteIdentifier(source)}`;
 
 export const createLikeIfAbsent = (name: string, source: string) =>
   `CREATE TABLE IF NOT EXISTS ${quoteIdentifier(name)} AS ${quoteIdentifier(source)}`;

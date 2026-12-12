@@ -13,6 +13,7 @@ import { quoteIdentifier } from "./quoting.ts";
 import {
   addColumn,
   addColumnIfAbsent,
+  cloneTable,
   createLike,
   createLikeIfAbsent,
   createTable,
@@ -71,6 +72,9 @@ const decodeMarker = decodeOrFail(MarkerJson);
 
 const decodeFloor = decodeOrFail(Floor);
 
+const hasVersion = (columns: ReadonlyArray<{ readonly name: string }>) =>
+  columns.some(({ name }) => name === VERSION_COLUMN);
+
 const isCode = (error: DriverError, code: string) =>
   Predicate.hasProperty(error.cause, "code") && error.cause.code === code;
 
@@ -117,7 +121,7 @@ const columnsOf = (client: Client, name: string) =>
   client.query(LIST_COLUMNS, { name }).pipe(Effect.flatMap(decodeColumns));
 
 const versionFloor = Effect.fnUntraced(function* (client: Client, table: string) {
-  if (!(yield* columnsOf(client, table)).some(({ name }) => name === VERSION_COLUMN)) {
+  if (!hasVersion(yield* columnsOf(client, table))) {
     return 0;
   }
 
@@ -138,6 +142,11 @@ const apply = Effect.fnUntraced(function* (client: Client, table: string, pendin
       columnsOf(client, pending.stage),
       columnsOf(client, table),
     ]);
+
+    if (pending.truncate && hasVersion(staged) && !hasVersion(stored)) {
+      return yield* client.command(cloneTable(table, pending.stage));
+    }
+
     const present = new Set(stored.map(({ name }) => name));
 
     for (const column of staged) {
@@ -231,7 +240,7 @@ const transaction = (client: Client): EffectTransaction => {
 
     const staged: Staged = {
       ...begun,
-      versioned: (yield* columnsOf(client, stage)).some(({ name }) => name === VERSION_COLUMN),
+      versioned: hasVersion(yield* columnsOf(client, stage)),
     };
 
     phase = staged;
@@ -370,11 +379,16 @@ const transaction = (client: Client): EffectTransaction => {
       return state;
     }),
     applySchemaChanges: (changes) => Effect.forEach(changes, applyChange, { discard: true }),
-    truncate: Effect.fnUntraced(function* () {
+    truncate: Effect.fnUntraced(function* (table: TableSchema) {
       const staged = yield* stageFor(undefined);
+      const rebuilds = table.writeDisposition === "merge" && !staged.versioned;
 
-      yield* client.command(truncateTable(staged.stage));
-      phase = { ...staged, truncate: true };
+      yield* client.command(
+        rebuilds
+          ? createTable(staged.stage, table, "CREATE OR REPLACE TABLE")
+          : truncateTable(staged.stage),
+      );
+      phase = { ...staged, truncate: true, versioned: staged.versioned || rebuilds };
     }),
     insert: write,
     upsert: write,

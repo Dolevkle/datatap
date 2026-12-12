@@ -52,7 +52,7 @@ describe("a merge table created before it could hold deleted rows", () => {
         expect(outcome).toMatchObject({
           _tag: "DeleteNeedsVersionedTable",
           kind: "data",
-          hint: expect.stringMatching(/drop the table/i),
+          hint: expect.stringContaining("fullRefresh: true"),
         });
         expect(await readItems(client, table)).toStrictEqual([
           { id: 1, v: "new" },
@@ -104,6 +104,7 @@ describe("a merge table created before it could hold deleted rows", () => {
             { id: 1, v: "b", gone: false },
             { id: 2, v: "b", gone: false },
             { id: 3, v: "b", gone: false },
+            { id: 4, v: "b", gone: true },
           ]),
           { fullRefresh: true },
         );
