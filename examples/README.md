@@ -24,6 +24,21 @@ vpx examples/github-issues.ts facebook/react react.db
 | [`orders-parquet.ts`](orders-parquet.ts)       | A local CSV file to Parquet    | The filesystem destination: a merge by `order_id` into Parquet files in `lake/orders/`, the table's state object in `lake/_datatap/`, and a DuckDB query over the files `committedFiles()` lists. Set `S3_BUCKET` to write to S3 instead, with credentials from the AWS SDK's default chain.                                                                                                                                                                                                                                                                                                                                         |
 | [`orders-clickhouse.ts`](orders-clickhouse.ts) | A local CSV file to ClickHouse | The ClickHouse destination (`CLICKHOUSE_URL`, or the url as the argument, default `http://localhost:8123/default`): the same merge by `order_id` as `csv-orders.ts`, then a query with `FINAL`, which a `merge` table needs to show one row per key. The second run loads 0 rows.                                                                                                                                                                                                                                                                                                                                                    |
 
+## Deleting rows
+
+A `merge` resource takes `deleted: (record) => boolean` to remove the stored row of every record the source marks as removed. In [`sqlite-to-duckdb.ts`](sqlite-to-duckdb.ts), a soft-delete column in the source table is enough:
+
+```ts
+const orders = sqliteSource({ path: sourcePath }).table("orders", {
+  primaryKey: "id",
+  cursor: { field: "updated_at" },
+  write: "merge",
+  deleted: (row) => row["deleted_at"] !== null,
+});
+```
+
+Setting `deleted_at` and `updated_at` on an order makes the next run delete it from DuckDB, and `result.resources[0].deletedCount` counts the deletions. The marked row still moves the cursor. `rest().resource()`, `graphql().resource()` and every SQL source take the same option, and every destination supports it. ClickHouse keeps a deleted key as a tombstone row, so read a `merge` table with `FINAL`.
+
 ## Writing your own
 
 Start from the example closest to your source:
