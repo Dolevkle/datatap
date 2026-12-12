@@ -72,7 +72,7 @@ const rewriteJsonLines = (body: Uint8Array, losers: ReadonlySet<number>) => {
 export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
   const columns = table.columns.filter((column) => column.primaryKey);
   const names = new Set(columns.map((column) => column.name));
-  const latest = new Map<string, Occurrence>();
+  const latest = new Map<string, Occurrence | null>();
   const seen = columns.map((column) => ({ column, values: new Set<StoredValue>() }));
   const lost = new Map<string, Set<number>>();
 
@@ -157,25 +157,32 @@ export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
     return writer.getBytes().slice();
   };
 
-  return {
-    add: (file: string, firstRow: number, rows: ReadonlyArray<Row>) => {
-      rows.forEach((row, offset) => {
-        const parts = seen.map(({ column, values }) => {
-          const part = parquetValue(table, column, row[column.name]);
-          values.add(part);
+  const record = (
+    rows: ReadonlyArray<Row>,
+    occurrenceOf: (offset: number) => Occurrence | null,
+  ) => {
+    rows.forEach((row, offset) => {
+      const parts = seen.map(({ column, values }) => {
+        const part = parquetValue(table, column, row[column.name]);
+        values.add(part);
 
-          return part;
-        });
-        const key = parts.map(keyPart).join(",");
-        const previous = latest.get(key);
-
-        if (previous !== undefined) {
-          lostIn(previous.file).add(previous.row);
-        }
-
-        latest.set(key, { file, row: firstRow + offset });
+        return part;
       });
-    },
+      const key = parts.map(keyPart).join(",");
+      const previous = latest.get(key);
+
+      if (Predicate.isNotNullish(previous)) {
+        lostIn(previous.file).add(previous.row);
+      }
+
+      latest.set(key, occurrenceOf(offset));
+    });
+  };
+
+  return {
+    add: (file: string, firstRow: number, rows: ReadonlyArray<Row>) =>
+      record(rows, (offset) => ({ file, row: firstRow + offset })),
+    remove: (keys: ReadonlyArray<Row>) => record(keys, () => null),
     lostRows: (file: string): ReadonlySet<number> => lost.get(file) ?? new Set(),
     losers: async (storage: Storage, file: StoredFile) =>
       file.key.endsWith(".parquet")

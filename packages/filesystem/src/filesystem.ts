@@ -205,11 +205,21 @@ const transaction = (storage: Storage, options: FilesystemOptions): EffectTransa
     return { entry, file, firstRow };
   });
 
+  const mergeIndex = (table: TableSchema, entry: TableWrite) => {
+    entry.merge ??= keyIndex(table, bloomFilter);
+
+    return entry.merge;
+  };
+
   const upsert = Effect.fnUntraced(function* (table: TableSchema, rows: ReadonlyArray<Row>) {
     const { entry, file, firstRow } = yield* write(table, rows);
-    entry.merge ??= keyIndex(table, bloomFilter);
-    const merge = entry.merge;
+    const merge = mergeIndex(table, entry);
     yield* attempt(() => merge.add(file.key, firstRow, rows));
+  });
+
+  const remove = Effect.fnUntraced(function* (table: TableSchema, keys: ReadonlyArray<Row>) {
+    const merge = mergeIndex(table, tableWrite(table.name));
+    yield* attempt(() => merge.remove(keys));
   });
 
   const pendingFiles = () => [...tables.values()].flatMap((entry) => entry.files);
@@ -388,6 +398,7 @@ const transaction = (storage: Storage, options: FilesystemOptions): EffectTransa
       }),
     insert: (table, rows) => Effect.asVoid(write(table, rows)),
     upsert,
+    delete: remove,
     writeState: (table, state) =>
       Effect.sync(() => {
         written = { table, state };
