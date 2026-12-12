@@ -1,6 +1,5 @@
-import type { CursorValue, Resource, Writes } from "@datatap/core";
+import type { CursorValue, Resource, SourceRow, Writes } from "@datatap/core";
 import { sqlSource } from "@datatap/sql";
-import type { SourceRow } from "@datatap/sql";
 
 import { classifyMysqlError } from "./failures.ts";
 import type { MysqlOptions } from "./mysql.ts";
