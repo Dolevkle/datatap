@@ -40,32 +40,6 @@ export class CommitOutcomeUnknown extends Schema.TaggedError<
   }
 }
 
-export class MissingKey extends Schema.TaggedError<MissingKey, { readonly brand: unique symbol }>()(
-  "MissingKey",
-  { table: Schema.String, message: Schema.String },
-) {
-  get kind(): FailureKind {
-    return "data";
-  }
-
-  get hint() {
-    return "Redis stores each row under one key. Give the resource a primaryKey, or give redis() an entry for this table whose key function builds the key.";
-  }
-}
-
-export class InvalidKey extends Schema.TaggedError<InvalidKey, { readonly brand: unique symbol }>()(
-  "InvalidKey",
-  { message: Schema.String },
-) {
-  get kind(): FailureKind {
-    return "data";
-  }
-
-  get hint() {
-    return "A key function must return at least one part, no part may be null or undefined, and the first part must not be _datatap. Build the key only from fields that every row holds.";
-  }
-}
-
 const UNREACHABLE: FailureClassification = {
   kind: "transient",
   hint: "Redis refused, dropped or did not answer the connection. Check that the server is running and reachable, then run again.",

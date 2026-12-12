@@ -5,9 +5,10 @@ import { Effect, Random, Schema } from "effect";
 
 import type { RedisClient } from "./client.ts";
 import type { Entry } from "./entry.ts";
-import { CommitOutcomeUnknown, MissingKey, StagedRowsExpired, StateConflict } from "./failures.ts";
+import { CommitOutcomeUnknown, StagedRowsExpired, StateConflict } from "./failures.ts";
+import { DeleteKeyNeedsNonKeyColumn, MissingKey } from "./key-failures.ts";
 import type { Keyspace } from "./names.ts";
-import { COMMIT, STAGE } from "./scripts.ts";
+import { COMMIT, STAGE, TOMBSTONE } from "./scripts.ts";
 import { encodeRow } from "./values.ts";
 
 export type Entries = Readonly<Record<string, Entry>>;
@@ -69,6 +70,24 @@ const keyParts = (entries: Entries, table: TableSchema, row: Row) => {
   return [table.name, ...primaryKey.map((column) => row[column.name])];
 };
 
+const keyColumnsOnly = (table: TableSchema, key: Row): Row =>
+  new Proxy(key, {
+    get: (target, name) => {
+      if (typeof name !== "string") {
+        return undefined;
+      }
+
+      if (!Object.hasOwn(target, name)) {
+        throw new DeleteKeyNeedsNonKeyColumn({
+          table: table.name,
+          message: `The key function of ${table.name} reads ${name}, which is not a primary-key column, so a delete cannot tell which key the row was written under.`,
+        });
+      }
+
+      return target[name];
+    },
+  });
+
 const transaction = (client: RedisClient, keys: Keyspace, entries: Entries): EffectTransaction => {
   let phase: Phase = { kind: "idle" };
   let staged = 0;
@@ -77,22 +96,32 @@ const transaction = (client: RedisClient, keys: Keyspace, entries: Entries): Eff
 
   const send = (args: Array<string>) => attemptPromise(() => client.sendCommand(args));
 
-  const write = Effect.fnUntraced(function* (table: TableSchema, rows: ReadonlyArray<Row>) {
-    if (phase.kind !== "claimed") {
-      return yield* new DriverError({
-        cause: new Error("A Redis transaction writes only after it claims its table."),
-      });
-    }
+  const stageWith = (fieldsOf: (table: TableSchema, rows: ReadonlyArray<Row>) => Array<string>) =>
+    Effect.fnUntraced(function* (table: TableSchema, rows: ReadonlyArray<Row>) {
+      if (phase.kind !== "claimed") {
+        return yield* new DriverError({
+          cause: new Error("A Redis transaction writes only after it claims its table."),
+        });
+      }
 
-    const stage = keys.stage(phase.transaction);
-    const fields = yield* attempt(() =>
-      rows.flatMap((row) => [keys.row(keyParts(entries, table, row)), encodeRow(table, row)]),
-    );
+      const stage = keys.stage(phase.transaction);
+      const fields = yield* attempt(() => fieldsOf(table, rows));
 
-    staged += yield* send(["EVAL", STAGE, "1", stage, String(STAGE_TTL_MS), ...fields]).pipe(
-      Effect.flatMap(decodeAdded),
-    );
-  });
+      staged += yield* send(["EVAL", STAGE, "1", stage, String(STAGE_TTL_MS), ...fields]).pipe(
+        Effect.flatMap(decodeAdded),
+      );
+    });
+
+  const write = stageWith((table, rows) =>
+    rows.flatMap((row) => [keys.row(keyParts(entries, table, row)), encodeRow(table, row)]),
+  );
+
+  const remove = stageWith((table, rows) =>
+    rows.flatMap((row) => [
+      keys.row(keyParts(entries, table, keyColumnsOnly(table, row))),
+      TOMBSTONE,
+    ]),
+  );
 
   const commit = Effect.fnUntraced(function* () {
     const current = phase;
@@ -200,6 +229,7 @@ const transaction = (client: RedisClient, keys: Keyspace, entries: Entries): Eff
       }),
     insert: write,
     upsert: write,
+    delete: remove,
     writeState: (_table, state) =>
       Effect.sync(() => {
         written = state;

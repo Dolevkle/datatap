@@ -1,5 +1,5 @@
 import type { KeyPart, KeyParts } from "./entry.ts";
-import { InvalidKey } from "./failures.ts";
+import { InvalidKey } from "./key-failures.ts";
 
 const RESERVED = "_datatap";
 

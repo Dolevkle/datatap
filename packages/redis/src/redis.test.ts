@@ -3,13 +3,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { entry } from "./entry.ts";
-import {
-  CommitOutcomeUnknown,
-  InvalidKey,
-  MissingKey,
-  StagedRowsExpired,
-  StateConflict,
-} from "./failures.ts";
+import { CommitOutcomeUnknown, StagedRowsExpired, StateConflict } from "./failures.ts";
+import { InvalidKey, MissingKey } from "./key-failures.ts";
 import { redis } from "./redis.ts";
 import {
   freshPrefix,

@@ -3,10 +3,18 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { entry } from "./entry.ts";
-import { InvalidKey, MissingKey, StagedRowsExpired } from "./failures.ts";
+import { StagedRowsExpired } from "./failures.ts";
+import { DeleteKeyNeedsNonKeyColumn, InvalidKey, MissingKey } from "./key-failures.ts";
 import { redis } from "./redis.ts";
 import { freshPrefix, messageOf, snapshot, sharedClient } from "./redis.test-utils.ts";
-import { commitRound, settled, signal, stageWrites, tableOf } from "./transactions.test-utils.ts";
+import {
+  commitRound,
+  deleteIds,
+  settled,
+  signal,
+  stageWrites,
+  tableOf,
+} from "./transactions.test-utils.ts";
 
 const items = tableOf("items", "merge");
 
@@ -132,6 +140,118 @@ describe("a Redis transaction's lifecycle", () => {
     }),
   );
 
+  it.effect(
+    "stages a deletion beside the rows, removes nothing until it commits, and leaves the row at a rollback",
+    () =>
+      Effect.promise(async () => {
+        const keyPrefix = freshPrefix("tombstone");
+        const destination = redis({ client, keyPrefix });
+
+        await commitRound(destination, items, false, [[{ id: 1, v: "kept" }]], "seed");
+
+        const connection = await destination.connect();
+        const transaction = await stageWrites(
+          connection,
+          items,
+          true,
+          [[{ id: 2, v: "new" }]],
+          "next",
+          [1],
+        );
+        const before = await snapshot(client, keyPrefix);
+
+        await transaction.rollback();
+        await connection.close();
+
+        const committed = {
+          rows: { "items:1": { id: 1, v: "kept" } },
+          expiring: [],
+          tables: { items: { version: 1, state: "seed", keys: ["items:1"] } },
+        };
+
+        expect({ before, after: await snapshot(client, keyPrefix) }).toStrictEqual({
+          before: { ...committed, staged: [{ "items:1": null, "items:2": { id: 2, v: "new" } }] },
+          after: { ...committed, staged: [] },
+        });
+      }),
+  );
+
+  it.effect("fails and keeps the row when the staged deletion is gone between two batches", () =>
+    Effect.promise(async () => {
+      const keyPrefix = freshPrefix("tombstone-expired");
+      const destination = redis({ client, keyPrefix });
+
+      await commitRound(destination, items, false, [[{ id: 1, v: "kept" }]], "seed");
+
+      const connection = await destination.connect();
+      const transaction = await connection.begin();
+
+      await transaction.claim("items", signal);
+      await deleteIds(transaction, items, [1]);
+
+      const stages = await client.sendCommand(["KEYS", `${keyPrefix}:_datatap:stage:*`]);
+
+      await client.sendCommand(["DEL", String(stages)]);
+      await deleteIds(transaction, items, [2]);
+      await transaction.writeState("items", "next");
+
+      const reported = await settled(transaction.commit(signal));
+
+      await connection.close();
+
+      expect({ reported, stored: await snapshot(client, keyPrefix) }).toStrictEqual({
+        reported: new StagedRowsExpired({
+          table: "items",
+          message: "The rows staged for items were gone at the commit.",
+        }),
+        stored: {
+          rows: { "items:1": { id: 1, v: "kept" } },
+          expiring: [],
+          tables: { items: { version: 1, state: "seed", keys: ["items:1"] } },
+          staged: [],
+        },
+      });
+    }),
+  );
+
+  it.effect("removes the row under the key its entry gave it, and the key of an expired row", () =>
+    Effect.promise(async () => {
+      const keyPrefix = freshPrefix("tombstone-entry");
+      const destination = redis({
+        client,
+        keyPrefix,
+        entries: { items: entry({ ...byId, ttlMs: 3_600_000 }) },
+      });
+
+      await commitRound(
+        destination,
+        items,
+        false,
+        [
+          [
+            { id: 1, v: "a" },
+            { id: 2, v: "b" },
+          ],
+        ],
+        "seed",
+      );
+      await client.sendCommand(["DEL", `${keyPrefix}:item:2`]);
+
+      const connection = await destination.connect();
+      const transaction = await stageWrites(connection, items, true, [], "next", [1, 2, 3]);
+
+      await transaction.commit(signal);
+      await connection.close();
+
+      expect(await snapshot(client, keyPrefix)).toStrictEqual({
+        rows: {},
+        expiring: [],
+        tables: { items: { version: 2, state: "next", keys: [] } },
+        staged: [],
+      });
+    }),
+  );
+
   it.effect("claims one table, once, and writes only after the claim", () =>
     Effect.promise(async () => {
       const connection = await redis({ client, keyPrefix: freshPrefix("claim") }).connect();
@@ -225,6 +345,47 @@ describe.each(REJECTED_KEYS)("a batch with $name", ({ table, entries, failure })
         message: failure.message,
         kind: "data",
         stored: { rows: {}, expiring: [], tables: {}, staged: [] },
+      });
+    }),
+  );
+});
+
+describe("a deletion under an entry whose key function reads a column outside the primary key", () => {
+  const client = sharedClient();
+
+  it.effect("writes the row, fails as data on the deletion, and stages no tombstone", () =>
+    Effect.promise(async () => {
+      const keyPrefix = freshPrefix("tombstone-key");
+      const connection = await redis({
+        client,
+        keyPrefix,
+        entries: { items: entry({ key: (row) => ["item", row["id"], row["v"]] }) },
+      }).connect();
+      const transaction = await connection.begin();
+
+      await transaction.claim("items", signal);
+      await transaction.upsert(items, [{ id: 1, v: "a" }]);
+
+      const reported = await settled(deleteIds(transaction, items, [1]));
+      const failure = new DeleteKeyNeedsNonKeyColumn({
+        table: "items",
+        message:
+          "The key function of items reads v, which is not a primary-key column, so a delete cannot tell which key the row was written under.",
+      });
+
+      await transaction.rollback();
+      await connection.close();
+
+      expect({ reported, message: messageOf(reported), kind: failure.kind }).toStrictEqual({
+        reported: failure,
+        message: failure.message,
+        kind: "data",
+      });
+      expect(await snapshot(client, keyPrefix)).toStrictEqual({
+        rows: {},
+        expiring: [],
+        tables: {},
+        staged: [],
       });
     }),
   );

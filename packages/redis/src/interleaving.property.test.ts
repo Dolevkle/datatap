@@ -8,6 +8,7 @@ import { freshPrefix, intercepting, snapshot, sharedClient } from "./redis.test-
 import {
   Batches,
   cached,
+  Gone,
   commitRound,
   isCommit,
   settled,
@@ -97,6 +98,7 @@ const Rounds = Schema.Struct({
   seed: Batches,
   first: Batches,
   second: Batches,
+  gone: Gone,
 });
 
 describe.each(INTERLEAVINGS)("a run that sends its commit $name", ({ sends, outcome, landed }) => {
@@ -105,7 +107,7 @@ describe.each(INTERLEAVINGS)("a run that sends its commit $name", ({ sends, outc
   it.effect.prop(
     "reports what happened to its rows, sends the commit at most twice, and leaves no staged rows",
     [Rounds],
-    ([{ write, seed, first, second }]) =>
+    ([{ write, seed, first, second, gone }]) =>
       Effect.promise(async () => {
         const keyPrefix = freshPrefix("inter");
         const table = tableOf("items", write);
@@ -127,14 +129,16 @@ describe.each(INTERLEAVINGS)("a run that sends its commit $name", ({ sends, outc
           }),
           keyPrefix,
         }).connect();
-        const transaction = await stageWrites(connection, table, true, first, "first");
+        const removed = write === "merge" ? gone : [];
+        const transaction = await stageWrites(connection, table, true, first, "first", removed);
         const reported = await settled(transaction.commit(signal));
 
         await connection.close();
 
         const batches = { first, second };
         const rows = landed.reduce(
-          (current, round) => cached("items", write, current, batches[round]),
+          (current, round) =>
+            cached("items", write, current, batches[round], round === "first" ? removed : []),
           cached("items", write, {}, seed),
         );
 
