@@ -211,10 +211,7 @@ const transaction = (client: Client): EffectTransaction => {
 
     const staged: Staged = {
       ...begun,
-      versioned:
-        created === undefined
-          ? (yield* columnsOf(client, stage)).some(({ name }) => name === VERSION_COLUMN)
-          : created.writeDisposition === "merge",
+      versioned: (yield* columnsOf(client, stage)).some(({ name }) => name === VERSION_COLUMN),
     };
 
     phase = staged;
