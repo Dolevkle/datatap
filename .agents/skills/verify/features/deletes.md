@@ -10,7 +10,6 @@ A `write: "merge"` resource with `deleted: (record) => boolean` removes the stor
 - `del-schema` a field that only deletion records carry (`deleted`) still adds its column.
 - `del-recreate` a key that was deleted and later comes back live is stored again under the new run's load id.
 - `del-idempotent` a run that sees only boundary records deletes and writes nothing.
-- `del-gated` a destination without a `delete` makes the run fail before it loads, so the journey runs only where `DELETE_DESTINATIONS` lists the destination.
 
 ## How to get to it (user POV)
 
@@ -20,10 +19,10 @@ A `write: "merge"` resource with `deleted: (record) => boolean` removes the stor
 
 Preconditions:
 
-- A destination that implements `delete`: SQLite, Postgres or DuckDB until the other destinations land. The one list is `DELETE_DESTINATIONS` at the top of `verify/scripts/journeys.sh`. Any other destination prints `skipped` with the reason. Add a destination to the list once its `delete` is merged, and the journey runs on it with no other change.
-- An empty SQLite or DuckDB path, or a Postgres URL from `postgres.sh up`. The journey runs with `run --deletes`, which gives `orders` `deleted: (row) => row["deleted"] === true`.
+- Any destination: every first-party destination implements `delete`, and the journey is in every destination's journey list in `verify/scripts/journeys.sh`.
+- The destination's baseline precondition from the [index](./README.md). The journey runs with `run --deletes`, which gives `orders` `deleted: (row) => row["deleted"] === true`.
 
-- **Whole journey.** `verify/scripts/journeys.sh --journey deletes --sqlite <file>`, `--duckdb <file>` or `--postgres <url>`.
+- **Whole journey.** `verify/scripts/journeys.sh --journey deletes` with `--sqlite <file>`, `--duckdb <file>`, `--postgres <url>`, `--mysql <url>`, `--clickhouse <url>`, `--redis <url>`, `--filesystem <dir>` (with or without `--format parquet`) or `--s3 <url>`.
 - **`deletes/seed` checks.** The 250 orders load as in `incremental/seed`. `deleted-counts` are 0, `orders-ids` is 1 to 250 and the stored schema has no `deleted` column.
 - **`deletes/retire` checks.** `serve --retire 5` serves orders 1 to 5 again as `{ status: "deleted", deleted: true }` with `updated_at` in July. The run asks once (`since` the seed's cursor, 7 rows: the two boundary orders and the five marked ones). `outcomes` has `orders:loaded:0`, `deleted-counts` has `orders: 5`, `orders-ids` is 6 to 250 and `orders-rows-per-load` is 245 rows of the seed's load id. The stored cursor is `2026-07-01T00:05:00.000Z` with boundary `[5]`, though no stored row has that time, and `orders-deleted-column` is true.
 - **`deletes/revive` checks.** `serve --retire 5 --revive 2` serves orders 1 and 2 live again (`status: "reopened"`, `deleted: false`, `updated_at` in August). The run asks `since` the retire cursor and gets 3 rows: the boundary order 5, which the filter drops, and the two live ones. `outcomes` has `orders:loaded:2`, `deleted-counts` is 0, `orders-ids` is 1, 2 and 6 to 250, and `orders-rows-per-load` is 245 seed rows and 2 rows of this run.
@@ -35,4 +34,6 @@ Preconditions:
 - The `orders` rows with ids 1 to 5 carry a different `updated_at` and `status` after `--retire`, so a run without `--deletes` stores them as live rows. `--deletes` is what turns the marker into a delete.
 - `check.cursor` compares the stored cursor with the newest stored row, which is wrong here: the cursor sits on a deleted record. The steps use `orders-state-cursor` only.
 - `snapshot.orderIds` lists every stored order id, in every destination's snapshot, so a wrong row removed shows up where a row count would not.
-- The mutation `deletes-never-applied` makes the engine skip the destination's `delete`. `deletes/retire.orders-ids` fails, and so do `retire.orders-rows`, `retire.orders-rows-per-load`, and the later steps' ids.
+- ClickHouse keeps a deleted key as a tombstone row (`_datatap_deleted = 1`) next to the row it replaces until a background merge, and a reader sees the table without them only through `FINAL`. The ClickHouse snapshot reads every `merge` table with `FINAL`, so `orders-ids`, `orders-rows` and `orders-rows-per-load` assert what a user reading with `FINAL` sees. The dump's `physicalRows` counts the table without `FINAL`: 255 after `retire` (250 rows and 5 tombstones) against 245 visible rows.
+- A destination without a `delete` makes a resource with `deleted` fail before it loads. No first-party destination lacks one, so no journey drives it; `load.deletes.property.test.ts` in `packages/core` covers it.
+- The mutation `deletes-never-applied` makes the engine skip the destination's `delete`. `deletes/retire.orders-ids` fails on every destination, and so do `retire.orders-rows`, `retire.orders-rows-per-load`, and the later steps' ids.
