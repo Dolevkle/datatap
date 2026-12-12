@@ -5,7 +5,8 @@
     "NoDuplicateRow",
     "SuccessImpliesCommitted",
     "ConflictImpliesNotCommitted",
-    "QuiescentTargetEqualsChain"
+    "QuiescentTargetEqualsChain",
+    "QuiescentKeyEqualsChain"
   ],
   "configs": [
     {
@@ -91,11 +92,39 @@
         "FailedMoves": "1",
         "FailedDrops": "0"
       }
+    },
+    {
+      "name": "w1 upsert,delete; w2 delete; w3 upsert; a commit may be ambiguous and a writer may crash",
+      "constants": {
+        "Writers": "{1, 2, 3}",
+        "Pick1": "8",
+        "Pick2": "7",
+        "Pick3": "6",
+        "Retries": "0",
+        "Crashes": "1",
+        "AmbiguousWrites": "1",
+        "FailedMoves": "0",
+        "FailedDrops": "0"
+      }
+    },
+    {
+      "name": "w1 delete,upsert; w2 upsert; w3 delete; a move may fail and is retried, and a commit's stage drop may fail",
+      "constants": {
+        "Writers": "{1, 2, 3}",
+        "Pick1": "9",
+        "Pick2": "6",
+        "Pick3": "7",
+        "Retries": "1",
+        "Crashes": "0",
+        "AmbiguousWrites": "0",
+        "FailedMoves": "1",
+        "FailedDrops": "1"
+      }
     }
   ],
   "variants": {
     "baseline": {
-      "description": "Faithful model of packages/clickhouse/src/protocol.ts: claim lists markers and stages once, then settles (apply the newest marker's pending stage and drop it, drop every listed stage at or below the newest marker, drop older markers); stage and insert touch only the stage; commit is marker CREATE TABLE (code 57 is a definite loss, any other error is ambiguous and keeps the stage), list again, apply, drop the stage (a failed drop leaves it and still succeeds); rollback after a commit attempt is a no-op; a commit without a stage writes no pending.",
+      "description": "Faithful model of packages/clickhouse/src/protocol.ts: claim lists markers and stages once, then settles (apply the newest marker's pending stage and drop it, drop every listed stage at or below the newest marker, drop older markers); stage and insert touch only the stage; commit is marker CREATE TABLE (code 57 is a definite loss, any other error is ambiguous and keeps the stage), list again, apply, drop the stage (a failed drop leaves it and still succeeds); rollback after a commit attempt is a no-op; a commit without a stage writes no pending. A delete is a row of the stage like an upsert (a tombstone with the same version column), so it moves, is recorded and is applied again exactly as any other row; at quiescence the newest committed upsert or delete of the key decides whether the key is visible.",
       "expected": null
     },
     "skip-verify": {
@@ -133,6 +162,14 @@
     "rollback-drops-stage-after-record": {
       "description": "When the apply of a recorded commit runs out of retries (CommitNotApplied), rollback drops the stage, so the recorded commit has no rows to move.",
       "expected": "QuiescentTargetEqualsChain"
+    },
+    "tombstone-not-staged": {
+      "description": "A delete run records its commit but writes no tombstone into its stage, so the deleted key stays visible.",
+      "expected": "QuiescentKeyEqualsChain"
+    },
+    "tombstone-written-to-target": {
+      "description": "A delete run writes its tombstone straight into the target before its commit is recorded (data first, then state), so a delete that loses or never records its commit is already visible.",
+      "expected": "NoUncommittedRowInTarget"
     }
   }
 }
