@@ -18,23 +18,31 @@ describe("a ClickHouse transaction's lifecycle", () => {
   const database = useDatabase();
 
   it.effect(
-    "claims a table whose last commit is applied without issuing a statement, and leaves a run in flight alone",
+    "claims a table whose last commit is applied with one listing and no statement, and leaves a run in flight alone",
     () =>
       Effect.promise(async () => {
         const { client, destination } = database();
         const table = tableOf(freshName("settled"), "append");
         const issued: Array<string> = [];
+        const queried: Array<string> = [];
 
         await commitRound(destination(), table, false, items, "seed");
 
         const running = await destination().connect();
         const inFlight = await stageWrites(running, table, true, items, "running");
         const connection = await clickhouse({
-          client: intercepting(client, (query, run) => {
-            issued.push(query);
+          client: {
+            ...intercepting(client, (query, run) => {
+              issued.push(query);
 
-            return run();
-          }),
+              return run();
+            }),
+            query: (params) => {
+              queried.push(params.query);
+
+              return client.query(params);
+            },
+          },
         }).connect();
         const transaction = await connection.begin();
 
@@ -43,6 +51,7 @@ describe("a ClickHouse transaction's lifecycle", () => {
         await connection.close();
 
         expect(issued).toStrictEqual([]);
+        expect(queried).toHaveLength(1);
 
         await inFlight.transaction.commit(signal);
         await running.close();
