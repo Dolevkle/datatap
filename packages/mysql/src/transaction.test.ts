@@ -296,6 +296,7 @@ describe("a mysql transaction", () => {
                 { id: 2, title: "back" },
                 { id: 3, title: "new" },
               ]);
+              yield* open.insert(tickets, [{ id: 4, title: "inserted" }]);
               yield* open.commit;
 
               expect(
@@ -304,7 +305,7 @@ describe("a mysql transaction", () => {
                     .map((row) => `${String(row["id"])}:${String(row["title"])}`)
                     .toSorted(),
                 ),
-              ).toStrictEqual(["2:back", "3:new"]);
+              ).toStrictEqual(["2:back", "3:new", "4:inserted"]);
             }),
           );
         }),
