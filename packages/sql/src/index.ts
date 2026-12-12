@@ -18,6 +18,7 @@ export { sqlSource } from "./source.ts";
 export type { SqlSource, SqlSourceOptions, SqlTableOptions } from "./source.ts";
 export { plain } from "./statement.ts";
 export type { SqlStatement, SqlValue } from "./statement.ts";
+export { deleteRows } from "./delete.ts";
 export { createStateTable, readState, writeState } from "./state.ts";
 export {
   addColumn,

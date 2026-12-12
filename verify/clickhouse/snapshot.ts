@@ -214,6 +214,11 @@ export const snapshotClickhouse = async (target: ClickhouseTarget): Promise<Snap
             .map((row) => Number(read(isString, row, "id")))
             .filter((id) => Number.isFinite(id))
         : [],
+      orderIds: hasOrders
+        ? (await select(client, `SELECT id FROM ${orders} ORDER BY id`))
+            .map((row) => Number(read(isString, row, "id")))
+            .filter((id) => Number.isFinite(id))
+        : [],
       sample: hasOrders
         ? (
             await select(

@@ -200,6 +200,7 @@ export const snapshotFilesystem = async (target: FilesystemTarget): Promise<Snap
       }),
     ),
     refunded: idsOf(orders.filter((row) => row.status === "refunded")),
+    orderIds: idsOf(orders),
     sample: idsOf(orders)
       .slice(0, 3)
       .map((id) => {

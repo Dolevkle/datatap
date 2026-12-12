@@ -273,7 +273,7 @@ describe("sqliteSource", () => {
     const items = sqliteSource({ database }).table("items", {
       write: "merge",
       primaryKey: "id",
-      deleted: (row) => "removed" in row && row.removed === 1,
+      deleted: (row) => row["removed"] === 1,
     });
 
     await tap.run(items);

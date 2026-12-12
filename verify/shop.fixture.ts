@@ -2,11 +2,15 @@ export const START = Date.parse("2026-01-01T00:00:00Z");
 
 const TOUCHED_START = Date.parse("2026-06-01T00:00:00Z");
 
+const RETIRED_START = Date.parse("2026-07-01T00:00:00Z");
+
+const REVIVED_START = Date.parse("2026-08-01T00:00:00Z");
+
 const MINUTE = 60_000;
 
 const HOUR = 60 * MINUTE;
 
-export const order = (id: number, touched: number, spreadHours: number) => {
+const flat = (id: number, touched: number, spreadHours: number) => {
   const isTouched = id <= touched;
   const updatedAt = isTouched
     ? TOUCHED_START + id * MINUTE
@@ -23,6 +27,23 @@ export const order = (id: number, touched: number, spreadHours: number) => {
     updated_at: new Date(updatedAt).toISOString(),
   };
 };
+
+export const order = (id: number, touched: number, spreadHours: number, retired = 0, revived = 0) =>
+  id <= revived
+    ? {
+        ...flat(id, 0, spreadHours),
+        status: "reopened",
+        deleted: false,
+        updated_at: new Date(REVIVED_START + id * MINUTE).toISOString(),
+      }
+    : id <= retired
+      ? {
+          ...flat(id, 0, spreadHours),
+          status: "deleted",
+          deleted: true,
+          updated_at: new Date(RETIRED_START + id * MINUTE).toISOString(),
+        }
+      : flat(id, touched, spreadHours);
 
 export const customers = [1, 2, 3, 4, 5].map((id) => ({
   id,

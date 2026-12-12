@@ -35,6 +35,7 @@ export type StoredState = Readonly<Record<string, TableState>>;
 export interface Snapshot {
   readonly tables: Readonly<Record<string, TableStats | "missing">>;
   readonly refunded: ReadonlyArray<number>;
+  readonly orderIds: ReadonlyArray<number>;
   readonly sample: ReadonlyArray<string>;
   readonly misparented: number;
   readonly state: StoredState | "missing";
@@ -46,6 +47,7 @@ interface RunReport {
   readonly loadId: string | undefined;
   readonly outcomes: ReadonlyArray<string>;
   readonly rowCounts: Readonly<Record<string, number>>;
+  readonly deletedCounts: Readonly<Record<string, number>>;
   readonly createdColumns: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly retryable: boolean | undefined;
   readonly kind: string | undefined;
@@ -190,6 +192,12 @@ export const parseRun = (lines: ReadonlyArray<string>): RunReport => {
       outcomes.map((outcome) => [
         read(isString, outcome, "resource") ?? "",
         read(isNumber, outcome, "rowCount") ?? 0,
+      ]),
+    ),
+    deletedCounts: Object.fromEntries(
+      outcomes.map((outcome) => [
+        read(isString, outcome, "resource") ?? "",
+        read(isNumber, outcome, "deletedCount") ?? 0,
       ]),
     ),
     createdColumns: Object.fromEntries(created),

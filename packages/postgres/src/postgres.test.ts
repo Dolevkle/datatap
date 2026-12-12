@@ -120,6 +120,46 @@ describe("postgres destination", () => {
     ).toStrictEqual([{ table_name: "tickets", cursor: "2026-01-03T00:00:00Z" }]);
   });
 
+  it("deletes marked rows by a composite key, keeping a re-created key", async () => {
+    const schema = freshSchema();
+    const tap = datatap({ destination: postgres({ connectionString: databaseUrl, schema }) });
+    let run = 0;
+    const pages = resource("pages", {
+      write: "merge",
+      primaryKey: ["tenant", "slug"],
+      deleted: (record: { readonly gone: boolean }) => record.gone,
+      load: () => {
+        run += 1;
+
+        return run === 1
+          ? [
+              { tenant: 9_007_199_254_740_993n, slug: "a", gone: false },
+              { tenant: 9_007_199_254_740_993n, slug: "b", gone: false },
+              { tenant: 9_007_199_254_740_994n, slug: "a", gone: false },
+            ]
+          : [
+              { tenant: 9_007_199_254_740_993n, slug: "a", gone: true },
+              { tenant: 9_007_199_254_740_994n, slug: "b", gone: true },
+              { tenant: 9_007_199_254_740_994n, slug: "a", gone: true },
+              { tenant: 9_007_199_254_740_994n, slug: "a", gone: false },
+            ];
+      },
+    });
+
+    await tap.run(pages);
+    const second = await tap.run(pages);
+
+    expect(second.resources[0]?.deletedCount).toBe(3);
+    expect(
+      await select(
+        `SELECT tenant::text AS tenant, slug FROM "${schema}".pages ORDER BY tenant, slug`,
+      ),
+    ).toStrictEqual([
+      { tenant: "9007199254740993", slug: "b" },
+      { tenant: "9007199254740994", slug: "a" },
+    ]);
+  });
+
   it("adds columns and replaces rows across runs", async () => {
     const schema = freshSchema();
     let run = 0;
