@@ -89,13 +89,14 @@ The first run creates an `issues` table with columns inferred from the data. Eac
 
 `bearer(token)` sends no `Authorization` header when the token is `undefined` or empty, so the same program runs with and without credentials. `basic(username, password)`, `apiKey(name, value, location)` and `oauth2ClientCredentials(options)` build the other kinds of auth.
 
-| Option on a resource        | Meaning                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------ |
-| `write: "append"` (default) | Insert every record.                                                           |
-| `write: "replace"`          | Empty the table, then load.                                                    |
-| `write: "merge"`            | Insert new records and update existing ones by `primaryKey`.                   |
-| `cursor: { field, start }`  | Load only records whose `field` grew since the last run, beginning at `start`. |
-| `table`                     | Store in this table instead of one named after the resource.                   |
+| Option on a resource           | Meaning                                                                                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `write: "append"` (default)    | Insert every record.                                                                                                               |
+| `write: "replace"`             | Empty the table, then load.                                                                                                        |
+| `write: "merge"`               | Insert new records and update existing ones by `primaryKey`.                                                                       |
+| `deleted: (record) => boolean` | With `write: "merge"`, remove the row of a record the source marks as deleted. A destination without delete support fails the run. |
+| `cursor: { field, start }`     | Load only records whose `field` grew since the last run, beginning at `start`.                                                     |
+| `table`                        | Store in this table instead of one named after the resource.                                                                       |
 
 ### OAuth2 client credentials
 
