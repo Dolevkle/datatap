@@ -151,7 +151,7 @@ export default defineConfig({
       "vitest/valid-expect": "error",
       "vitest/no-conditional-tests": "error",
 
-      "landmines/no-comments": ["error", { publicApi: [], allow: [] }],
+      "landmines/no-comments": ["error", { publicApi: [], allow: ["shortcut"] }],
       "typescript/ban-ts-comment": [
         "error",
         { "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true, "ts-check": true },

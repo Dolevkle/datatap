@@ -7,6 +7,7 @@ import { dependentSteps } from "./dependent.checks.ts";
 import { redisInvariants, redisSteps } from "./redis/checks.ts";
 import { resumeSteps, servedOrders } from "./resume.checks.ts";
 import { searchSteps } from "./search.checks.ts";
+import { fileSourceSteps } from "./sql-source/file-source.checks.ts";
 import { sqlSourceSteps } from "./sql-source/checks.ts";
 import { graphqlSteps } from "./graphql/checks.ts";
 import { filesystemSteps } from "./filesystem.checks.ts";
@@ -399,6 +400,7 @@ const STEPS = new Map<string, Step>([
   ...deleteSteps,
   ...graphqlSteps,
   ...sqlSourceSteps,
+  ...fileSourceSteps,
   ...windowSteps,
 ]);
 

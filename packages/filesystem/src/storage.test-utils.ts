@@ -20,7 +20,7 @@ const store = async (storage: Storage, key: string, value: string) => {
 
 const listed = async (storage: Storage, prefix: string) =>
   (await listAll(storage.list(prefix)))
-    .map(({ key, lastModified }) => ({ key, dated: Predicate.isDate(lastModified) }))
+    .map(({ key, lastModified, size }) => ({ key, dated: Predicate.isDate(lastModified), size }))
     .toSorted((left, right) => left.key.localeCompare(right.key));
 
 const rangeText = async (storage: Storage, key: string, start: number, end: number) =>
@@ -143,13 +143,13 @@ export const describeStorage = (name: string, makeStorage: () => Promise<Storage
         missing: await listed(storage, "c/"),
       }).toStrictEqual({
         folder: [
-          { key: "a/1.jsonl", dated: true },
-          { key: "a/deep/2.jsonl", dated: true },
+          { key: "a/1.jsonl", dated: true, size: 9 },
+          { key: "a/deep/2.jsonl", dated: true, size: 14 },
         ],
         partial: [
-          { key: "a/1.jsonl", dated: true },
-          { key: "a/deep/2.jsonl", dated: true },
-          { key: "ab/3.jsonl", dated: true },
+          { key: "a/1.jsonl", dated: true, size: 9 },
+          { key: "a/deep/2.jsonl", dated: true, size: 14 },
+          { key: "ab/3.jsonl", dated: true, size: 10 },
         ],
         missing: [],
       });

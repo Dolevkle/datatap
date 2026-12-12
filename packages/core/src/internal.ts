@@ -4,6 +4,7 @@ import type { Destination, Row, SchemaChange } from "./destination.ts";
 import type { FailureClassification } from "./failure.ts";
 import type { TableSchema } from "./schema/types.ts";
 
+export { compare as compareCursorValues } from "./engine/incremental.ts";
 export {
   DELETED_COLUMN,
   LOAD_ID_COLUMN,

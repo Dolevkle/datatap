@@ -121,7 +121,7 @@ const compareStrings = (left: string, right: string): Order => {
   return orderOf(leftCursor.rank, rightCursor.rank);
 };
 
-const compare = (left: CursorValue, right: CursorValue): Order | undefined => {
+export const compare = (left: CursorValue, right: CursorValue): Order | undefined => {
   if (Predicate.isNumber(left) && Predicate.isNumber(right)) {
     return orderOf(left, right);
   }

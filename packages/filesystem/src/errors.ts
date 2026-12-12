@@ -52,3 +52,15 @@ export class InvalidStateObject extends Schema.TaggedError<
     return "The state object is not one datatap wrote. Restore it from a backup, or delete it to load every resource again from the start.";
   }
 }
+
+export class FileReadError extends Schema.TaggedError<
+  FileReadError,
+  { readonly brand: unique symbol }
+>()("FileReadError", {
+  source: Schema.String,
+  key: Schema.String,
+  message: Schema.String,
+  kind: Schema.Literals(["auth", "rate-limit", "transient", "data", "cancelled", "unknown"]),
+  hint: Schema.UndefinedOr(Schema.String),
+  cause: Schema.Defect(),
+}) {}

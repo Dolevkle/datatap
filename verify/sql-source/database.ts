@@ -3,8 +3,11 @@ import { DatabaseSync } from "node:sqlite";
 import { options } from "../options.ts";
 import { select } from "../mysql/target.ts";
 import { customers, order } from "../shop.fixture.ts";
+import { fileRowCounts, seedFiles } from "./files.ts";
 
-export type SourceTarget =
+export type SourceTarget = DatabaseTarget | { readonly kind: "files"; readonly directory: string };
+
+type DatabaseTarget =
   | { readonly kind: "sqlite"; readonly path: string }
   | { readonly kind: "postgres"; readonly url: string; readonly schema: string }
   | { readonly kind: "mysql"; readonly url: string; readonly database: string }
@@ -28,11 +31,12 @@ export const sourceTarget = (): SourceTarget | undefined => {
     options["source-postgres"],
     options["source-mysql"],
     options["source-duckdb"],
+    options["source-files"],
   ].filter((value) => value !== undefined);
 
   if (given.length > 1) {
     console.error(
-      "Pass at most one of --source-sqlite, --source-postgres, --source-mysql and --source-duckdb",
+      "Pass at most one of --source-sqlite, --source-postgres, --source-mysql, --source-duckdb and --source-files",
     );
     process.exit(2);
   }
@@ -55,6 +59,10 @@ export const sourceTarget = (): SourceTarget | undefined => {
       url: options["source-mysql"],
       database: options["source-schema"] ?? "verify",
     };
+  }
+
+  if (options["source-files"] !== undefined) {
+    return { kind: "files", directory: options["source-files"] };
   }
 
   return options["source-duckdb"] === undefined
@@ -139,7 +147,7 @@ const openDuckdb = async (path: string): Promise<Database> => {
   };
 };
 
-const open = (target: SourceTarget) =>
+const open = (target: DatabaseTarget) =>
   target.kind === "sqlite"
     ? Promise.resolve(openSqlite(target.path))
     : target.kind === "postgres"
@@ -148,32 +156,32 @@ const open = (target: SourceTarget) =>
         ? openMysql(target.url)
         : openDuckdb(target.path);
 
-const quoted = (target: SourceTarget, name: string) =>
+const quoted = (target: DatabaseTarget, name: string) =>
   target.kind === "mysql" ? `\`${name}\`` : `"${name}"`;
 
-const qualify = (target: SourceTarget, table: string) =>
+const qualify = (target: DatabaseTarget, table: string) =>
   target.kind === "postgres"
     ? `${quoted(target, target.schema)}.${quoted(target, table)}`
     : target.kind === "mysql"
       ? `${quoted(target, target.database)}.${quoted(target, table)}`
       : quoted(target, table);
 
-const placeholder = (target: SourceTarget, index: number) =>
+const placeholder = (target: DatabaseTarget, index: number) =>
   target.kind === "postgres" ? `$${index}` : "?";
 
-const timestamp = (target: SourceTarget, index: number) =>
+const timestamp = (target: DatabaseTarget, index: number) =>
   target.kind === "sqlite"
     ? placeholder(target, index)
     : target.kind === "mysql"
       ? `STR_TO_DATE(${placeholder(target, index)}, '%Y-%m-%dT%H:%i:%s.%fZ')`
       : `${placeholder(target, index)}::timestamptz`;
 
-const jsonText = (target: SourceTarget, index: number) =>
+const jsonText = (target: DatabaseTarget, index: number) =>
   target.kind === "postgres" || target.kind === "duckdb"
     ? `${placeholder(target, index)}::json`
     : placeholder(target, index);
 
-const create = async (database: Database, target: SourceTarget, total: number) => {
+const create = async (database: Database, target: DatabaseTarget, total: number) => {
   const sqlite = target.kind === "sqlite";
   const insertCustomer = `INSERT INTO ${qualify(target, "customers")} VALUES (${[1, 2, 3, 4].map((index) => placeholder(target, index)).join(", ")})`;
 
@@ -206,7 +214,7 @@ const create = async (database: Database, target: SourceTarget, total: number) =
   }
 };
 
-const insertOrder = (database: Database, target: SourceTarget, row: ReturnType<typeof order>) =>
+const insertOrder = (database: Database, target: DatabaseTarget, row: ReturnType<typeof order>) =>
   database.run(
     `INSERT INTO ${qualify(target, "orders")} VALUES (${placeholder(target, 1)}, ${placeholder(target, 2)}, ${placeholder(target, 3)}, ${placeholder(target, 4)}, ${jsonText(target, 5)}, ${timestamp(target, 6)})`,
     [
@@ -219,7 +227,7 @@ const insertOrder = (database: Database, target: SourceTarget, row: ReturnType<t
     ],
   );
 
-const touch = async (database: Database, target: SourceTarget, count: number) => {
+const touch = async (database: Database, target: DatabaseTarget, count: number) => {
   for (let id = 1; id <= count; id += 1) {
     const row = order(id, count, 0);
 
@@ -230,7 +238,7 @@ const touch = async (database: Database, target: SourceTarget, count: number) =>
   }
 };
 
-const grow = async (database: Database, target: SourceTarget, count: number) => {
+const grow = async (database: Database, target: DatabaseTarget, count: number) => {
   const [newest] = await database.firstColumn(`SELECT max(id) FROM ${qualify(target, "orders")}`);
   const first = Number(newest) + 1;
 
@@ -248,6 +256,10 @@ export const seedSource = async (
   touched: number,
   grown: number,
 ) => {
+  if (target.kind === "files") {
+    return seedFiles(target.directory, total, touched, grown);
+  }
+
   const database = await open(target);
 
   try {
@@ -266,12 +278,16 @@ export const seedSource = async (
   }
 };
 
-const tableNamesSql = (target: SourceTarget) =>
+const tableNamesSql = (target: DatabaseTarget) =>
   target.kind === "sqlite"
     ? "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
     : `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = '${target.kind === "postgres" ? target.schema.replaceAll("'", "''") : target.kind === "mysql" ? target.database.replaceAll("'", "''") : "main"}' ORDER BY table_name`;
 
 export const sourceRowCounts = async (target: SourceTarget) => {
+  if (target.kind === "files") {
+    return fileRowCounts(target.directory);
+  }
+
   const database = await open(target);
 
   try {

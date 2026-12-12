@@ -247,8 +247,16 @@ export const s3 = (options: S3Options): Storage => {
       );
 
       for (const object of page.Contents ?? []) {
-        if (object.Key !== undefined && object.LastModified !== undefined) {
-          yield { key: object.Key.slice(stripped), lastModified: object.LastModified };
+        if (
+          object.Key !== undefined &&
+          object.LastModified !== undefined &&
+          object.Size !== undefined
+        ) {
+          yield {
+            key: object.Key.slice(stripped),
+            lastModified: object.LastModified,
+            size: object.Size,
+          };
         }
       }
 

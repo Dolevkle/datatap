@@ -211,6 +211,37 @@ await datatap({ destination: duckdb({ path: "analytics.duckdb" }) }).run([
 
 [examples/sqlite-to-duckdb.ts](https://github.com/schlepjs/datatap/blob/main/examples/sqlite-to-duckdb.ts) copies a SQLite table into DuckDB and loads only the changed rows on the second run.
 
+### Files as sources
+
+`filesystemSource` reads a folder of CSV, JSON Lines or Parquet files, on a local directory or in S3, so a folder of exports becomes a table in one call. It takes the same `localDirectory()` and `s3()` storage as the filesystem destination, and `files(name, options)` returns a resource:
+
+```ts
+import { datatap } from "datatap";
+import { filesystemSource, localDirectory } from "datatap/filesystem";
+import { sqlite } from "datatap/sqlite";
+
+const exports = filesystemSource({ storage: localDirectory("exports") });
+
+const orders = exports.files("orders", {
+  prefix: "orders/",
+  write: "merge",
+  primaryKey: "order_id",
+  csv: { numbers: ["total"] },
+});
+
+await datatap({ destination: sqlite({ database }) }).run(orders);
+```
+
+- `prefix` is passed to the storage's `list`. Each file is read in the format of its extension (`.csv`, `.jsonl`, `.ndjson`, `.parquet`), and other files are skipped, so a `_SUCCESS` file does no harm. Give `format` to read every file under the prefix as one format.
+- A CSV file follows RFC 4180: quoted cells, `""` for a quote, line breaks inside quotes, a byte order mark and a last line without a newline. The first record is the header, or give `csv.header`. An empty cell is `null` and every other cell is text, except the columns in `csv.numbers`, which become numbers (a `bigint` when an integer does not fit in a number). `csv.delimiter` sets another one-character delimiter. A header that names a column twice, a record with more cells than the header, or a quote that never closes, fails the run with an error that names the file and the record.
+- Files are read in chunks, and a Parquet file one row group at a time, so a file does not have to fit in memory.
+- Every row gets a `_datatap_file_row` column that holds its file's modified time, its key and its row number. Later runs load only the files that are newer than the last one loaded, and a run that fails or hits its `deadline` continues inside the file it stopped in.
+- A file that arrives with a modified time older than the newest file already loaded is not loaded. S3 times have one-second precision, so this includes a file that arrives in the same second as the newest one with a lower key.
+- A file that is overwritten is loaded again in full, so `append` writes its rows twice. Use `merge` with a `primaryKey` for files that are rewritten.
+- With `write: "replace"` every run reads every file.
+
+[examples/csv-orders.ts](https://github.com/schlepjs/datatap/blob/main/examples/csv-orders.ts) loads a CSV file into SQLite and loads nothing on the second run.
+
 ### ClickHouse
 
 `datatap/clickhouse` loads into a ClickHouse server. It needs `@clickhouse/client`, which you install only if you load into ClickHouse.
@@ -224,7 +255,7 @@ const tap = datatap({
 });
 ```
 
-Pass `{ client }` instead of `{ url }` to use a `ClickHouseClient` you own; datatap never closes it. The database in the url must exist. ClickHouse has no transactions, so a run writes to a staging table and publishes it with one atomic partition move when it commits: a run that dies leaves no visible row, and the next run finishes or discards what it left. Tables use `MergeTree`, or `ReplacingMergeTree(_datatap_version, _datatap_deleted) ORDER BY` the `primaryKey` for `merge`, so read a `merge` table with `FINAL` to see one row per key and none of the keys a `deleted` function removed (a deleted key stays in the table as a hidden row, which ClickHouse recommends for tables where fewer than about 10% of the rows are deleted; to remove the hidden rows, run `ALTER TABLE t MODIFY SETTING allow_experimental_replacing_merge_with_cleanup = 1` once and then `OPTIMIZE TABLE t FINAL CLEANUP` while no run is loading the table; a `merge` table created by an earlier version cannot take a delete until you run it once with `fullRefresh: true`, which reloads it into a rebuilt table). Every column except a key is `Nullable`, and timestamps are UTC text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`) because `DateTime64` cannot hold years 1 to 9999. The sync state lives in the comment of a `_datatap_state__<table>__v<n>` table. Two runs of one table at the same time do not wait for each other: the second to commit fails with a `transient` error and a rerun loads it. [examples/orders-clickhouse.ts](https://github.com/schlepjs/datatap/blob/main/examples/orders-clickhouse.ts) loads a CSV file and queries the result.
+Pass `{ client }` instead of `{ url }` to use a `ClickHouseClient` you own; datatap never closes it. The database in the url must exist. ClickHouse has no transactions, so a run writes to a staging table and publishes it with one atomic partition move when it commits: a run that dies leaves no visible row, and the next run finishes or discards what it left. Tables use `MergeTree`, or `ReplacingMergeTree(_datatap_version, _datatap_deleted) ORDER BY` the `primaryKey` for `merge`, so read a `merge` table with `FINAL` to see one row per key and none of the keys a `deleted` function removed (a deleted key stays in the table as a hidden row, which ClickHouse recommends for tables where fewer than about 10% of the rows are deleted; to remove the hidden rows, run `ALTER TABLE t MODIFY SETTING allow_experimental_replacing_merge_with_cleanup = 1` once and then `OPTIMIZE TABLE t FINAL CLEANUP` while no run is loading the table; a `merge` table created by an earlier version cannot take a delete until you run it once with `fullRefresh: true`, which reloads it into a rebuilt table). Every column except a key is `Nullable`, and timestamps are UTC text (`YYYY-MM-DDTHH:MM:SS.ffffffZ`) because `DateTime64` cannot hold years 1 to 9999. The sync state lives in the comment of a `_datatap_state__<table>__v<n>` table. Two runs of one table at the same time do not wait for each other: the second to commit fails with a `transient` error and a rerun loads it. [examples/orders-clickhouse.ts](https://github.com/schlepjs/datatap/blob/main/examples/orders-clickhouse.ts) loads a Parquet file and queries the result.
 
 ### Redis
 
@@ -564,7 +595,7 @@ try {
 - **Names before this release.** Earlier development builds dropped non-ASCII letters from table, column and primary key names (`café` became `caf`) and keyed cursors by resource name. Those names now keep their letters and cursors are keyed by table name, so data stored under an old name stays where it is, an old cursor is not read, and a `merge` table whose old key name changes fails until you drop it.
 - **State before this release.** Earlier development builds kept one `_datatap_state` row per pipeline, keyed by `pipeline_name`. This release keys it by `table_name` and cannot read the old table. Drop `_datatap_state` before the first run. Each resource then loads again from its `start`, so `append` tables get those records a second time.
 
-See [examples/](https://github.com/schlepjs/datatap/tree/main/examples) for runnable programs against GitHub (into SQLite, Postgres and MySQL), PokéAPI, DummyJSON (into SQLite and DuckDB) a local CSV file (into SQLite, ClickHouse and Parquet files) and a SQLite database (into DuckDB and Redis), and [docs/architecture.md](https://github.com/schlepjs/datatap/blob/main/docs/architecture.md) for how it works and what comes next.
+See [examples/](https://github.com/schlepjs/datatap/tree/main/examples) for runnable programs against GitHub (into SQLite, Postgres and MySQL), PokéAPI, DummyJSON (into SQLite and DuckDB) a local CSV file (into SQLite and Parquet files), a local Parquet file (into ClickHouse) and a SQLite database (into DuckDB and Redis), and [docs/architecture.md](https://github.com/schlepjs/datatap/blob/main/docs/architecture.md) for how it works and what comes next.
 
 ## Development
 
