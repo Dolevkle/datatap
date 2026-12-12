@@ -70,23 +70,22 @@ const keyParts = (entries: Entries, table: TableSchema, row: Row) => {
   return [table.name, ...primaryKey.map((column) => row[column.name])];
 };
 
-const keyColumnsOnly = (table: TableSchema, key: Row): Row =>
-  new Proxy(key, {
-    get: (target, name) => {
-      if (typeof name !== "string") {
-        return undefined;
-      }
+const keyColumnsOnly = (table: TableSchema, key: Row): Row => {
+  const own: ReadonlyMap<PropertyKey, Row[string]> = new Map(Object.entries(key));
 
-      if (!Object.hasOwn(target, name)) {
+  return new Proxy(key, {
+    get: (_target, name) => {
+      if (!own.has(name)) {
         throw new DeleteKeyNeedsNonKeyColumn({
           table: table.name,
-          message: `The key function of ${table.name} reads ${name}, which is not a primary-key column, so a delete cannot tell which key the row was written under.`,
+          message: `The key function of ${table.name} reads ${String(name)}, which is not a primary-key column, so a delete cannot tell which key the row was written under.`,
         });
       }
 
-      return target[name];
+      return own.get(name);
     },
   });
+};
 
 const transaction = (client: RedisClient, keys: Keyspace, entries: Entries): EffectTransaction => {
   let phase: Phase = { kind: "idle" };

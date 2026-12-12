@@ -6,7 +6,13 @@ import { entry } from "./entry.ts";
 import { StagedRowsExpired } from "./failures.ts";
 import { DeleteKeyNeedsNonKeyColumn, InvalidKey, MissingKey } from "./key-failures.ts";
 import { redis } from "./redis.ts";
-import { freshPrefix, messageOf, snapshot, sharedClient } from "./redis.test-utils.ts";
+import {
+  freshPrefix,
+  intercepting,
+  messageOf,
+  snapshot,
+  sharedClient,
+} from "./redis.test-utils.ts";
 import {
   commitRound,
   deleteIds,
@@ -249,6 +255,32 @@ describe("a Redis transaction's lifecycle", () => {
         tables: { items: { version: 2, state: "next", keys: [] } },
         staged: [],
       });
+    }),
+  );
+
+  it.effect("sends no command to commit or roll back a transaction that holds no claim", () =>
+    Effect.promise(async () => {
+      const sent: Array<ReadonlyArray<string>> = [];
+      const connection = await redis({
+        client: intercepting(client, (args, run) => {
+          sent.push(args);
+
+          return run();
+        }),
+        keyPrefix: freshPrefix("unclaimed"),
+      }).connect();
+      const unclaimed = await connection.begin();
+      const ended = await connection.begin();
+
+      await unclaimed.commit(signal);
+      await unclaimed.rollback();
+      await ended.claim("items", signal);
+      await ended.rollback();
+      await ended.rollback();
+      await ended.commit(signal);
+      await connection.close();
+
+      expect(sent.map(([name]) => name)).toStrictEqual(["HMGET", "UNLINK"]);
     }),
   );
 
