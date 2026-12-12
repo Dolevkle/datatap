@@ -41,11 +41,9 @@ const quoting = (spec: DialectSpec): SqlDialect => ({
   identifier: (name) => `"${name.replaceAll('"', '""')}"`,
 });
 
-const withoutNames = (sql: string, dialect: SqlDialect, table: TableSchema) =>
-  [dialect.table(table.name), ...table.columns.map(({ name }) => dialect.identifier(name))].reduce(
-    (text, name) => text.replaceAll(name, "_"),
-    sql,
-  );
+const QUOTED_NAME = /"(?:[^"]|"")*"/g;
+
+const withoutNames = (sql: string) => sql.replaceAll(QUOTED_NAME, "_");
 
 describe("deleting rows", () => {
   it.prop(
@@ -199,9 +197,7 @@ describe("deleting rows", () => {
 
       for (const statement of deleteRows(dialect, table, keys)) {
         expect(statement.sql).toContain(`DELETE FROM ${dialect.table(tableName)} WHERE `);
-        expect(placeholdersIn(withoutNames(statement.sql, dialect, table))).toHaveLength(
-          statement.values.length,
-        );
+        expect(placeholdersIn(withoutNames(statement.sql))).toHaveLength(statement.values.length);
         expect(statement.values.every((value) => typeof value === "string")).toBe(true);
       }
     },
