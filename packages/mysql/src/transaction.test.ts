@@ -278,6 +278,38 @@ describe("a mysql transaction", () => {
         }),
     );
 
+    it.effect(
+      "applies upsert and delete calls of one key in call order, so the last one wins",
+      () =>
+        Effect.gen(function* () {
+          const database = freshName("call_order");
+
+          yield* seeded(database, (connection) =>
+            Effect.gen(function* () {
+              const open = yield* connection.begin;
+
+              yield* open.claim("tickets");
+              yield* open.upsert(tickets, [{ id: 1, title: "again" }]);
+              yield* removal(open)(tickets, [{ id: 1 }]);
+              yield* removal(open)(tickets, [{ id: 2 }]);
+              yield* open.upsert(tickets, [
+                { id: 2, title: "back" },
+                { id: 3, title: "new" },
+              ]);
+              yield* open.commit;
+
+              expect(
+                yield* Effect.promise(async () =>
+                  (await readMysqlRows(admin, database, "tickets"))
+                    .map((row) => `${String(row["id"])}:${String(row["title"])}`)
+                    .toSorted(),
+                ),
+              ).toStrictEqual(["2:back", "3:new"]);
+            }),
+          );
+        }),
+    );
+
     it.effect("leaves the key and the state when it rolls back after staging the deletion", () =>
       Effect.gen(function* () {
         const database = freshName("rolled_back");

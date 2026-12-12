@@ -38,6 +38,18 @@ describe("the statements that move staged rows", () => {
     ]);
   });
 
+  it("updates the key columns on a conflict when a merge table has no other column", () => {
+    expect(
+      moveRows(dialect, {
+        name: "tags",
+        writeDisposition: "merge",
+        columns: [{ name: "id", type: "bigint", primaryKey: true }],
+      }).sql,
+    ).toBe(
+      "INSERT INTO `app`.`tags` (`id`) SELECT `id` FROM `app`.`_datatap_stage` AS new WHERE new.`_datatap_deleted` = 0 ON DUPLICATE KEY UPDATE `id` = new.`id`",
+    );
+  });
+
   it("drops the stage table only when it exists", () => {
     expect(dropStage(dialect)).toStrictEqual({
       sql: "DROP TEMPORARY TABLE IF EXISTS `app`.`_datatap_stage`",

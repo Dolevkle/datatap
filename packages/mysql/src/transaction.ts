@@ -226,21 +226,17 @@ export const mysqlConnection = Effect.gen(function* () {
     const write = (
       table: TableSchema,
       rows: ReadonlyArray<Row>,
-      mode: "insert" | "upsert" | "delete",
+      mode: "insert" | "upsert",
+      deleted: boolean,
     ) =>
       claimed((open) =>
         Effect.gen(function* () {
           yield* shapeStage(open.staged, table);
           phase = { ...open, staged: table };
 
-          const staged = rows.map((row) => stagedRow(table, row, mode === "delete"));
+          const staged = rows.map((row) => stagedRow(table, row, deleted));
 
-          for (const statement of writeRows(
-            dialect,
-            stageOf(table),
-            staged,
-            mode === "insert" ? "insert" : "upsert",
-          )) {
+          for (const statement of writeRows(dialect, stageOf(table), staged, mode)) {
             yield* run(statement);
           }
         }),
@@ -307,11 +303,11 @@ export const mysqlConnection = Effect.gen(function* () {
       applySchemaChanges: (changes) =>
         update((open) => ({ ...open, changes: [...open.changes, ...changes] })),
       truncate: (table) => update((open) => ({ ...open, emptied: table })),
-      insert: (table, rows) => write(table, rows, "insert"),
-      upsert: (table, rows) => write(table, rows, "upsert"),
+      insert: (table, rows) => write(table, rows, "insert", false),
+      upsert: (table, rows) => write(table, rows, "upsert", false),
       delete: (table, keys) =>
         table.writeDisposition === "merge"
-          ? write(table, keys, "delete")
+          ? write(table, keys, "upsert", true)
           : Effect.fail(
               failure(`Table "${table.name}" is not a merge table, so it has no keys to delete.`),
             ),
