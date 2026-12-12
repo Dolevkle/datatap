@@ -1,11 +1,12 @@
 import type { CursorValue, Resource, Writes } from "@datatap/core";
 import { sqlSource } from "@datatap/sql";
+import type { SourceRow } from "@datatap/sql";
 
 import { classifyMysqlError } from "./failures.ts";
 import type { MysqlOptions } from "./mysql.ts";
 import { mysqlReader } from "./reader.ts";
 
-export type MysqlTableOptions = Writes & {
+export type MysqlTableOptions = Writes<SourceRow> & {
   readonly table?: string | undefined;
   readonly cursor?:
     | { readonly field: string; readonly start?: CursorValue | undefined }

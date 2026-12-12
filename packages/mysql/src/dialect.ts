@@ -60,6 +60,11 @@ export const databaseExists = (database: string): SqlStatement => ({
   values: [identifier(database)],
 });
 
+export const duplicateUpdate = (keys: ReadonlyArray<string>, updates: ReadonlyArray<string>) =>
+  `ON DUPLICATE KEY UPDATE ${(updates.length > 0 ? updates : keys)
+    .map((column) => `${column} = new.${column}`)
+    .join(", ")}`;
+
 export const mysqlDialect = (database: string): SqlDialect => ({
   table: (name) => `${quote(database)}.${quote(name)}`,
   identifier: quote,
@@ -70,10 +75,7 @@ export const mysqlDialect = (database: string): SqlDialect => ({
   maxParameters: 10_000,
   value: (type, value) =>
     type === "timestamp" && typeof value === "string" ? datetimeOf(value) : (value ?? null),
-  onConflict: (keys, updates) =>
-    ` AS new ON DUPLICATE KEY UPDATE ${(updates.length > 0 ? updates : keys)
-      .map((column) => `${column} = new.${column}`)
-      .join(", ")}`,
+  onConflict: (keys, updates) => ` AS new ${duplicateUpdate(keys, updates)}`,
   stateText: (column) => column,
   nullsFirst: (column) => column,
   stateTableExists: {
