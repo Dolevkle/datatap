@@ -86,7 +86,7 @@ Line numbers are for `packages/redis/src/protocol.ts` unless another file is nam
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff 1688295015d7b1305d744436372c64944752b734 -- packages/redis/src/protocol.ts packages/redis/src/scripts.ts packages/redis/src/names.ts
+   git diff 5ec5c3fe3d6df1e1d04b5d0330d6e00c5ca5fedf -- packages/redis/src/protocol.ts packages/redis/src/scripts.ts packages/redis/src/names.ts
    ```
 2. If you changed the claim, the stage script, the order of the checks in the commit script, the resend, an error branch or `rollback`, change the actions in `RedisCommit.tla` to match. Keep one action for one indivisible step: one Redis command or one script. A broken variant is a branch on `Is("<name>")` in the spec plus an entry in `model.json`.
 3. Run both commands above. Both must exit `0`.
@@ -98,7 +98,7 @@ Line numbers are for `packages/redis/src/protocol.ts` unless another file is nam
 
 ## Coverage record
 
-- **Sync commit:** `1688295015d7b1305d744436372c64944752b734`
+- **Sync commit:** `5ec5c3fe3d6df1e1d04b5d0330d6e00c5ca5fedf`
 - **Covered files and functions:**
   - `packages/redis/src/protocol.ts`: `transaction` (`claim`, `truncate`, `write`, `remove`, `writeState`, `commit`, `rollback`), `keyColumnsOnly`, `connection`.
   - `packages/redis/src/scripts.ts`: `STAGE`, `COMMIT`, `TOMBSTONE`.
