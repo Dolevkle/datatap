@@ -54,6 +54,8 @@ const Objects = Schema.Array(Schema.Struct({ name: Schema.String, comment: Schem
 
 const Columns = Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String }));
 
+const Floor = Schema.Tuple([Schema.Struct({ version: Schema.FiniteFromString })]);
+
 const decodeOrFail = <A, I>(schema: Schema.Codec<A, I>) => {
   const decode = Schema.decodeUnknownEffect(schema);
 
@@ -66,6 +68,8 @@ const decodeObjects = decodeOrFail(Objects);
 const decodeColumns = decodeOrFail(Columns);
 
 const decodeMarker = decodeOrFail(MarkerJson);
+
+const decodeFloor = decodeOrFail(Floor);
 
 const isCode = (error: DriverError, code: string) =>
   Predicate.hasProperty(error.cause, "code") && error.cause.code === code;
@@ -112,6 +116,20 @@ const stillPending = Effect.fnUntraced(function* (client: Client, pending: Pendi
 const columnsOf = (client: Client, name: string) =>
   client.query(LIST_COLUMNS, { name }).pipe(Effect.flatMap(decodeColumns));
 
+const versionFloor = Effect.fnUntraced(function* (client: Client, table: string) {
+  if (!(yield* columnsOf(client, table)).some(({ name }) => name === VERSION_COLUMN)) {
+    return 0;
+  }
+
+  const [{ version }] = yield* decodeFloor(
+    yield* client.query(
+      `SELECT toString(max(${quoteIdentifier(VERSION_COLUMN)})) AS version FROM ${quoteIdentifier(table)}`,
+    ),
+  );
+
+  return version;
+});
+
 const apply = Effect.fnUntraced(function* (client: Client, table: string, pending: Pending) {
   yield* Effect.gen(function* () {
     yield* client.command(createLikeIfAbsent(table, pending.stage));
@@ -149,10 +167,13 @@ const dropQuietly = (client: Client, name: string, message: string) =>
   drop(client, name).pipe(Effect.ignore({ log: "Warn", message }));
 
 const settle = Effect.fnUntraced(function* (client: Client, table: string) {
-  const { markers, stages, latest } = yield* listObjects(client, table);
+  const listed = yield* listObjects(client, table);
+  const floor = listed.latest === undefined ? yield* versionFloor(client, table) : 0;
+  const { markers, stages, latest } =
+    listed.latest === undefined ? yield* listObjects(client, table) : listed;
 
   if (latest === undefined) {
-    return { version: 0, state: undefined };
+    return { version: floor, state: undefined };
   }
 
   const marker = yield* decodeMarker(latest.comment);
