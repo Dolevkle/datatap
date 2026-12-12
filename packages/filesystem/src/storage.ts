@@ -14,6 +14,7 @@ export interface Upload {
 export interface ListedObject {
   readonly key: string;
   readonly lastModified: Date;
+  readonly size: number;
 }
 
 export interface WriteCondition {

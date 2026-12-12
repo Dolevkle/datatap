@@ -135,7 +135,7 @@ export const localDirectory = (directory: string): Storage => {
           : undefined;
 
       if (stats !== undefined) {
-        yield { key, lastModified: stats.mtime };
+        yield { key, lastModified: stats.mtime, size: stats.size };
       }
     }
   }
