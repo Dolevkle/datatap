@@ -6,3 +6,8 @@ export type { FileFormat } from "./encoding.ts";
 export { InvalidStateObject, StateConflict, StateLocked, UnwritableValue } from "./errors.ts";
 export { localDirectory } from "./local-directory.ts";
 export type { ListedObject, Storage, StoredObject, Upload, WriteCondition } from "./storage.ts";
+export { FileReadError } from "./errors.ts";
+export { filesystemSource } from "./source.ts";
+export type { FilesOptions, FilesystemSource, FilesystemSourceOptions } from "./source.ts";
+export type { ReadableStorage } from "./reader.ts";
+export type { SourceFormat } from "./kinds.ts";

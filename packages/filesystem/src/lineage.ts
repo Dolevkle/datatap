@@ -14,4 +14,4 @@ export const rowValue = (prefix: string, row: number) =>
 
 export const ceilingOf = (prefix: string) => rowValue(prefix, 10 ** ROW_DIGITS - 1);
 
-export const byPrefix = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+export const byPrefix = (left: string, right: string) => (left < right ? -1 : 1);

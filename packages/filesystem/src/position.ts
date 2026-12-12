@@ -27,6 +27,5 @@ export const encodePosition = (file: FileIdentity, row: number): Position =>
 
 export const decodePosition = (stored: string) =>
   Schema.decodeEffect(StoredPosition)(stored).pipe(
-    Effect.mapError(() => "it is not a position that datatap wrote"),
     Effect.map(({ lastModified, key, row }) => ({ prefix: `${lastModified}|${key}|`, row })),
   );

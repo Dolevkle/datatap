@@ -19,7 +19,6 @@ export const csvParser = (delimiter: string): CsvParser => {
   let field = "";
   let fields: Array<string> = [];
   let content = false;
-  let skipLf = false;
   let records: Array<CsvRecord> = [];
 
   const endField = () => {
@@ -48,14 +47,6 @@ export const csvParser = (delimiter: string): CsvParser => {
   };
 
   const step = (char: string) => {
-    if (skipLf) {
-      skipLf = false;
-
-      if (char === LF) {
-        return;
-      }
-    }
-
     if (state === "quoted") {
       if (char === QUOTE) {
         state = "quote";
@@ -74,7 +65,6 @@ export const csvParser = (delimiter: string): CsvParser => {
     }
 
     if (char === CR || char === LF) {
-      skipLf = char === CR;
       endRecord();
 
       return;

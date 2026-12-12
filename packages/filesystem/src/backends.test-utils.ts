@@ -12,7 +12,12 @@ import type { Storage } from "./storage.ts";
 
 export interface Backend {
   readonly name: string;
-  readonly runs: { readonly oracle: number; readonly merge: number; readonly overlap: number };
+  readonly runs: {
+    readonly oracle: number;
+    readonly merge: number;
+    readonly overlap: number;
+    readonly source: number;
+  };
   readonly open: Effect.Effect<Storage, never, Scope.Scope>;
 }
 
@@ -26,12 +31,12 @@ const client = testClient(inject("s3Endpoint"));
 export const BACKENDS: ReadonlyArray<Backend> = [
   {
     name: "a local directory",
-    runs: { oracle: 6, merge: 9, overlap: 12 },
+    runs: { oracle: 6, merge: 9, overlap: 12, source: 12 },
     open: Effect.map(temporaryDirectory, localDirectory),
   },
   {
     name: "S3",
-    runs: { oracle: 4, merge: 5, overlap: 12 },
+    runs: { oracle: 4, merge: 5, overlap: 12, source: 4 },
     open: Effect.promise(() => freshBucket(client)).pipe(
       Effect.map((bucket) => s3({ bucket, client })),
     ),

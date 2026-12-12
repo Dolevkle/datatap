@@ -49,6 +49,14 @@ const csvRows = (file: FileRef, { csv, chunkSize }: DecodeSettings): Rows =>
           seen += 1;
 
           if (header === undefined) {
+            if (new Set(record).size !== record.length) {
+              return yield* dataFault(
+                file,
+                `${file.location} names a column twice in its header.`,
+                "Rename one of the columns, or give csv.header the columns of the file.",
+              );
+            }
+
             header = record;
             continue;
           }
