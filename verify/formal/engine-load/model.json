@@ -5,7 +5,8 @@
     "NoRowLoadedTwice",
     "TakeoverOnlyByOthers",
     "OutcomeMatchesStore",
-    "LockReleased"
+    "LockReleased",
+    "DeletionApplied"
   ],
   "configs": [
     {
@@ -15,7 +16,8 @@
         "FullRefreshRuns": "{}",
         "RestartRuns": "{}",
         "Segments": "3",
-        "Order": "\"sorted\""
+        "Order": "\"sorted\"",
+        "Shape": "\"plain\""
       }
     },
     {
@@ -25,7 +27,8 @@
         "FullRefreshRuns": "{}",
         "RestartRuns": "{}",
         "Segments": "3",
-        "Order": "\"sorted\""
+        "Order": "\"sorted\"",
+        "Shape": "\"plain\""
       }
     },
     {
@@ -35,7 +38,8 @@
         "FullRefreshRuns": "{2}",
         "RestartRuns": "{}",
         "Segments": "3",
-        "Order": "\"sorted\""
+        "Order": "\"sorted\"",
+        "Shape": "\"plain\""
       }
     },
     {
@@ -45,7 +49,8 @@
         "FullRefreshRuns": "{}",
         "RestartRuns": "{2}",
         "Segments": "3",
-        "Order": "\"sorted\""
+        "Order": "\"sorted\"",
+        "Shape": "\"plain\""
       }
     },
     {
@@ -55,7 +60,8 @@
         "FullRefreshRuns": "{}",
         "RestartRuns": "{}",
         "Segments": "3",
-        "Order": "\"shared\""
+        "Order": "\"shared\"",
+        "Shape": "\"plain\""
       }
     },
     {
@@ -65,7 +71,8 @@
         "FullRefreshRuns": "{}",
         "RestartRuns": "{}",
         "Segments": "3",
-        "Order": "\"unsorted\""
+        "Order": "\"unsorted\"",
+        "Shape": "\"plain\""
       }
     },
     {
@@ -75,7 +82,63 @@
         "FullRefreshRuns": "{}",
         "RestartRuns": "{2}",
         "Segments": "3",
-        "Order": "\"unsorted\""
+        "Order": "\"unsorted\"",
+        "Shape": "\"plain\""
+      }
+    },
+    {
+      "name": "a record is deleted by a later one",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"sorted\"",
+        "Shape": "\"delete\""
+      }
+    },
+    {
+      "name": "a deleted key is created again",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"sorted\"",
+        "Shape": "\"recreate\""
+      }
+    },
+    {
+      "name": "a fullRefresh run overlaps, a key is deleted and created again",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{2}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"sorted\"",
+        "Shape": "\"recreate\""
+      }
+    },
+    {
+      "name": "records share the cursor value, a key is deleted",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"shared\"",
+        "Shape": "\"delete\""
+      }
+    },
+    {
+      "name": "the source is not sorted by the cursor, a key is deleted and created again",
+      "constants": {
+        "Runs": "{1, 2, 3}",
+        "FullRefreshRuns": "{}",
+        "RestartRuns": "{}",
+        "Segments": "3",
+        "Order": "\"unsorted\"",
+        "Shape": "\"recreate\""
       }
     },
     {
@@ -86,7 +149,8 @@
         "FullRefreshRuns": "{}",
         "RestartRuns": "{}",
         "Segments": "2",
-        "Order": "\"sorted\""
+        "Order": "\"sorted\"",
+        "Shape": "\"plain\""
       }
     }
   ],
@@ -134,6 +198,14 @@
     "resume-forgets-high": {
       "description": "A resumed run starts its high-water mark at the stored cursor instead of progress.high.",
       "expected": "NoRowLoadedTwice"
+    },
+    "drop-deletes": {
+      "description": "flush never calls delete, so a deletion record advances the cursor and the table keeps its row.",
+      "expected": "DeletionApplied"
+    },
+    "deletes-after-upserts": {
+      "description": "flush does not keep the last operation per key: it upserts every live row, then deletes every deleted key, so a key created again after its deletion in one transaction is lost.",
+      "expected": "NoRowMissing"
     }
   }
 }

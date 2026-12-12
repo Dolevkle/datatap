@@ -1,7 +1,7 @@
 ---- MODULE EngineLoad ----
 EXTENDS Naturals
 
-CONSTANTS Runs, FullRefreshRuns, RestartRuns, Segments, Order, Variant
+CONSTANTS Runs, FullRefreshRuns, RestartRuns, Segments, Order, Shape, Variant
 
 VARIABLES rows, cursor, progress, lock, pc, outcome, expect, at, start, high, buf, wipe, pending, stale,
           unreported, selfTakeover
@@ -19,6 +19,15 @@ Value(s) ==
   CASE Order = "sorted" -> s
     [] Order = "shared" -> IF s = 1 THEN 1 ELSE 2
     [] Order = "unsorted" -> IF s = 2 THEN 1 ELSE 2
+
+Merging == Shape # "plain"
+
+IsDel(s) == (Shape = "delete" /\ s = 3) \/ (Shape = "recreate" /\ s = 2)
+
+KeyOf(s) ==
+  IF Shape = "delete" /\ s = 3 THEN 1
+  ELSE IF Shape = "recreate" /\ s >= 2 THEN 1
+  ELSE s
 
 ModeOf(r) ==
   IF r \in FullRefreshRuns THEN "fullRefresh" ELSE IF r \in RestartRuns THEN "restart" ELSE "normal"
@@ -124,7 +133,21 @@ StreamEnds(r) ==
   /\ UNCHANGED <<rows, cursor, progress, lock, outcome, expect, at, start, high, buf, wipe, stale,
                  unreported, selfTakeover>>
 
-Written(r) == [s \in Seg |-> (IF wipe[r] THEN 0 ELSE rows[s]) + (IF s \in buf[r] THEN 1 ELSE 0)]
+Hits(r, k) == {s \in buf[r] : KeyOf(s) = k}
+
+LastOf(hits) == CHOOSE s \in hits : \A t \in hits : t <= s
+
+Applied(r, k) ==
+  LET hits == Hits(r, k)
+      dels == {s \in hits : IsDel(s)}
+      deciding == IF Is("deletes-after-upserts") /\ dels # {} THEN LastOf(dels) ELSE LastOf(hits) IN
+  IF Is("drop-deletes") /\ IsDel(deciding) THEN IF wipe[r] THEN 0 ELSE rows[k]
+  ELSE IF IsDel(deciding) THEN 0 ELSE 1
+
+Written(r) ==
+  [k \in Seg |->
+    IF Merging /\ Hits(r, k) # {} THEN Applied(r, k)
+    ELSE (IF wipe[r] THEN 0 ELSE rows[k]) + (IF ~Merging /\ k \in buf[r] THEN 1 ELSE 0)]
 
 Position(r) == IF Is("drop-rest-of-chunk") THEN at[r] - 1 ELSE at[r]
 
@@ -225,7 +248,11 @@ Covered(s) ==
   \/ Value(s) < cursor[1]
   \/ Value(s) = cursor[1] /\ s \in cursor[2]
 
-NoRowMissing == \A s \in Seg : Covered(s) => rows[s] >= 1
+Superseded(s) == \E d \in Seg : d > s /\ KeyOf(d) = KeyOf(s) /\ Covered(d)
+
+NoRowMissing == \A s \in Seg : Covered(s) /\ ~IsDel(s) /\ ~Superseded(s) => rows[KeyOf(s)] >= 1
+
+DeletionApplied == RestartRuns # {} \/ \A d \in Seg : IsDel(d) /\ Covered(d) /\ ~Superseded(d) => rows[KeyOf(d)] = 0
 
 NoRowLoadedTwice == RestartRuns # {} \/ \A s \in Seg : rows[s] <= 1
 
