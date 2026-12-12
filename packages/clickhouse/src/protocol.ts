@@ -4,7 +4,7 @@ import type { EffectConnection, EffectTransaction } from "@datatap/core/internal
 import { Effect, Predicate, Random, Schedule, Schema } from "effect";
 
 import { ClickhouseClient } from "./client.ts";
-import { CommitNotApplied, StateConflict } from "./failures.ts";
+import { CommitNotApplied, DeleteNeedsVersionedTable, StateConflict } from "./failures.ts";
 import { createMarker, MarkerJson } from "./marker.ts";
 import type { Marker } from "./marker.ts";
 import { listPrefixes, markerName, parseObjectName, stageName } from "./names.ts";
@@ -16,8 +16,9 @@ import {
   createLike,
   createLikeIfAbsent,
   createTable,
-  insertRows,
 } from "./statements.ts";
+import { VERSION_COLUMN } from "./stamp.ts";
+import { insertRows, insertTombstones, keyColumns } from "./insert.ts";
 import { encodeRows } from "./values.ts";
 
 type Client = ClickhouseClient["Service"];
@@ -30,6 +31,7 @@ interface Staged {
   readonly version: number;
   readonly stage: string;
   readonly truncate: boolean;
+  readonly versioned: boolean;
 }
 
 type Phase =
@@ -108,14 +110,17 @@ const stillPending = Effect.fnUntraced(function* (client: Client, pending: Pendi
   );
 });
 
-const apply = Effect.fnUntraced(function* (client: Client, table: string, pending: Pending) {
-  const columnsOf = (name: string) =>
-    client.query(LIST_COLUMNS, { name }).pipe(Effect.flatMap(decodeColumns));
+const columnsOf = (client: Client, name: string) =>
+  client.query(LIST_COLUMNS, { name }).pipe(Effect.flatMap(decodeColumns));
 
+const apply = Effect.fnUntraced(function* (client: Client, table: string, pending: Pending) {
   yield* Effect.gen(function* () {
     yield* client.command(createLikeIfAbsent(table, pending.stage));
 
-    const [staged, stored] = yield* Effect.all([columnsOf(pending.stage), columnsOf(table)]);
+    const [staged, stored] = yield* Effect.all([
+      columnsOf(client, pending.stage),
+      columnsOf(client, table),
+    ]);
     const present = new Set(stored.map(({ name }) => name));
 
     for (const column of staged) {
@@ -190,12 +195,29 @@ const transaction = (client: Client): EffectTransaction => {
 
     const { table, version } = phase;
     const stage = stageName(table, version + 1, yield* newTransactionId);
-    const staged: Staged = { kind: "staged", table, version, stage, truncate: false };
+    const begun: Staged = {
+      kind: "staged",
+      table,
+      version,
+      stage,
+      truncate: false,
+      versioned: false,
+    };
 
-    phase = staged;
+    phase = begun;
     yield* client.command(
       created === undefined ? createLike(stage, table) : createTable(stage, created),
     );
+
+    const staged: Staged = {
+      ...begun,
+      versioned:
+        created === undefined
+          ? (yield* columnsOf(client, stage)).some(({ name }) => name === VERSION_COLUMN)
+          : created.writeDisposition === "merge",
+    };
+
+    phase = staged;
 
     return staged;
   });
@@ -211,9 +233,30 @@ const transaction = (client: Client): EffectTransaction => {
   });
 
   const write = Effect.fnUntraced(function* (table: TableSchema, rows: ReadonlyArray<Row>) {
-    const { stage } = yield* stageFor(undefined);
+    const { stage, version, versioned } = yield* stageFor(undefined);
 
-    yield* client.insert(insertRows(stage, table), encodeRows(table, rows));
+    yield* client.insert(
+      insertRows(stage, table, versioned ? version + 1 : undefined),
+      encodeRows(table, rows),
+    );
+  });
+
+  const remove = Effect.fnUntraced(function* (table: TableSchema, keys: ReadonlyArray<Row>) {
+    const { stage, version, versioned } = yield* stageFor(undefined);
+
+    if (!versioned) {
+      return yield* new DriverError({
+        cause: new DeleteNeedsVersionedTable({
+          table: table.name,
+          message: `The table ${table.name} has no ${VERSION_COLUMN} column, so it cannot hold deleted rows.`,
+        }),
+      });
+    }
+
+    yield* client.insert(
+      insertTombstones(stage, table, version + 1),
+      encodeRows({ ...table, columns: keyColumns(table) }, keys),
+    );
   });
 
   const commit = Effect.fnUntraced(function* () {
@@ -318,6 +361,7 @@ const transaction = (client: Client): EffectTransaction => {
     }),
     insert: write,
     upsert: write,
+    delete: remove,
     writeState: (_table, state) =>
       Effect.sync(() => {
         written = state;

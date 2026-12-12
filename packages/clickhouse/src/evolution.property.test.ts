@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
 import { freshName, select, useDatabase } from "./clickhouse.test-utils.ts";
+import { DELETED_COLUMN, VERSION_COLUMN } from "./stamp.ts";
 import { signal, tableOf } from "./transactions.test-utils.ts";
 
 const VALUES: Readonly<
@@ -64,7 +65,7 @@ describe("a ClickHouse transaction that adds columns", () => {
 
         const stored = await select(
           client,
-          `SELECT * FROM \`${base.name}\`${write === "merge" ? " FINAL" : ""} ORDER BY id`,
+          `SELECT *${write === "merge" ? ` EXCEPT (\`${VERSION_COLUMN}\`, \`${DELETED_COLUMN}\`)` : ""} FROM \`${base.name}\`${write === "merge" ? " FINAL" : ""} ORDER BY id`,
         );
         const expected = (round: number) => {
           const cells: Array<[string, string | number | boolean | null]> = [
