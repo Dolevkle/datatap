@@ -198,7 +198,7 @@ export const loadResource = Effect.fn("loadResource")(function* (
       const { deleted } = resource;
 
       return deleted === undefined
-        ? Effect.succeed(records.map(() => false))
+        ? Effect.succeed<ReadonlyArray<boolean>>([])
         : Effect.try({
             try: () =>
               records.map((record) => {

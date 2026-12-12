@@ -53,6 +53,52 @@ const failingDelete = (inner: Destination): Destination => ({
   },
 });
 
+interface Call {
+  readonly call: "upsert" | "delete";
+  readonly keys: ReadonlyArray<unknown>;
+}
+
+const recording = (inner: Destination, calls: Array<Call>): Destination => ({
+  name: inner.name,
+  connect: async () => {
+    const connection = await inner.connect();
+
+    return {
+      ...connection,
+      begin: async () => {
+        const transaction = await connection.begin();
+
+        return {
+          ...transaction,
+          upsert: async (table, rows) => {
+            calls.push({ call: "upsert", keys: rows.map((row) => row["id"]) });
+            await transaction.upsert(table, rows);
+          },
+          delete: async (table, keys) => {
+            calls.push({ call: "delete", keys });
+            await transaction.delete?.(table, keys);
+          },
+        };
+      },
+    };
+  },
+});
+
+const callsFor = async (orders: ReadonlyArray<Order>, batchSize = 10) => {
+  const calls: Array<Call> = [];
+
+  await datatap({ destination: recording(memory(), calls), batchSize }).run(
+    resource("orders", {
+      write: "merge",
+      primaryKey: "id",
+      deleted: (order: Order) => order.gone,
+      load: () => orders.map((order) => ({ ...order, note: `note ${order.id}` })),
+    }),
+  );
+
+  return calls;
+};
+
 interface Order {
   readonly id: number;
   readonly gone: boolean;
@@ -184,6 +230,68 @@ interface UntypedResources {
 }
 
 const untyped: UntypedResources = { make: resource };
+
+describe("the calls a batch makes", () => {
+  it("upserts the live rows and deletes the deleted keys, each key reduced to its primary key", async () => {
+    expect(
+      await callsFor([
+        { id: 1, gone: false },
+        { id: 2, gone: true },
+        { id: 3, gone: false },
+      ]),
+    ).toStrictEqual([
+      { call: "upsert", keys: [1, 3] },
+      { call: "delete", keys: [{ id: 2 }] },
+    ]);
+  });
+
+  it("makes no upsert when every record is deleted", async () => {
+    expect(
+      await callsFor([
+        { id: 1, gone: true },
+        { id: 2, gone: true },
+      ]),
+    ).toStrictEqual([{ call: "delete", keys: [{ id: 1 }, { id: 2 }] }]);
+  });
+
+  it("makes no delete when no record is deleted", async () => {
+    expect(
+      await callsFor([
+        { id: 1, gone: false },
+        { id: 2, gone: false },
+      ]),
+    ).toStrictEqual([{ call: "upsert", keys: [1, 2] }]);
+  });
+
+  it("lets the last record of a key in a batch decide between an upsert and a delete", async () => {
+    expect(
+      await callsFor([
+        { id: 1, gone: false },
+        { id: 1, gone: true },
+        { id: 2, gone: true },
+        { id: 2, gone: false },
+      ]),
+    ).toStrictEqual([
+      { call: "upsert", keys: [2] },
+      { call: "delete", keys: [{ id: 1 }] },
+    ]);
+  });
+
+  it("calls the destination once per batch", async () => {
+    expect(
+      await callsFor(
+        [
+          { id: 1, gone: false },
+          { id: 1, gone: true },
+        ],
+        1,
+      ),
+    ).toStrictEqual([
+      { call: "upsert", keys: [1] },
+      { call: "delete", keys: [{ id: 1 }] },
+    ]);
+  });
+});
 
 describe("resource", () => {
   it.each(["append", "replace", undefined] as const)("rejects deleted with write: %s", (write) => {
