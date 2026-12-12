@@ -5,9 +5,11 @@ import type { AsyncBuffer, ParquetQueryFilter } from "hyparquet";
 import { ByteWriter, ParquetWriter } from "hyparquet-writer";
 
 import { parquetValue } from "./encoding.ts";
+import { asyncBuffer, exactIntegers } from "./bytes.ts";
+import type { ExactJson } from "./bytes.ts";
 import type { Storage } from "./storage.ts";
 
-type StoredValue = Schema.Json | bigint;
+type StoredValue = ExactJson;
 
 const decodeJson = Schema.decodeUnknownSync(Schema.Json);
 
@@ -31,23 +33,8 @@ const parsers = { timestampFromMicroseconds: (micros: bigint) => micros };
 
 const text = new TextEncoder();
 
-const asyncBuffer = (storage: Storage, file: StoredFile): AsyncBuffer => ({
-  byteLength: file.size,
-  slice: async (start, end = file.size) =>
-    (await storage.readRange(file.key, start, end)).slice().buffer,
-});
-
-const INTEGER_TOKEN = /^-?\d+$/;
-
-const exactIntegers = (
-  _name: string,
-  value: StoredValue,
-  context?: { readonly source?: string },
-): StoredValue => {
-  const source = context?.source;
-
-  return source !== undefined && INTEGER_TOKEN.test(source) ? BigInt(source) : value;
-};
+const bufferOf = (storage: Storage, file: StoredFile) =>
+  asyncBuffer(file.size, (start, end) => storage.readRange(file.key, start, end));
 
 const storedValue = (value: unknown): Row[string] =>
   Predicate.isString(value) ||
@@ -186,11 +173,11 @@ export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
     lostRows: (file: string): ReadonlySet<number> => lost.get(file) ?? new Set(),
     losers: async (storage: Storage, file: StoredFile) =>
       file.key.endsWith(".parquet")
-        ? parquetLosers(asyncBuffer(storage, file))
+        ? parquetLosers(bufferOf(storage, file))
         : jsonLinesLosers(await storage.readRange(file.key, 0, file.size)),
     rewrite: async (storage: Storage, file: StoredFile, losers: ReadonlySet<number>) =>
       file.key.endsWith(".parquet")
-        ? rewriteParquet(asyncBuffer(storage, file), losers)
+        ? rewriteParquet(bufferOf(storage, file), losers)
         : rewriteJsonLines(await storage.readRange(file.key, 0, file.size), losers),
   };
 };
