@@ -17,7 +17,11 @@ Workloads ==
     [rounds |-> 1, kinds |-> <<"replace">>],
     [rounds |-> 2, kinds |-> <<"append", "append">>],
     [rounds |-> 2, kinds |-> <<"replace", "append">>],
-    [rounds |-> 2, kinds |-> <<"append", "noop">>]>>
+    [rounds |-> 2, kinds |-> <<"append", "noop">>],
+    [rounds |-> 1, kinds |-> <<"upsert">>],
+    [rounds |-> 1, kinds |-> <<"delete">>],
+    [rounds |-> 2, kinds |-> <<"upsert", "delete">>],
+    [rounds |-> 2, kinds |-> <<"delete", "upsert">>]>>
 
 Plan == <<Workloads[Pick1], Workloads[Pick2], Workloads[Pick3]>>
 
@@ -36,6 +40,8 @@ Blank ==
 KindOf(r) == Plan[r \div 10].kinds[r % 10]
 Stageful(r) == KindOf(r) # "noop"
 Replaces(r) == KindOf(r) = "replace"
+Keyed(r) == KindOf(r) \in {"upsert", "delete"}
+Erases(r) == KindOf(r) = "delete"
 RowsOf(r) == IF Stageful(r) THEN {r} ELSE {}
 
 Kind(f) == Plan[f].kinds[w[f].round]
@@ -139,14 +145,21 @@ TruncateStage(f) ==
 InsertRow(f) ==
   /\ w[f].pc = "ins"
   /\ IF Stage(Me(f))
-       THEN /\ stg' = [stg EXCEPT ![Me(f)].full = TRUE]
+       THEN /\ IF Is("tombstone-not-staged") /\ Erases(Me(f))
+                 THEN /\ UNCHANGED <<stg, tx, tgt>>
+                 ELSE IF Is("tombstone-written-to-target") /\ Erases(Me(f))
+                   THEN /\ tx' = TRUE
+                        /\ tgt' = [tgt EXCEPT ![Me(f)] = 1]
+                        /\ UNCHANGED stg
+                   ELSE /\ stg' = [stg EXCEPT ![Me(f)].full = TRUE]
+                        /\ UNCHANGED <<tx, tgt>>
             /\ Moves(f, IF Is("apply-before-cas")
                           THEN [w[f] EXCEPT !.pc = "apCreate", !.ap = Me(f), !.ctx = "early",
                                             !.left = Retries]
                           ELSE [w[f] EXCEPT !.pc = "cas"])
-       ELSE /\ UNCHANGED stg
+       ELSE /\ UNCHANGED <<stg, tx, tgt>>
             /\ Moves(f, [w[f] EXCEPT !.pc = "rollback"])
-  /\ UNCHANGED <<mk, tx, tgt, chain, limbo, fl>>
+  /\ UNCHANGED <<mk, chain, limbo, fl>>
 
 DropOwnStage(f) ==
   /\ w[f].pc = "rollback"
@@ -369,6 +382,13 @@ SinceReplace ==
 Folded ==
   UNION {RowsOf(chain[v]) : v \in {u \in Versions : u >= SinceReplace /\ chain[u] # NoRun}}
 
+VerOf(r) == IF \E v \in Versions : chain[v] = r THEN CHOOSE v \in Versions : chain[v] = r ELSE 0
+
+KeyedLive(S) ==
+  LET keyed == {r \in S : Keyed(r)}
+      top == CHOOSE r \in keyed : \A u \in keyed : VerOf(u) <= VerOf(r)
+  IN IF keyed = {} THEN {} ELSE IF Erases(top) THEN {} ELSE {top}
+
 Healed ==
   LET newest == IF Latest = 0 THEN NoRun ELSE mk[Latest] IN
   IF Latest = 0 THEN [r \in Runs |-> 0]
@@ -389,7 +409,10 @@ SuccessImpliesCommitted == \A r \in Runs : res[r] = "success" => r \in Committed
 ConflictImpliesNotCommitted == \A r \in Runs : res[r] = "conflict" => r \notin Committed
 
 QuiescentTargetEqualsChain ==
-  Quiescent => Healed = [r \in Runs |-> IF r \in Folded THEN 1 ELSE 0]
+  Quiescent => \A r \in Runs : ~Keyed(r) => Healed[r] = IF r \in Folded THEN 1 ELSE 0
+
+QuiescentKeyEqualsChain ==
+  Quiescent => KeyedLive({r \in Runs : Healed[r] > 0}) = KeyedLive(Folded)
 
 NoSupersededReportOfCommit == \A r \in Runs : res[r] = "superseded" => r \notin Committed
 

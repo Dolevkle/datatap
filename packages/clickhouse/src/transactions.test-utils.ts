@@ -2,6 +2,7 @@ import type {
   Destination,
   DestinationConnection,
   DestinationTransaction,
+  Row,
   TableSchema,
 } from "@datatap/core";
 import type { ClickHouseClient } from "@clickhouse/client";
@@ -12,12 +13,13 @@ import { select } from "./clickhouse.test-utils.ts";
 
 export type Write = "append" | "merge" | "replace";
 
-export type Item = { readonly id: number; readonly v: string };
+export type Item = { readonly id: number; readonly v: string; readonly gone?: boolean };
 
 const Items = Schema.Array(
   Schema.Struct({
     id: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 })),
     v: AdversarialText.check(Schema.isMaxLength(6)),
+    gone: Schema.Boolean,
   }),
 ).check(Schema.isMaxLength(4));
 
@@ -49,13 +51,35 @@ export const folded = (
   current: ReadonlyArray<Item>,
   batches: ReadonlyArray<ReadonlyArray<Item>>,
 ): ReadonlyArray<Item> => {
-  const written = batches.flatMap((batch) => (write === "merge" ? lastPerKey(batch) : batch));
+  if (write === "merge") {
+    const rows = new Map(current.map((item) => [item.id, item]));
 
-  if (write === "append") {
-    return [...current, ...written];
+    for (const item of batches.flatMap(lastPerKey)) {
+      if (item.gone === true) {
+        rows.delete(item.id);
+      } else {
+        rows.set(item.id, item);
+      }
+    }
+
+    return [...rows.values()];
   }
 
-  return write === "replace" ? written : lastPerKey([...current, ...written]);
+  const written = batches.flat();
+
+  return write === "append" ? [...current, ...written] : written;
+};
+
+const removeKeys = async (
+  transaction: DestinationTransaction,
+  table: TableSchema,
+  keys: ReadonlyArray<Row>,
+) => {
+  if (transaction.delete === undefined) {
+    throw new Error("The destination has no delete.");
+  }
+
+  await transaction.delete(table, keys);
 };
 
 export interface Staged {
@@ -83,7 +107,17 @@ export const stageWrites = async (
 
   for (const batch of batches) {
     if (table.writeDisposition === "merge") {
-      await transaction.upsert(table, lastPerKey(batch));
+      const last = lastPerKey(batch);
+      const keys = last.filter(({ gone }) => gone === true).map(({ id }) => ({ id }));
+
+      await transaction.upsert(
+        table,
+        last.filter(({ gone }) => gone !== true),
+      );
+
+      if (keys.length > 0) {
+        await removeKeys(transaction, table, keys);
+      }
     } else {
       await transaction.insert(table, batch);
     }

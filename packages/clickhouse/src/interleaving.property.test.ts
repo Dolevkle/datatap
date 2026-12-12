@@ -218,6 +218,7 @@ describe("a commit whose stage drop fails after its move", () => {
         expect(outcome).toBe("committed");
         expect(await connection.readState(table.name, signal)).toBe("first");
         expect(await readItems(client, table)).toStrictEqual(sorted(after));
+        expect((await stagesOf(client, table.name)).length).toBe(hasStage(write, first) ? 1 : 0);
 
         const next = await destination().connect();
         const settler = await next.begin();

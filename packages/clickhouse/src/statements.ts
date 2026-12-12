@@ -1,6 +1,7 @@
 import type { ColumnSchema, ColumnType, TableSchema } from "@datatap/core";
 
-import { quoteIdentifier, quoteString } from "./quoting.ts";
+import { quoteIdentifier } from "./quoting.ts";
+import { DELETED_COLUMN, VERSION_COLUMN } from "./stamp.ts";
 
 const TYPES: Readonly<Record<ColumnType, string>> = {
   text: "String",
@@ -21,14 +22,19 @@ const definition = (column: ColumnSchema, merges: boolean) =>
 
 export const createTable = (name: string, table: TableSchema) => {
   const merges = table.writeDisposition === "merge";
-  const columns = table.columns.map((column) => definition(column, merges)).join(", ");
+  const columns = [
+    ...table.columns.map((column) => definition(column, merges)),
+    ...(merges
+      ? [`${quoteIdentifier(VERSION_COLUMN)} UInt64`, `${quoteIdentifier(DELETED_COLUMN)} UInt8`]
+      : []),
+  ].join(", ");
   const keys = table.columns
     .filter((column) => column.primaryKey)
     .map((column) => quoteIdentifier(column.name))
     .join(", ");
 
   return merges
-    ? `CREATE TABLE ${quoteIdentifier(name)} (${columns}) ENGINE = ReplacingMergeTree ORDER BY (${keys})`
+    ? `CREATE TABLE ${quoteIdentifier(name)} (${columns}) ENGINE = ReplacingMergeTree(${quoteIdentifier(VERSION_COLUMN)}, ${quoteIdentifier(DELETED_COLUMN)}) ORDER BY (${keys})`
     : `CREATE TABLE ${quoteIdentifier(name)} (${columns}) ENGINE = MergeTree ORDER BY tuple()`;
 };
 
@@ -43,16 +49,3 @@ export const addColumn = (name: string, column: ColumnSchema) =>
 
 export const addColumnIfAbsent = (name: string, column: string, type: string) =>
   `ALTER TABLE ${quoteIdentifier(name)} ADD COLUMN IF NOT EXISTS ${quoteIdentifier(column)} ${type}`;
-
-export const insertRows = (stage: string, table: TableSchema) => {
-  const structure = table.columns
-    .map((column) => `${quoteIdentifier(column.name)} Nullable(String)`)
-    .join(", ");
-  const selected = table.columns.map((column) =>
-    column.type === "double"
-      ? `toFloat64(${quoteIdentifier(column.name)}) AS ${quoteIdentifier(column.name)}`
-      : quoteIdentifier(column.name),
-  );
-
-  return `INSERT INTO ${quoteIdentifier(stage)} SELECT ${selected.join(", ")} FROM input(${quoteString(structure)}) FORMAT JSONEachRow`;
-};
