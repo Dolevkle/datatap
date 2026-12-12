@@ -13,10 +13,10 @@ A TLA+ specification, `verify/formal/engine-load/EngineLoad.tla`, checked with T
 
 ## Properties and harms
 
-The source stream is a list of segments, each one record with a cursor value, with a position after each segment but the last. The model stores how many times each segment's record is in the table, next to the state row: the `cursor` (its value and the keys of the records that have that value) and the `progress` (load ID, position and high-water mark).
+The source stream is a list of segments, each one record with a cursor value, with a position after each segment but the last. A record can be a deletion of a key. Without deletions (`Shape = "plain"`) every segment has its own key, the table is an append table, and the model stores how many times each key's record is in it. With deletions (`Shape = "delete"` or `"recreate"`) the table is a `merge` table: the model stores whether each key has a row, and a transaction leaves the last record it wrote for a key (a row, or no row for a deletion). The table sits next to the state row: the `cursor` (its value and the keys of the records that have that value) and the `progress` (load ID, position and high-water mark).
 
 1. **NoRowMissing**
-   - _Property:_ Every record that the state row covers is in the table: a record below the cursor value, a record with the cursor value and a key in the cursor's boundary, or a record at or before `progress.position`.
+   - _Property:_ Every record that the state row covers is in the table: a record below the cursor value, a record with the cursor value and a key in the cursor's boundary, or a record at or before `progress.position`. With deletions, a covered live record counts only when no later covered record has its key.
    - _Harm if broken:_ A resumed or later run skips records, and the table silently misses data.
 2. **NoRowLoadedTwice**
    - _Property:_ Without `restart`, no segment is in the table more than once.
@@ -30,6 +30,9 @@ The source stream is a list of segments, each one record with a cursor value, wi
 5. **LockReleased**
    - _Property:_ Only a run inside an open transaction holds the table lock.
    - _Harm if broken:_ A finished or failed run blocks every later run of the table.
+6. **DeletionApplied**
+   - _Property:_ Every deletion that the state row covers is applied: the key has no row, unless a later covered record created it again. Not checked with `restart`, which loads committed rows again by design.
+   - _Harm if broken:_ The cursor moves past a deletion record that never reached the table, and no later run deletes the row, so the destination keeps a row the source removed.
 
 TLC also checks that no state is stuck (deadlock).
 
@@ -42,7 +45,7 @@ node verify/formal/tlc.mjs engine-load
 node verify/formal/tlc.mjs engine-load --verify-variants
 ```
 
-The first prints `PASS [baseline] configs=7 states=1182519` and exits `0`, in about 10 s. The second also runs ten broken variants, and each must fail on the invariant it names (about 22 s). Add `--deep` to also check four overlapping runs over two segments (`configs=8 states=3074777`, about 20 s). Times are for a machine with 11 cores: the baseline uses all of them. `vp run verify:formal` runs the second form for every protocol check. `--variant <name>` runs one variant, and `--list-variants` lists them. A failure prints the invariant, the shortest path as a list of the spec's actions, and the last state.
+The first prints `PASS [baseline] configs=12 states=2032891` and exits `0`, in about 20 s. The second also runs twelve broken variants, and each must fail on the invariant it names (about 40 s). Add `--deep` to also check four overlapping runs over two segments (`configs=13 states=3925149`, about 30 s). Times are for a machine with 11 cores: the baseline uses all of them. `vp run verify:formal` runs the second form for every protocol check. `--variant <name>` runs one variant, and `--list-variants` lists them. A failure prints the invariant, the shortest path as a list of the spec's actions, and the last state.
 
 Read every result with the pstack `/statechart` skill. It shows each violated invariant as its shortest path in plain words, and when the check passes it draws how the system moves between states. `node verify/formal/tlc.mjs --env` prints the environment settings that point `/statechart` at the TLC and Java this repo already has. `chart-2.cfg` is a configuration small enough to draw (two runs, two segments, the second run never fails), and `run.view.mjs`, `table.view.mjs` and `overlap.view.mjs` label it for a reader: one run's lifecycle, the table's state, and both runs side by side.
 
@@ -58,35 +61,37 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 | `ignore-boundary-keys`          | The cursor tracker does not skip a record with the cursor value and a key in the boundary | `NoRowLoadedTwice` |
 | `cursor-is-last-value`          | The cursor tracker stores the last record's value instead of the highest | `NoRowLoadedTwice`     |
 | `resume-forgets-high`           | A resumed run starts its high-water mark at the stored cursor, not at `progress.high` | `NoRowLoadedTwice` |
+| `drop-deletes`                  | `flush` never calls `delete`, so a deletion record advances the cursor and its row stays | `DeletionApplied` |
+| `deletes-after-upserts`         | `flush` does not keep the last operation per key: it upserts every live row, then deletes every deleted key | `NoRowMissing` |
 
 ## Code-to-model mapping
 
 | Action in `EngineLoad.tla`       | Code                                    | What it models                                                                                                                                                    |
 | -------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ReadState`                      | `load.ts:150-158`                       | The unlocked read. A `normal` run resumes at `hint.progress.position`. Every other run pulls the stream from its start. All expect `hint.progress`. |
-| `ClaimTable`                     | `load.ts:170-191`, `client.ts:103-106`, `incremental.ts:160-177`  | `transaction.claim` takes the table lock and reads the state row again, in one step. The first claim builds the cursor tracker: it filters with the cursor stored then (`start`), and its high-water mark starts at `progress.high` for a resumed run, or at that cursor. |
-| `TakenOver`                      | `load.ts:68-69`, `:173-175`, `:339-345` | `sameProgress` is false, the transaction rolls back, and the resource ends `partial` with the rows it already committed.                                          |
-| `WriteBatch`                     | `load.ts:196-235`, `incremental.ts:189-233` | `admit` skips a record below the starting cursor value, or with that value and a key in its boundary. A kept record raises the high-water mark, or joins its keys. `flush` writes the kept record into the open transaction. |
-| `Checkpoint`                     | `load.ts:247-266`, `:300-308`           | At a position, the engine may checkpoint (after `batchSize` records, or past the deadline). The model takes both branches at every position. The state keeps the old cursor and stores the high-water mark in `progress.high`. |
-| `StreamEnds`                     | `load.ts:268-283`, `incremental.ts:238-241` | The completing state write: the high-water mark becomes the cursor, and there is no `progress`.                                                                 |
-| `Commit`                         | `client.ts:126-141`                     | The rows and the state row become visible in one step, and the lock is released. The commit is not raced against the signal.                                      |
-| `CommitLandsButReportsFailure`   | `client.ts:126-150`                     | The destination commits the rows and the state row, and reports a failure. The engine counts the transaction as failed. The stored state is what the next run reads. |
-| `Fails`                          | `client.ts:142-150`, `load.ts:359-361`  | A failed call, a fired signal, a failed commit or a killed process: the open transaction is discarded, the lock is released, and earlier checkpoints stay.        |
-| `NextTransaction`                | `load.ts:57-62`, `:347`                 | `carryAfter` makes the checkpoint this run wrote the `progress` it expects at the next claim.                                                                     |
-| `OutOfTime`                      | `load.ts:363-365`                       | After a checkpoint commit, the run stops when `pastDeadline`.                                                                                                     |
+| `ReadState`                      | `load.ts:167-175`                       | The unlocked read. A `normal` run resumes at `hint.progress.position`. Every other run pulls the stream from its start. All expect `hint.progress`. |
+| `ClaimTable`                     | `load.ts:221-241`, `client.ts:110-113`, `incremental.ts:160-177`  | `transaction.claim` takes the table lock and reads the state row again, in one step. The first claim builds the cursor tracker: it filters with the cursor stored then (`start`), and its high-water mark starts at `progress.high` for a resumed run, or at that cursor. |
+| `TakenOver`                      | `load.ts:85-86`, `:224-226`, `:414-420` | `sameProgress` is false, the transaction rolls back, and the resource ends `partial` with the rows it already committed.                                          |
+| `WriteBatch`                     | `load.ts:247-308`, `incremental.ts:189-233` | `admit` skips a record below the starting cursor value, or with that value and a key in its boundary. A kept record raises the high-water mark, or joins its keys. `flush` writes the kept record into the open transaction: a live record is an upsert, a deleted one removes its key, and the last operation per key wins. A deletion advances the cursor like any record. |
+| `Checkpoint`                     | `load.ts:320-339`, `:373-381`           | At a position, the engine may checkpoint (after `batchSize` records, or past the deadline). The model takes both branches at every position. The state keeps the old cursor and stores the high-water mark in `progress.high`. |
+| `StreamEnds`                     | `load.ts:341-357`, `incremental.ts:238-241` | The completing state write: the high-water mark becomes the cursor, and there is no `progress`.                                                                 |
+| `Commit`                         | `client.ts:141-156`                     | The rows and the state row become visible in one step, and the lock is released. The commit is not raced against the signal.                                      |
+| `CommitLandsButReportsFailure`   | `client.ts:141-165`                     | The destination commits the rows and the state row, and reports a failure. The engine counts the transaction as failed. The stored state is what the next run reads. |
+| `Fails`                          | `client.ts:157-165`, `load.ts:434-436`  | A failed call, a fired signal, a failed commit or a killed process: the open transaction is discarded, the lock is released, and earlier checkpoints stay.        |
+| `NextTransaction`                | `load.ts:59-65`, `:422`                 | `carryAfter` makes the checkpoint this run wrote the `progress` it expects at the next claim.                                                                     |
+| `OutOfTime`                      | `load.ts:438-440`                       | After a checkpoint commit, the run stops when `pastDeadline`.                                                                                                     |
 
 ## Bounds and assumptions
 
-- Two or three runs of one table, a stream of 3 segments with a position after the first and the second, seven configurations. Four have distinct cursor values in stream order: two `normal` runs, three `normal` runs, a `fullRefresh` run between two `normal` runs, and a `restart` run between two `normal` runs. Three more have three runs over other cursor values: the last two records share a value, the stream is not sorted by the cursor (values 2, 1, 2), and that same stream with a `restart` run. `NoRowLoadedTwice` is not checked with `restart`, which loads committed rows again by design. `--deep` adds four `normal` runs over two segments.
+- Two or three runs of one table, a stream of 3 segments with a position after the first and the second, twelve configurations. Four have distinct cursor values in stream order: two `normal` runs, three `normal` runs, a `fullRefresh` run between two `normal` runs, and a `restart` run between two `normal` runs. Three more have three runs over other cursor values: the last two records share a value, the stream is not sorted by the cursor (values 2, 1, 2), and that same stream with a `restart` run. `NoRowLoadedTwice` is not checked with `restart`, which loads committed rows again by design. Five more run three `normal` runs over a `merge` table with deletions: a key deleted by a later record, a key deleted and created again, the same with a `fullRefresh` run between two `normal` runs, a deletion over records that share a cursor value, and a deletion over a source that is not sorted by the cursor. `--deep` adds four `normal` runs over two segments.
 - The destination's transaction is atomic and isolated, and `claim` holds the table lock until `commit` or `rollback`. The `sql-transaction-protocol` and `filesystem-commit-protocol` skills check that for the first-party destinations.
 - Each run has its own load ID, a position names the same point of the stream in every run, and the source is static: no record appears, changes or disappears between runs. A record that arrives later with the stored cursor value is outside the model.
-- Not covered: how two cursor values compare (`compare` in `incremental.ts`, covered by the `incremental.order` property tests), `cursor.start`, `write: "merge"` key handling, more than one resource per run, and five or more runs. Schema evolution (`evolveTable`) is a function from a table and a batch to a list of changes, with no steps to interleave, so property tests fit it and a model does not.
+- Not covered: how two cursor values compare (`compare` in `incremental.ts`, covered by the `incremental.order` property tests), `cursor.start`, `write: "merge"` key handling beyond a key's last record winning: the model's keys are atoms, so which values name one key is outside it (`lastOperationPerKey` and `primaryKeyOf`, which compares a `timestamp` key by its UTC instant as every destination does, are checked by `load.deletes.property.test.ts` and the shared destination contract), the destination's own `delete` (each destination's protocol check), more than one resource per run, and five or more runs. Schema evolution (`evolveTable`) is a function from a table and a batch to a list of changes, with no steps to interleave, so property tests fit it and a model does not.
 
 ## Workflow when changing covered code
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff 40ec5490fbd75d8e49803379b7bbe4f6676c0ff1 -- \
+   git diff "$(git log -1 --format=%H -- verify/formal/engine-load .agents/skills/engine-load-protocol/SKILL.md)" -- \
      packages/core/src/engine/load.ts \
      packages/core/src/engine/client.ts \
      packages/core/src/engine/incremental.ts
@@ -94,15 +99,15 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 2. If you changed what a step in the mapping does, when the state row is written, what `sameProgress` compares, or what happens after each way a transaction ends, change the actions in `verify/formal/engine-load/EngineLoad.tla` to match. Keep one action for one indivisible step of the code. A broken variant is a branch on `Is("<name>")` in the spec plus an entry in `model.json`. If the change removes the code a variant breaks, replace the variant with one that breaks the new code.
 3. Run both commands above. Both must exit `0`.
 4. Tell a bug from a modeling error. Read the result with `/statechart`, then walk the shortest path against the real lines in the mapping.
-   - If every step can happen, it is a bug in the code. Reproduce it as a test in `packages/core/src/engine/load.ownership.property.test.ts`, `load.resume.property.test.ts` or `load.state.property.test.ts`, then fix the code. Never weaken an invariant to make it pass.
+   - If every step can happen, it is a bug in the code. Reproduce it as a test in `packages/core/src/engine/load.ownership.property.test.ts`, `load.resume.property.test.ts` or `load.state.property.test.ts` (or `load.deletes.property.test.ts` for a deletion), then fix the code. Never weaken an invariant to make it pass.
    - If a step cannot happen, the model is too loose. Tighten that step's guard and name the line that forbids it.
-5. Move the sync commit below forward only after you confirmed that the model describes the covered files at the new commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
+5. Any commit that changes the model or this file moves the sync commit below forward, so commit such a change only after you confirmed that the model describes the covered files at that commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
 
 ## Coverage record
 
-- **Sync commit:** `40ec5490fbd75d8e49803379b7bbe4f6676c0ff1`
+- **Sync commit:** the last commit that changed `verify/formal/engine-load/` or this file, `git log -1 --format=%H -- verify/formal/engine-load .agents/skills/engine-load-protocol/SKILL.md`. It names no SHA, so it survives a squash merge: the merged commit becomes the sync commit.
 - **Covered files and functions:**
-  - `packages/core/src/engine/load.ts`: `sameProgress` (`:68-69`), the hint and `resumed` (`:150-158`), `loadTransaction` (`:160-311`) with `claimTable`, `flush`, `writeState` and `checkpoint`, `loadInTransactions` (`:321-367`), `carryAfter` (`:57-62`).
-  - `packages/core/src/engine/client.ts`: `transaction` (`:121-152`).
+  - `packages/core/src/engine/load.ts`: `sameProgress` (`:85-86`), the hint and `resumed` (`:167-175`), `loadTransaction` (`:177-384`) with `claimTable`, `flush`, `writeState` and `checkpoint`, `loadInTransactions` (`:395-442`), `carryAfter` (`:59-65`).
+  - `packages/core/src/engine/client.ts`: `transaction` (`:136-167`).
   - `packages/core/src/engine/incremental.ts`: `startingBoundary` and `makeCursorTracker` (`:144-243`), as far as which records `admit` skips and how the high-water mark moves.
-- **Replayed against the code at the sync commit:** replacing the `sameProgress` check in `claimTable` with `false` fails `load.ownership.property.test.ts`, as `skip-ownership-check` predicts. Removing `boundaryOf(cursor, resumed?.high) ??` from `makeCursorTracker` fails `datatap.checkpoint.property.test.ts` and `load.deadline.property.test.ts`, as `resume-forgets-high` predicts.
+- **Replayed against the code at the sync commit:** replacing the `sameProgress` check in `claimTable` with `false` fails `load.ownership.property.test.ts`, as `skip-ownership-check` predicts. Removing `boundaryOf(cursor, resumed?.high) ??` from `makeCursorTracker` fails `datatap.checkpoint.property.test.ts` and `load.deadline.property.test.ts`, as `resume-forgets-high` predicts. Skipping the `remove` call in `flush` fails `load.deletes.property.test.ts` and the `memory()` contract run in `testing/src/memory.property.test.ts`, as `drop-deletes` predicts.

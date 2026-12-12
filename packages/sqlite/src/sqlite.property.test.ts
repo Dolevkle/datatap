@@ -131,6 +131,7 @@ const readSqliteTimestampColumn = (database: DatabaseSync, table: string, column
 describeDestinationContract({
   name: "sqlite",
   supportsMerge: true,
+  supportsDelete: true,
   runs: { differential: 40, text: 60, int64: 100, timestamp: 150 },
   create: async () => {
     const database = new DatabaseSync(":memory:");

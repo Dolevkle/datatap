@@ -28,5 +28,10 @@ export type Writes<Row = object> =
   | {
       readonly write?: "append" | "replace" | undefined;
       readonly primaryKey?: PrimaryKey<Row> | undefined;
+      readonly deleted?: undefined;
     }
-  | { readonly write: "merge"; readonly primaryKey: PrimaryKey<Row> };
+  | {
+      readonly write: "merge";
+      readonly primaryKey: PrimaryKey<Row>;
+      readonly deleted?: ((row: Row) => boolean) | undefined;
+    };

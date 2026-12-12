@@ -5,6 +5,7 @@ import { Schema } from "effect";
 import { closeDatabase, openDatabase, select } from "./clickhouse.test-utils.ts";
 import type { TestDatabase } from "./clickhouse.test-utils.ts";
 import { MarkerJson } from "./marker.ts";
+import { DELETED_COLUMN, VERSION_COLUMN } from "@datatap/core/internal";
 
 const MARKER_TABLE = /^_datatap_state__(.+)__v[1-9]\d*$/;
 
@@ -75,8 +76,12 @@ const readClickhouseRows = async (
 
   const columns = await stateColumns(opened, table);
   const bigints = new Set(columns.filter(({ type }) => type === "bigint").map(({ name }) => name));
-  const final = engines[0]?.["engine"] === "ReplacingMergeTree" ? " FINAL" : "";
-  const rows = await select(opened.client, `SELECT * FROM \`${table}\`${final}`);
+  const merges = engines[0]?.["engine"] === "ReplacingMergeTree";
+  const hidden = merges ? ` EXCEPT (\`${VERSION_COLUMN}\`, \`${DELETED_COLUMN}\`)` : "";
+  const rows = await select(
+    opened.client,
+    `SELECT *${hidden} FROM \`${table}\`${merges ? " FINAL" : ""}`,
+  );
 
   return rows.map((raw): Row => {
     const decoded = decodeRaw(raw);
@@ -121,6 +126,7 @@ const readClickhouseTimestampColumn = async (
 describeDestinationContract({
   name: "clickhouse",
   supportsMerge: true,
+  supportsDelete: true,
   runs: { differential: 6, text: 12, int64: 6, timestamp: 12 },
   create: async () => {
     const opened = await openDatabase();

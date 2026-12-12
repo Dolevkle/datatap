@@ -4,7 +4,12 @@ import type { Destination, Row, SchemaChange } from "./destination.ts";
 import type { FailureClassification } from "./failure.ts";
 import type { TableSchema } from "./schema/types.ts";
 
-export { LOAD_ID_COLUMN } from "./schema/naming.ts";
+export {
+  DELETED_COLUMN,
+  LOAD_ID_COLUMN,
+  STAGE_ROW_COLUMN,
+  VERSION_COLUMN,
+} from "./schema/reserved.ts";
 export { toUtcTimestamp } from "./schema/timestamp.ts";
 
 export class DriverError extends Schema.TaggedError<
@@ -26,6 +31,7 @@ export interface EffectTransaction {
   readonly truncate: (table: TableSchema) => Operation<void>;
   readonly insert: (table: TableSchema, rows: ReadonlyArray<Row>) => Operation<void>;
   readonly upsert: (table: TableSchema, rows: ReadonlyArray<Row>) => Operation<void>;
+  readonly delete?: ((table: TableSchema, keys: ReadonlyArray<Row>) => Operation<void>) | undefined;
   readonly writeState: (table: string, state: string) => Operation<void>;
   readonly commit: Operation<void>;
   readonly rollback: Operation<void>;
@@ -76,6 +82,7 @@ export const fromEffect = (
         untilAborted("to read state", connection.readState(table), signal),
       begin: async () => {
         const transaction = await run(connection.begin);
+        const remove = transaction.delete?.bind(transaction);
 
         return {
           claim: (table, signal) => untilAborted("for a lock", transaction.claim(table), signal),
@@ -83,6 +90,7 @@ export const fromEffect = (
           truncate: (table) => run(transaction.truncate(table)),
           insert: (table, rows) => run(transaction.insert(table, rows)),
           upsert: (table, rows) => run(transaction.upsert(table, rows)),
+          delete: remove === undefined ? undefined : (table, keys) => run(remove(table, keys)),
           writeState: (table, state) => run(transaction.writeState(table, state)),
           commit: (signal) =>
             untilAborted("to commit", transaction.commit, signal, { uninterruptible: true }),

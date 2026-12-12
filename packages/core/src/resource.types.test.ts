@@ -50,6 +50,37 @@ describe("resource type contracts", () => {
     expect(merged.primaryKey).toStrictEqual(["id", "email"]);
   });
 
+  it("accepts deleted only on merge writes and types its row as the resource row", () => {
+    const gone = (row: User) => row.tags.length === 0;
+
+    expectTypeOf<{
+      readonly write: "merge";
+      readonly primaryKey: "id";
+      readonly deleted: typeof gone;
+    }>().toExtend<Writes<User>>();
+    expectTypeOf<{
+      readonly write: "merge";
+      readonly primaryKey: "id";
+      readonly deleted: (row: { readonly missing: true }) => boolean;
+    }>().not.toExtend<Writes<User>>();
+    expectTypeOf<{ readonly write: "append"; readonly deleted: typeof gone }>().not.toExtend<
+      Writes<User>
+    >();
+    expectTypeOf<{ readonly write: "replace"; readonly deleted: typeof gone }>().not.toExtend<
+      Writes<User>
+    >();
+    expectTypeOf<{ readonly deleted: typeof gone }>().not.toExtend<Writes<User>>();
+
+    const created = resource("users", {
+      write: "merge",
+      primaryKey: "id",
+      deleted: (row) => row.tags.length === 0,
+      load: (): ReadonlyArray<User> => [],
+    });
+
+    expect(created.deleted).toBeTypeOf("function");
+  });
+
   it("keeps primaryKey and cursor.field constrained to the inferred Row without widening", () => {
     type UserOptions = ResourceOptions<ReadonlyArray<User>>;
     type MergeOptions = Extract<UserOptions, { readonly write: "merge" }>;

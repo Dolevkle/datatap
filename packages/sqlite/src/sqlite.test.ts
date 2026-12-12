@@ -34,6 +34,43 @@ describe("sqlite destination", () => {
     ]);
   });
 
+  it("deletes marked rows by a composite key, keeping a re-created key", async () => {
+    const tap = datatap({ destination: sqlite({ database }) });
+    let run = 0;
+    const pages = resource("pages", {
+      write: "merge",
+      primaryKey: ["tenant", "slug"],
+      deleted: (record: { readonly gone: boolean }) => record.gone,
+      load: () => {
+        run += 1;
+
+        return run === 1
+          ? [
+              { tenant: 9_007_199_254_740_993n, slug: "a", gone: false },
+              { tenant: 9_007_199_254_740_993n, slug: "b", gone: false },
+              { tenant: 9_007_199_254_740_994n, slug: "a", gone: false },
+            ]
+          : [
+              { tenant: 9_007_199_254_740_993n, slug: "a", gone: true },
+              { tenant: 9_007_199_254_740_994n, slug: "b", gone: true },
+              { tenant: 9_007_199_254_740_994n, slug: "a", gone: true },
+              { tenant: 9_007_199_254_740_994n, slug: "a", gone: false },
+            ];
+      },
+    });
+
+    await tap.run(pages);
+    const second = await tap.run(pages);
+
+    expect(second.resources[0]?.deletedCount).toBe(3);
+    expect(
+      select("SELECT CAST(tenant AS TEXT) AS tenant, slug FROM pages ORDER BY tenant, slug"),
+    ).toStrictEqual([
+      { tenant: "9007199254740993", slug: "b" },
+      { tenant: "9007199254740994", slug: "a" },
+    ]);
+  });
+
   it("upserts merge tables by primary key", async () => {
     const tap = datatap({ destination: sqlite({ database }) });
     let run = 0;

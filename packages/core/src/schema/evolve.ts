@@ -5,12 +5,8 @@ import { DataError } from "../errors.ts";
 import type { Resource } from "../resource.ts";
 import { flattenFields } from "./fields.ts";
 import type { FieldValue } from "./fields.ts";
-import {
-  LOAD_ID_COLUMN,
-  memoizedNormalizer,
-  normalizeIdentifier,
-  variantIdentifier,
-} from "./naming.ts";
+import { memoizedNormalizer, normalizeIdentifier, variantIdentifier } from "./naming.ts";
+import { LOAD_ID_COLUMN, RESERVED_COLUMNS } from "./reserved.ts";
 import type { ColumnSchema, ColumnType, DataRecord, TableSchema } from "./types.ts";
 
 export interface Evolution {
@@ -99,9 +95,9 @@ export const evolveTable = Effect.fnUntraced(function* (
     )) {
       const claimant = sources.get(name);
 
-      if (name === LOAD_ID_COLUMN) {
+      if (RESERVED_COLUMNS.has(name)) {
         return yield* fail(
-          `Field "${source}" maps to column "${name}", which datatap reserves for the load id. Rename it in the resource's load function.`,
+          `Field "${source}" maps to column "${name}", which datatap reserves for its own use. Rename it in the resource's load function.`,
         );
       }
 

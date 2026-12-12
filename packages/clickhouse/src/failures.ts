@@ -27,6 +27,19 @@ export class CommitNotApplied extends Schema.TaggedError<
   }
 }
 
+export class DeleteNeedsVersionedTable extends Schema.TaggedError<
+  DeleteNeedsVersionedTable,
+  { readonly brand: unique symbol }
+>()("DeleteNeedsVersionedTable", { table: Schema.String, message: Schema.String }) {
+  get kind(): FailureKind {
+    return "data";
+  }
+
+  get hint() {
+    return "datatap created this table before it could hold deleted rows, and ClickHouse cannot change an engine in place. Run this resource once with fullRefresh: true, which reloads it into a rebuilt ReplacingMergeTree(_datatap_version, _datatap_deleted) table, and deletes work from then on. If that run is refused the same way, datatap holds no state for this table yet: drop the table and run again.";
+  }
+}
+
 const UNREACHABLE: FailureClassification = {
   kind: "transient",
   hint: "ClickHouse refused, dropped or did not answer the connection. Check that the server is running and reachable at the url, then run again.",

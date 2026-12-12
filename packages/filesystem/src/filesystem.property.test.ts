@@ -1,6 +1,6 @@
 import type { Row } from "@datatap/core";
 import { describeDestinationContract } from "@datatap/testing";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { parquetMetadataAsync, parquetReadObjects } from "hyparquet";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,7 +105,16 @@ const readParquetRows = async (storage: Storage, table: string): Promise<Readonl
     const objects = await parquetReadObjects({ file: toArrayBuffer(file.body), utf8: true });
 
     for (const object of objects) {
-      rows.push(Schema.decodeSync(RawRow)(object));
+      rows.push(
+        Schema.decodeSync(RawRow)(
+          Object.fromEntries(
+            Object.entries(object).map(([name, value]) => [
+              name,
+              Predicate.isDate(value) ? value.toISOString() : value,
+            ]),
+          ),
+        ),
+      );
     }
   }
 
@@ -200,6 +209,7 @@ const readParquetTimestampColumn = async (storage: Storage, table: string, colum
 describeDestinationContract({
   name: "filesystem (jsonl)",
   supportsMerge: true,
+  supportsDelete: true,
   runs: { differential: 13, text: 20, int64: 7, timestamp: 27 },
   create: async () => {
     const directory = mkdtempSync(join(tmpdir(), "datatap-fs-jsonl-contract-"));
@@ -219,6 +229,7 @@ describeDestinationContract({
 describeDestinationContract({
   name: "filesystem (parquet)",
   supportsMerge: true,
+  supportsDelete: true,
   runs: { differential: 25, text: 40, int64: 16, timestamp: 35 },
   create: async () => {
     const directory = mkdtempSync(join(tmpdir(), "datatap-fs-parquet-contract-"));

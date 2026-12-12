@@ -24,6 +24,8 @@ const connectionOver = (transaction: EffectTransaction): EffectConnection => ({
   begin: Effect.succeed(transaction),
 });
 
+const emptyTable = { name: "t", writeDisposition: "merge", columns: [] } as const;
+
 describe("attempt", () => {
   it.effect("returns what the function returns", () =>
     Effect.gen(function* () {
@@ -57,6 +59,39 @@ describe("attempt", () => {
 });
 
 describe("fromEffect", () => {
+  it.effect("forwards a transaction's delete, bound to the transaction", () =>
+    Effect.gen(function* () {
+      const deleted: Array<unknown> = [];
+      const destination = fromEffect(
+        "deleting",
+        Effect.succeed(
+          connectionOver(
+            transactionOver({
+              delete: (_table, keys) => Effect.sync(() => void deleted.push(keys)),
+            }),
+          ),
+        ),
+      );
+      const connection = yield* Effect.promise(() => destination.connect());
+      const transaction = yield* Effect.promise(() => connection.begin());
+
+      yield* Effect.promise(async () => {
+        await transaction.delete?.(emptyTable, [{ id: 7 }]);
+      });
+
+      expect(deleted).toStrictEqual([[{ id: 7 }]]);
+    }),
+  );
+
+  it.effect("leaves delete off a transaction that has none", () =>
+    Effect.gen(function* () {
+      const destination = fromEffect("plain", Effect.succeed(connectionOver(transactionOver({}))));
+      const connection = yield* Effect.promise(() => destination.connect());
+      const transaction = yield* Effect.promise(() => connection.begin());
+
+      expect(transaction.delete).toBeUndefined();
+    }),
+  );
   it("rejects with the cause and closes the scope when connecting fails", async () => {
     const cause = new Error("no route to host");
     const closed: Array<string> = [];

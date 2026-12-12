@@ -62,7 +62,14 @@ const readPostgresRows = async (
   const { rows } = await pool.query(`SELECT * FROM "${schema}"."${table}"`);
 
   return rows.map((raw): Row => {
-    const decoded = Schema.decodeUnknownSync(RawRow)(raw);
+    const decoded = Schema.decodeUnknownSync(RawRow)(
+      Object.fromEntries(
+        Object.entries(raw).map(([name, value]) => [
+          name,
+          Predicate.isDate(value) ? value.toISOString() : value,
+        ]),
+      ),
+    );
 
     return Object.fromEntries(
       Object.entries(decoded).map(([name, value]) => [
@@ -123,6 +130,7 @@ describe("postgres conformance", () => {
   describeDestinationContract({
     name: "postgres",
     supportsMerge: true,
+    supportsDelete: true,
     runs: { differential: 15, text: 20, int64: 20, timestamp: 40 },
     create: async () => {
       const shared = requirePool();

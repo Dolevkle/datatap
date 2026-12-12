@@ -12,7 +12,9 @@ import { Effect, Schema } from "effect";
 import { ClickhouseClient } from "./client.ts";
 import { freshName, select, useDatabase } from "./clickhouse.test-utils.ts";
 import { dropTable } from "./stage.ts";
-import { addColumn, createTable, insertRows } from "./statements.ts";
+import { insertRows } from "./insert.ts";
+import { DELETED_COLUMN, VERSION_COLUMN } from "@datatap/core/internal";
+import { addColumn, createTable } from "./statements.ts";
 import { encodeRows } from "./values.ts";
 
 const Decimal = Schema.Struct({
@@ -87,9 +89,12 @@ describe("table statements against ClickHouse", () => {
           Effect.provide(ClickhouseClient.layer({ client })),
         );
 
+        const hidden =
+          write === "merge" ? ` EXCEPT (\`${VERSION_COLUMN}\`, \`${DELETED_COLUMN}\`)` : "";
+
         yield* service.command(createTable(name, table));
         yield* service.insert(
-          insertRows(name, table),
+          insertRows(name, table, write === "merge" ? 1 : undefined),
           encodeRows(
             table,
             rows.map((row) => ({ ...row, at: row.at?.text ?? null })),
@@ -97,7 +102,7 @@ describe("table statements against ClickHouse", () => {
         );
 
         const stored = yield* Effect.promise(() =>
-          select(client, `SELECT * FROM \`${name}\` ORDER BY id`),
+          select(client, `SELECT *${hidden} FROM \`${name}\` ORDER BY id`),
         );
 
         expect(stored.map((row) => ({ ...row }))).toStrictEqual(
@@ -183,7 +188,10 @@ describe("table statements against ClickHouse", () => {
           ),
         );
         yield* service.command(createTable(merged.name, merged));
-        yield* service.insert(insertRows(merged.name, merged), encodeRows(merged, [{ d: double }]));
+        yield* service.insert(
+          insertRows(merged.name, merged, 1),
+          encodeRows(merged, [{ d: double }]),
+        );
 
         const stored = yield* Effect.promise(() =>
           select(client, `SELECT id, n FROM \`${open.name}\` ORDER BY n`),

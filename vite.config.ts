@@ -393,6 +393,17 @@ export default defineConfig({
       "packages/*",
       {
         test: {
+          name: "testing",
+          sequence: { groupOrder: 13, shuffle: { files: true, tests: true } },
+          include: ["testing/src/**/*.test.ts"],
+          isolate: false,
+          expect: {
+            requireAssertions: true,
+          },
+        },
+      },
+      {
+        test: {
           name: "workspace",
           sequence: { groupOrder: 8 },
           include: ["workspace.contract.test.ts"],

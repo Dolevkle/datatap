@@ -6,14 +6,18 @@ import { Effect, Schema } from "effect";
 import {
   AdversarialText,
   AppendOnlyScenario,
+  DeleteScenario,
   Int64,
   MergeScenario,
+  SpelledKeyScenario,
   toInt64,
 } from "./arbitraries.test-utils.ts";
 import { runDifferential } from "./differential.ts";
 import type { RowIdentity } from "./differential.ts";
 import { readDecodedState } from "./state.ts";
 import { describeEdgeMoment, describeValidMoment, EdgeMoment, ValidMoment } from "./timestamps.ts";
+
+const FIRST_INSTANT_SECONDS = 1_767_276_002;
 
 export interface TimestampColumnReading {
   readonly isTimestamp: boolean;
@@ -39,6 +43,7 @@ export interface ContractRuns {
 export interface DestinationContract {
   readonly name: string;
   readonly supportsMerge: boolean;
+  readonly supportsDelete?: boolean;
   readonly rowIdentity?: RowIdentity;
   readonly runs?: ContractRuns;
   readonly create: () => Promise<DestinationHarness>;
@@ -119,6 +124,120 @@ const checkMergeInt64 = async (harness: DestinationHarness, ids: ReadonlyArray<b
   };
 };
 
+const checkDeletes = async (harness: DestinationHarness, scenario: typeof DeleteScenario.Type) => {
+  const tap = datatap({ destination: harness.destination, batchSize: scenario.batchSize });
+  const model = new Map<number, number>();
+  const counts: Array<{ readonly rowCount: number; readonly deletedCount: number }> = [];
+  const expectedCounts: Array<{ readonly rowCount: number; readonly deletedCount: number }> = [];
+  let version = 0;
+
+  for (const operations of scenario.runs) {
+    const records = operations.map(({ id, deleted }) => ({ id, deleted, version: version++ }));
+    const result = await tap.run(
+      resource("items", {
+        write: "merge",
+        primaryKey: "id",
+        deleted: (record: { readonly deleted: boolean }) => record.deleted,
+        load: () => records,
+      }),
+    );
+    const [outcome] = result.resources;
+
+    for (const record of records) {
+      if (record.deleted) {
+        model.delete(record.id);
+      } else {
+        model.set(record.id, record.version);
+      }
+    }
+
+    counts.push({ rowCount: outcome?.rowCount ?? -1, deletedCount: outcome?.deletedCount ?? -1 });
+    expectedCounts.push({
+      rowCount: records.filter(({ deleted }) => !deleted).length,
+      deletedCount: records.filter(({ deleted }) => deleted).length,
+    });
+  }
+
+  const state = await readDecodedState(harness.destination, "items");
+  const stored = state?.schema === undefined ? [] : await harness.readRows("items");
+
+  return {
+    actual: {
+      counts,
+      stored: stored
+        .map((row) => ({ id: Number(row["id"]), version: Number(row["version"]) }))
+        .toSorted((left, right) => left.id - right.id),
+    },
+    expected: {
+      counts: expectedCounts,
+      stored: [...model]
+        .map(([id, kept]) => ({ id, version: kept }))
+        .toSorted((left, right) => left.id - right.id),
+    },
+  };
+};
+
+const checkSpelledKeys = async (
+  harness: DestinationHarness,
+  scenario: typeof SpelledKeyScenario.Type,
+  supportsDelete: boolean,
+) => {
+  const tap = datatap({ destination: harness.destination, batchSize: scenario.batchSize });
+  const model = new Map<number | string, number>();
+  let version = 0;
+
+  for (const [run, operations] of scenario.runs.entries()) {
+    const seed =
+      scenario.textKey && run === 0
+        ? [{ instant: -1, at: "not a timestamp", deleted: false, version: version++ }]
+        : [];
+    const spellings = operations.map(({ instant, offsetMinutes, deleted }) => ({
+      instant,
+      at: describeValidMoment({
+        seconds: FIRST_INSTANT_SECONDS + instant,
+        micros: 1,
+        nanos: 0,
+        offsetMinutes,
+        digits: 6,
+        separator: "T",
+        zulu: "Z",
+      }).text,
+      deleted: supportsDelete && deleted,
+      version: version++,
+    }));
+    const records = [...seed, ...spellings];
+
+    const spelled = { write: "merge", primaryKey: "at", load: () => records } as const;
+
+    await tap.run(
+      supportsDelete
+        ? resource("spelled", {
+            ...spelled,
+            deleted: (record: { readonly deleted: boolean }) => record.deleted,
+          })
+        : resource("spelled", spelled),
+    );
+
+    for (const record of records) {
+      const key = scenario.textKey ? record.at : record.instant;
+
+      if (record.deleted) {
+        model.delete(key);
+      } else {
+        model.set(key, record.version);
+      }
+    }
+  }
+
+  const state = await readDecodedState(harness.destination, "spelled");
+  const stored = state?.schema === undefined ? [] : await harness.readRows("spelled");
+
+  return {
+    actual: stored.map((row) => Number(row["version"])).toSorted((left, right) => left - right),
+    expected: [...model.values()].toSorted((left, right) => left - right),
+  };
+};
+
 const checkAppendInt64 = async (harness: DestinationHarness, ids: ReadonlyArray<bigint>) => {
   const tap = datatap({ destination: harness.destination });
   const accounts = resource("accounts", {
@@ -188,6 +307,38 @@ export const describeDestinationContract = (contract: DestinationContract) => {
         }),
       { arbitrary: { runs: differentialRuns, size: 30 } },
     );
+
+    if (contract.supportsDelete === true) {
+      it.effect.prop(
+        "leaves exactly the rows a fold of live and deleted records with the last operation per key winning",
+        [DeleteScenario],
+        ([scenario]) =>
+          withHarness(contract.create, async (harness) => {
+            const result = await checkDeletes(harness, scenario);
+
+            expect(result.actual).toStrictEqual(result.expected);
+          }),
+        { arbitrary: { runs: differentialRuns, size: 30 } },
+      );
+    }
+
+    if (contract.supportsMerge) {
+      it.effect.prop(
+        "treats two spellings of one instant as one timestamp key and as two text keys",
+        [SpelledKeyScenario],
+        ([scenario]) =>
+          withHarness(contract.create, async (harness) => {
+            const result = await checkSpelledKeys(
+              harness,
+              scenario,
+              contract.supportsDelete === true,
+            );
+
+            expect(result.actual).toStrictEqual(result.expected);
+          }),
+        { arbitrary: { runs: differentialRuns, size: 30 } },
+      );
+    }
 
     it.effect.prop(
       "round-trips adversarial text, quotes, placeholders, escapes and Unicode verbatim",

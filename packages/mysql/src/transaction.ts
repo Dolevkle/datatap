@@ -22,12 +22,13 @@ import {
   storedTypes,
 } from "./dialect.ts";
 import { identifier, quote } from "./identifiers.ts";
+import { acquireLock, releaseLock } from "./lock-statements.ts";
 import {
-  acquireLock,
   createStage,
+  deleteStaged,
   dropStage,
   moveRows,
-  releaseLock,
+  stagedRow,
   stageOf,
 } from "./statements.ts";
 
@@ -222,12 +223,20 @@ export const mysqlConnection = Effect.gen(function* () {
       }
     });
 
-    const write = (table: TableSchema, rows: ReadonlyArray<Row>, mode: "insert" | "upsert") =>
+    const write = (
+      table: TableSchema,
+      rows: ReadonlyArray<Row>,
+      mode: "insert" | "upsert",
+      deleted: boolean,
+    ) =>
       claimed((open) =>
         Effect.gen(function* () {
           yield* shapeStage(open.staged, table);
           phase = { ...open, staged: table };
-          for (const statement of writeRows(dialect, stageOf(table), rows, mode)) {
+
+          const staged = rows.map((row) => stagedRow(table, row, deleted));
+
+          for (const statement of writeRows(dialect, stageOf(table), staged, mode)) {
             yield* run(statement);
           }
         }),
@@ -249,6 +258,10 @@ export const mysqlConnection = Effect.gen(function* () {
       }
 
       if (open.staged !== undefined) {
+        if (open.staged.writeDisposition === "merge") {
+          yield* run(deleteStaged(dialect, open.staged));
+        }
+
         yield* run(moveRows(dialect, open.staged));
       }
 
@@ -290,8 +303,14 @@ export const mysqlConnection = Effect.gen(function* () {
       applySchemaChanges: (changes) =>
         update((open) => ({ ...open, changes: [...open.changes, ...changes] })),
       truncate: (table) => update((open) => ({ ...open, emptied: table })),
-      insert: (table, rows) => write(table, rows, "insert"),
-      upsert: (table, rows) => write(table, rows, "upsert"),
+      insert: (table, rows) => write(table, rows, "insert", false),
+      upsert: (table, rows) => write(table, rows, "upsert", false),
+      delete: (table, keys) =>
+        table.writeDisposition === "merge"
+          ? write(table, keys, "upsert", true)
+          : Effect.fail(
+              failure(`Table "${table.name}" is not a merge table, so it has no keys to delete.`),
+            ),
       writeState: (_table, state) =>
         Effect.flatMap(DateTime.now, (now) =>
           update((open) => ({

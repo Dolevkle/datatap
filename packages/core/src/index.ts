@@ -21,5 +21,6 @@ export { position } from "./position.ts";
 export type { Position } from "./position.ts";
 export { resource } from "./resource.ts";
 export type { Resource, ResourceContext, ResourceItems, ResourceOptions } from "./resource.ts";
+export type { SourceRow, SourceValue } from "./source-row.ts";
 export type { CursorValue, FieldPath, KnownPath, PrimaryKey, Writes } from "./writes.ts";
 export type { ColumnSchema, ColumnType, TableSchema } from "./schema/types.ts";

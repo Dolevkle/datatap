@@ -8,6 +8,7 @@ import { sqlConnection } from "./connection.ts";
 import { TEST_DIALECT, failure, show, withDriver } from "./sql.test-utils.ts";
 import type { DriverScript } from "./sql.test-utils.ts";
 import { readState, writeState } from "./state.ts";
+import { deleteRows } from "./delete.ts";
 import { addColumn, createTable, truncate, writeRows } from "./tables.ts";
 
 const id = { name: "id", type: "bigint", primaryKey: true } as const;
@@ -164,6 +165,8 @@ describe("writing through a claimed transaction", () => {
       yield* open.truncate(rows);
       yield* open.insert(rows, [{ id: 1, note: "a" }]);
       yield* open.upsert(rows, [{ id: 2 }, { id: 3, note: "c" }]);
+      yield* open.delete?.(rows, [{ id: 2 }, { id: 4 }]) ?? Effect.void;
+      yield* open.upsert(rows, [{ id: 2, note: "again" }]);
       yield* TestClock.setTime(Date.UTC(2026, 0, 2, 3, 4, 5, 678));
       yield* open.writeState("rows", "{}");
 
@@ -175,6 +178,8 @@ describe("writing through a claimed transaction", () => {
           truncate(TEST_DIALECT, rows),
           ...writeRows(TEST_DIALECT, rows, [{ id: 1, note: "a" }], "insert"),
           ...writeRows(TEST_DIALECT, rows, [{ id: 2 }, { id: 3, note: "c" }], "upsert"),
+          ...deleteRows(TEST_DIALECT, rows, [{ id: 2 }, { id: 4 }]),
+          ...writeRows(TEST_DIALECT, rows, [{ id: 2, note: "again" }], "upsert"),
           writeState(TEST_DIALECT, "rows", "{}", "2026-01-02T03:04:05.678Z"),
         ].map((statement) => `execute ${show(statement)}`),
       );

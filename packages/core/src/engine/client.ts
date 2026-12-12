@@ -74,12 +74,16 @@ export interface TransactionClient {
     table: TableSchema,
     rows: ReadonlyArray<Row>,
   ) => Effect.Effect<void, DestinationError>;
+  readonly delete?:
+    | ((table: TableSchema, keys: ReadonlyArray<Row>) => Effect.Effect<void, DestinationError>)
+    | undefined;
   readonly writeState: (table: string, state: string) => Effect.Effect<void, DestinationError>;
 }
 
 export class DestinationClient extends Context.Service<
   DestinationClient,
   {
+    readonly destination: string;
     readonly readState: (table: string) => Effect.Effect<string | undefined, DestinationError>;
     readonly transaction: <A, E, R>(
       signal: AbortSignal,
@@ -99,24 +103,35 @@ export class DestinationClient extends Context.Service<
             ),
         );
 
-        const wrap = (transaction: DestinationTransaction): TransactionClient => ({
-          claim: (table) =>
-            callDestination(destination, "claim a table", (signal) =>
-              transaction.claim(table, signal),
-            ),
-          applySchemaChanges: (changes) =>
-            callDestination(destination, "apply schema changes", () =>
-              transaction.applySchemaChanges(changes),
-            ),
-          truncate: (table) =>
-            callDestination(destination, "truncate a table", () => transaction.truncate(table)),
-          insert: (table, rows) =>
-            callDestination(destination, "insert rows", () => transaction.insert(table, rows)),
-          upsert: (table, rows) =>
-            callDestination(destination, "upsert rows", () => transaction.upsert(table, rows)),
-          writeState: (table, state) =>
-            callDestination(destination, "write state", () => transaction.writeState(table, state)),
-        });
+        const wrap = (transaction: DestinationTransaction): TransactionClient => {
+          const remove = transaction.delete?.bind(transaction);
+
+          return {
+            claim: (table) =>
+              callDestination(destination, "claim a table", (signal) =>
+                transaction.claim(table, signal),
+              ),
+            applySchemaChanges: (changes) =>
+              callDestination(destination, "apply schema changes", () =>
+                transaction.applySchemaChanges(changes),
+              ),
+            truncate: (table) =>
+              callDestination(destination, "truncate a table", () => transaction.truncate(table)),
+            insert: (table, rows) =>
+              callDestination(destination, "insert rows", () => transaction.insert(table, rows)),
+            upsert: (table, rows) =>
+              callDestination(destination, "upsert rows", () => transaction.upsert(table, rows)),
+            delete:
+              remove === undefined
+                ? undefined
+                : (table, keys) =>
+                    callDestination(destination, "delete rows", () => remove(table, keys)),
+            writeState: (table, state) =>
+              callDestination(destination, "write state", () =>
+                transaction.writeState(table, state),
+              ),
+          };
+        };
 
         const transaction = <A, E, R>(
           signal: AbortSignal,
@@ -151,6 +166,7 @@ export class DestinationClient extends Context.Service<
         };
 
         return DestinationClient.of({
+          destination: destination.name,
           readState: (table) =>
             callDestination(destination, "read state", (signal) =>
               connection.readState(table, signal),

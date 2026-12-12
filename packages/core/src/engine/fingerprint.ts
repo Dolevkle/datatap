@@ -1,7 +1,8 @@
 import { Predicate } from "effect";
 
 import type { Row } from "../destination.ts";
-import type { TableSchema } from "../schema/types.ts";
+import { toUtcTimestamp } from "../schema/timestamp.ts";
+import type { ColumnType, TableSchema } from "../schema/types.ts";
 
 const FNV_OFFSET = 0xcb_f2_9c_e4_84_22_23_25n;
 const FNV_PRIME = 0x1_00_00_00_01_b3n;
@@ -53,5 +54,12 @@ export const fingerprint = (value: unknown) => {
   return hash.toString(16).padStart(16, "0");
 };
 
+const keyValue = (type: ColumnType, value: Row[string] | undefined) =>
+  type === "timestamp" && Predicate.isString(value) ? toUtcTimestamp(value) : value;
+
 export const primaryKeyOf = (table: TableSchema, row: Row) =>
-  canonicalJson(table.columns.filter((column) => column.primaryKey).map(({ name }) => row[name]));
+  canonicalJson(
+    table.columns
+      .filter((column) => column.primaryKey)
+      .map(({ name, type }) => keyValue(type, row[name])),
+  );

@@ -1,4 +1,4 @@
-import type { CursorValue, Resource, Writes } from "@datatap/core";
+import type { CursorValue, Resource, SourceRow, Writes } from "@datatap/core";
 import { sqlSource } from "@datatap/sql";
 
 import { busyTimeoutOf } from "./busy.ts";
@@ -6,7 +6,7 @@ import { classifySqliteError } from "./failures.ts";
 import { sqliteReader } from "./reader.ts";
 import type { SqliteOptions } from "./sqlite.ts";
 
-export type SqliteTableOptions = Writes & {
+export type SqliteTableOptions = Writes<SourceRow> & {
   readonly table?: string | undefined;
   readonly cursor?:
     | { readonly field: string; readonly start?: CursorValue | undefined }

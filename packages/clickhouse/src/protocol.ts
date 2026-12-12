@@ -1,10 +1,10 @@
 import type { Row, SchemaChange, TableSchema } from "@datatap/core";
-import { DriverError } from "@datatap/core/internal";
+import { DELETED_COLUMN, DriverError, VERSION_COLUMN } from "@datatap/core/internal";
 import type { EffectConnection, EffectTransaction } from "@datatap/core/internal";
 import { Effect, Predicate, Random, Schedule, Schema } from "effect";
 
 import { ClickhouseClient } from "./client.ts";
-import { CommitNotApplied, StateConflict } from "./failures.ts";
+import { CommitNotApplied, DeleteNeedsVersionedTable, StateConflict } from "./failures.ts";
 import { createMarker, MarkerJson } from "./marker.ts";
 import type { Marker } from "./marker.ts";
 import { listPrefixes, markerName, parseObjectName, stageName } from "./names.ts";
@@ -13,11 +13,13 @@ import { quoteIdentifier } from "./quoting.ts";
 import {
   addColumn,
   addColumnIfAbsent,
+  cloneTable,
   createLike,
   createLikeIfAbsent,
   createTable,
-  insertRows,
 } from "./statements.ts";
+import { isVersionedEngine } from "./engine.ts";
+import { insertRows, insertTombstones, keyColumns } from "./insert.ts";
 import { encodeRows } from "./values.ts";
 
 type Client = ClickhouseClient["Service"];
@@ -30,6 +32,8 @@ interface Staged {
   readonly version: number;
   readonly stage: string;
   readonly truncate: boolean;
+  readonly rebuild: boolean;
+  readonly versioned: boolean;
 }
 
 type Phase =
@@ -46,12 +50,19 @@ const LIST_OBJECTS =
 const LIST_COLUMNS =
   "SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = {name:String} ORDER BY position";
 
+const LIST_ENGINES =
+  "SELECT engine_full FROM system.tables WHERE database = currentDatabase() AND name IN ({stage:String}, {table:String})";
+
 const FIND_TABLE =
   "SELECT 1 AS present FROM system.tables WHERE database = currentDatabase() AND name = {name:String}";
 
 const Objects = Schema.Array(Schema.Struct({ name: Schema.String, comment: Schema.String }));
 
+const Engines = Schema.Array(Schema.Struct({ engine_full: Schema.String }));
+
 const Columns = Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String }));
+
+const Floor = Schema.Tuple([Schema.Struct({ version: Schema.FiniteFromString })]);
 
 const decodeOrFail = <A, I>(schema: Schema.Codec<A, I>) => {
   const decode = Schema.decodeUnknownEffect(schema);
@@ -64,7 +75,14 @@ const decodeObjects = decodeOrFail(Objects);
 
 const decodeColumns = decodeOrFail(Columns);
 
+const decodeEngines = decodeOrFail(Engines);
+
 const decodeMarker = decodeOrFail(MarkerJson);
+
+const decodeFloor = decodeOrFail(Floor);
+
+const hasVersion = (columns: ReadonlyArray<{ readonly name: string }>) =>
+  columns.some(({ name }) => name === VERSION_COLUMN);
 
 const isCode = (error: DriverError, code: string) =>
   Predicate.hasProperty(error.cause, "code") && error.cause.code === code;
@@ -108,14 +126,46 @@ const stillPending = Effect.fnUntraced(function* (client: Client, pending: Pendi
   );
 });
 
-const apply = Effect.fnUntraced(function* (client: Client, table: string, pending: Pending) {
-  const columnsOf = (name: string) =>
-    client.query(LIST_COLUMNS, { name }).pipe(Effect.flatMap(decodeColumns));
+const columnsOf = (client: Client, name: string) =>
+  client.query(LIST_COLUMNS, { name }).pipe(Effect.flatMap(decodeColumns));
 
+const versionFloor = Effect.fnUntraced(function* (client: Client, table: string) {
+  if (!hasVersion(yield* columnsOf(client, table))) {
+    return 0;
+  }
+
+  const [{ version }] = yield* decodeFloor(
+    yield* client.query(
+      `SELECT toString(max(${quoteIdentifier(VERSION_COLUMN)})) AS version FROM ${quoteIdentifier(table)}`,
+    ),
+  );
+
+  return version;
+});
+
+const versionedEngines = Effect.fnUntraced(function* (
+  client: Client,
+  stage: string,
+  table: string,
+) {
+  const engines = yield* decodeEngines(yield* client.query(LIST_ENGINES, { stage, table }));
+
+  return engines.every(({ engine_full }) => isVersionedEngine(engine_full));
+});
+
+const apply = Effect.fnUntraced(function* (client: Client, table: string, pending: Pending) {
   yield* Effect.gen(function* () {
+    if (pending.rebuild === true) {
+      return yield* client.command(cloneTable(table, pending.stage));
+    }
+
     yield* client.command(createLikeIfAbsent(table, pending.stage));
 
-    const [staged, stored] = yield* Effect.all([columnsOf(pending.stage), columnsOf(table)]);
+    const [staged, stored] = yield* Effect.all([
+      columnsOf(client, pending.stage),
+      columnsOf(client, table),
+    ]);
+
     const present = new Set(stored.map(({ name }) => name));
 
     for (const column of staged) {
@@ -145,10 +195,13 @@ const dropQuietly = (client: Client, name: string, message: string) =>
   drop(client, name).pipe(Effect.ignore({ log: "Warn", message }));
 
 const settle = Effect.fnUntraced(function* (client: Client, table: string) {
-  const { markers, stages, latest } = yield* listObjects(client, table);
+  const listed = yield* listObjects(client, table);
+  const floor = listed.latest === undefined ? yield* versionFloor(client, table) : 0;
+  const { markers, stages, latest } =
+    listed.latest === undefined ? yield* listObjects(client, table) : listed;
 
   if (latest === undefined) {
-    return { version: 0, state: undefined };
+    return { version: floor, state: undefined };
   }
 
   const marker = yield* decodeMarker(latest.comment);
@@ -190,12 +243,27 @@ const transaction = (client: Client): EffectTransaction => {
 
     const { table, version } = phase;
     const stage = stageName(table, version + 1, yield* newTransactionId);
-    const staged: Staged = { kind: "staged", table, version, stage, truncate: false };
+    const begun: Staged = {
+      kind: "staged",
+      table,
+      version,
+      stage,
+      truncate: false,
+      rebuild: false,
+      versioned: false,
+    };
 
-    phase = staged;
+    phase = begun;
     yield* client.command(
       created === undefined ? createLike(stage, table) : createTable(stage, created),
     );
+
+    const staged: Staged = {
+      ...begun,
+      versioned: yield* versionedEngines(client, stage, table),
+    };
+
+    phase = staged;
 
     return staged;
   });
@@ -211,9 +279,30 @@ const transaction = (client: Client): EffectTransaction => {
   });
 
   const write = Effect.fnUntraced(function* (table: TableSchema, rows: ReadonlyArray<Row>) {
-    const { stage } = yield* stageFor(undefined);
+    const { stage, version, versioned } = yield* stageFor(undefined);
 
-    yield* client.insert(insertRows(stage, table), encodeRows(table, rows));
+    yield* client.insert(
+      insertRows(stage, table, versioned ? version + 1 : undefined),
+      encodeRows(table, rows),
+    );
+  });
+
+  const remove = Effect.fnUntraced(function* (table: TableSchema, keys: ReadonlyArray<Row>) {
+    const { stage, version, versioned } = yield* stageFor(undefined);
+
+    if (!versioned) {
+      return yield* new DriverError({
+        cause: new DeleteNeedsVersionedTable({
+          table: table.name,
+          message: `The table ${table.name} is not a ReplacingMergeTree on ${VERSION_COLUMN} and ${DELETED_COLUMN}, so it cannot hold deleted rows.`,
+        }),
+      });
+    }
+
+    yield* client.insert(
+      insertTombstones(stage, table, version + 1),
+      encodeRows({ ...table, columns: keyColumns(table) }, keys),
+    );
   });
 
   const commit = Effect.fnUntraced(function* () {
@@ -242,7 +331,9 @@ const transaction = (client: Client): EffectTransaction => {
 
     const next = current.version + 1;
     const pending: Pending | undefined =
-      staged === undefined ? undefined : { stage: staged.stage, truncate: staged.truncate };
+      staged === undefined
+        ? undefined
+        : { stage: staged.stage, truncate: staged.truncate, rebuild: staged.rebuild };
     const lost = new DriverError({
       cause: new StateConflict({
         table: current.table,
@@ -310,14 +401,25 @@ const transaction = (client: Client): EffectTransaction => {
       return state;
     }),
     applySchemaChanges: (changes) => Effect.forEach(changes, applyChange, { discard: true }),
-    truncate: Effect.fnUntraced(function* () {
+    truncate: Effect.fnUntraced(function* (table: TableSchema) {
       const staged = yield* stageFor(undefined);
+      const rebuilds = table.writeDisposition === "merge" && !staged.versioned;
 
-      yield* client.command(truncateTable(staged.stage));
-      phase = { ...staged, truncate: true };
+      yield* client.command(
+        rebuilds
+          ? createTable(staged.stage, table, "CREATE OR REPLACE TABLE")
+          : truncateTable(staged.stage),
+      );
+      phase = {
+        ...staged,
+        truncate: true,
+        rebuild: rebuilds,
+        versioned: staged.versioned || rebuilds,
+      };
     }),
     insert: write,
     upsert: write,
+    delete: remove,
     writeState: (_table, state) =>
       Effect.sync(() => {
         written = state;

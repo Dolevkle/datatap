@@ -5,7 +5,7 @@ import { memory } from "../memory.ts";
 import { datatap } from "../datatap.ts";
 import { resource } from "../resource.ts";
 import { RunError } from "../run-error.ts";
-import { LOAD_ID_COLUMN } from "./naming.ts";
+import { LOAD_ID_COLUMN } from "./reserved.ts";
 
 type Leaf = "text" | "integer" | "double" | "null" | "list";
 

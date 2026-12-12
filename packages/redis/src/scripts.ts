@@ -1,3 +1,5 @@
+export const TOMBSTONE = "-";
+
 export const STAGE = `
 local added = 0
 for i = 2, #ARGV, 2 do
@@ -35,7 +37,10 @@ else
   redis.call('ZREMRANGEBYSCORE', index, '-inf', now)
 end
 for i = 1, #staged, 2 do
-  if ttl then
+  if staged[i + 1] == '${TOMBSTONE}' then
+    redis.call('UNLINK', staged[i])
+    redis.call('ZREM', index, staged[i])
+  elseif ttl then
     redis.call('SET', staged[i], staged[i + 1], 'PX', ttl)
     redis.call('ZADD', index, now + ttl, staged[i])
   else

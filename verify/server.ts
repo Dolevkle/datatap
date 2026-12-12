@@ -18,6 +18,8 @@ export const serve = () => {
   const pageSize = integer("page-size", options["page-size"]);
   const touched = integer("touch", options.touch);
   const grown = integer("grow", options.grow);
+  const retired = integer("retire", options.retire);
+  const revived = integer("revive", options.revive);
   const spreadHours = integer("spread-hours", options["spread-hours"]);
   const pageDelayMs = integer("page-delay-ms", options["page-delay-ms"]);
   const failNotesOf =
@@ -45,7 +47,7 @@ export const serve = () => {
     }
   };
   const all = Array.from({ length: total }, (_, index) =>
-    order(index + 1, touched, spreadHours),
+    order(index + 1, touched, spreadHours, retired, revived),
   ).toSorted(
     (left, right) => left.updated_at.localeCompare(right.updated_at) || left.id - right.id,
   );

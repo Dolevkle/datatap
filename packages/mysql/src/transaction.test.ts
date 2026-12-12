@@ -1,15 +1,15 @@
 import { it } from "@effect/vitest";
 import type { TableSchema } from "@datatap/core";
 import { DriverError } from "@datatap/core/internal";
-import type { EffectConnection } from "@datatap/core/internal";
-import { Effect, Layer } from "effect";
+import type { EffectConnection, EffectTransaction } from "@datatap/core/internal";
+import { Context, Effect, Layer } from "effect";
 import { createPool } from "mysql2/promise";
 import type { Pool } from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, inject } from "vite-plus/test";
 
 import { MysqlClient } from "./connection.ts";
 import { holdsTableLock } from "./locks.test-utils.ts";
-import { freshName, quoted, readbackPool, select } from "./readback.test-utils.ts";
+import { freshName, quoted, readbackPool, readMysqlRows, select } from "./readback.test-utils.ts";
 import { mysqlConnection } from "./transaction.ts";
 
 const mysqlUrl = inject("mysqlUrl");
@@ -31,6 +31,23 @@ const events: TableSchema = {
   name: "events",
   writeDisposition: "append",
   columns: [{ name: "id", type: "bigint", primaryKey: false }],
+};
+
+const tickets: TableSchema = {
+  name: "tickets",
+  writeDisposition: "merge",
+  columns: [
+    { name: "id", type: "bigint", primaryKey: true },
+    { name: "title", type: "text", primaryKey: false },
+  ],
+};
+
+const removal = (open: EffectTransaction) => {
+  if (open.delete === undefined) {
+    throw new Error("The MySQL transaction has no delete.");
+  }
+
+  return open.delete;
 };
 
 const connected = <A, E>(
@@ -59,6 +76,36 @@ const tablesOf = (database: string) =>
     ).map((row) => String(row["name"])),
   );
 
+const seeded = (
+  database: string,
+  work: (connection: EffectConnection) => Effect.Effect<void, unknown>,
+) =>
+  connected(database, (connection) =>
+    Effect.gen(function* () {
+      const open = yield* connection.begin;
+
+      yield* open.claim("tickets");
+      yield* open.applySchemaChanges([{ kind: "create-table", table: tickets }]);
+      yield* open.upsert(tickets, [
+        { id: 1, title: "one" },
+        { id: 2, title: "two" },
+      ]);
+      yield* open.writeState("tickets", "first");
+      yield* open.commit;
+      yield* work(connection);
+    }),
+  );
+
+const stateOf = async (database: string) =>
+  (await select(admin, `SELECT state FROM ${quoted(database)}.\`_datatap_state\``))[0]?.["state"];
+
+const idsOf = (database: string) =>
+  Effect.promise(async () =>
+    (await readMysqlRows(admin, database, "tickets"))
+      .map((row) => Number(row["id"]))
+      .toSorted((left, right) => left - right),
+  );
+
 describe("a mysql transaction", () => {
   it.effect("refuses to change or write a table before it has claimed one", () =>
     connected(freshName("unclaimed"), (connection) =>
@@ -70,6 +117,7 @@ describe("a mysql transaction", () => {
             open.truncate(events),
             open.insert(events, [{ id: 1 }]),
             open.upsert(events, [{ id: 1 }]),
+            removal(open)(tickets, [{ id: 1 }]),
             open.writeState("events", "{}"),
           ],
           Effect.flip,
@@ -192,4 +240,185 @@ describe("a mysql transaction", () => {
       );
     }),
   );
+
+  describe("deleting keys", () => {
+    it.effect(
+      "keeps the key and its state until commit, then removes the key with the new state",
+      () =>
+        Effect.gen(function* () {
+          const database = freshName("staged");
+
+          yield* seeded(database, (connection) =>
+            Effect.gen(function* () {
+              const open = yield* connection.begin;
+
+              yield* open.claim("tickets");
+              yield* removal(open)(tickets, [{ id: 1 }, { id: 3 }]);
+              yield* open.writeState("tickets", "second");
+
+              const during = {
+                ids: yield* idsOf(database),
+                state: yield* connection.readState("tickets"),
+              };
+
+              yield* open.commit;
+
+              expect({
+                during,
+                after: {
+                  ids: yield* idsOf(database),
+                  state: yield* connection.readState("tickets"),
+                },
+              }).toStrictEqual({
+                during: { ids: [1, 2], state: "first" },
+                after: { ids: [2], state: "second" },
+              });
+            }),
+          );
+        }),
+    );
+
+    it.effect(
+      "applies upsert and delete calls of one key in call order, so the last one wins",
+      () =>
+        Effect.gen(function* () {
+          const database = freshName("call_order");
+
+          yield* seeded(database, (connection) =>
+            Effect.gen(function* () {
+              const open = yield* connection.begin;
+
+              yield* open.claim("tickets");
+              yield* open.upsert(tickets, [{ id: 1, title: "again" }]);
+              yield* removal(open)(tickets, [{ id: 1 }]);
+              yield* removal(open)(tickets, [{ id: 2 }]);
+              yield* open.upsert(tickets, [
+                { id: 2, title: "back" },
+                { id: 3, title: "new" },
+              ]);
+              yield* open.insert(tickets, [{ id: 4, title: "inserted" }]);
+              yield* open.commit;
+
+              expect(
+                yield* Effect.promise(async () =>
+                  (await readMysqlRows(admin, database, "tickets"))
+                    .map((row) => `${String(row["id"])}:${String(row["title"])}`)
+                    .toSorted(),
+                ),
+              ).toStrictEqual(["2:back", "3:new", "4:inserted"]);
+            }),
+          );
+        }),
+    );
+
+    it.effect("leaves the key and the state when it rolls back after staging the deletion", () =>
+      Effect.gen(function* () {
+        const database = freshName("rolled_back");
+
+        yield* seeded(database, (connection) =>
+          Effect.gen(function* () {
+            const open = yield* connection.begin;
+
+            yield* open.claim("tickets");
+            yield* removal(open)(tickets, [{ id: 1 }]);
+            yield* open.writeState("tickets", "second");
+            yield* open.rollback;
+
+            expect({
+              ids: yield* idsOf(database),
+              state: yield* connection.readState("tickets"),
+            }).toStrictEqual({
+              ids: [1, 2],
+              state: "first",
+            });
+          }),
+        );
+      }),
+    );
+
+    it.effect(
+      "leaves the key and the state when its session ends before the commit, and a retry deletes it",
+      () =>
+        Effect.gen(function* () {
+          const database = freshName("session_ended");
+          const scope = yield* Effect.scope;
+          const context = yield* Layer.buildWithScope(MysqlClient.layer({ pool }, database), scope);
+          const client = Context.get(context, MysqlClient);
+          const connection = yield* Effect.provideContext(mysqlConnection, context);
+          const seed = yield* connection.begin;
+
+          yield* seed.claim("tickets");
+          yield* seed.applySchemaChanges([{ kind: "create-table", table: tickets }]);
+          yield* seed.upsert(tickets, [{ id: 1, title: "one" }]);
+          yield* seed.writeState("tickets", "first");
+          yield* seed.commit;
+
+          const open = yield* connection.begin;
+
+          yield* open.claim("tickets");
+          yield* removal(open)(tickets, [{ id: 1 }]);
+          yield* open.writeState("tickets", "second");
+
+          const [session] = yield* client.query("SELECT CONNECTION_ID() AS id");
+
+          yield* Effect.promise(() => admin.query(`KILL CONNECTION ${String(session?.["id"])}`));
+          yield* Effect.flip(open.commit);
+          yield* open.rollback;
+
+          const survived = {
+            ids: yield* idsOf(database),
+            state: yield* Effect.promise(() => stateOf(database)),
+          };
+          const retry = yield* connected(database, (fresh) =>
+            Effect.gen(function* () {
+              const again = yield* fresh.begin;
+
+              yield* again.claim("tickets");
+              yield* removal(again)(tickets, [{ id: 1 }]);
+              yield* again.writeState("tickets", "second");
+              yield* again.commit;
+            }),
+          );
+
+          expect({
+            survived,
+            retried: {
+              ids: yield* idsOf(database),
+              state: yield* Effect.promise(() => stateOf(database)),
+              retry,
+            },
+          }).toStrictEqual({
+            survived: { ids: [1], state: "first" },
+            retried: { ids: [], state: "second", retry: undefined },
+          });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("refuses to delete from a table that is not a merge table, and stages nothing", () =>
+      Effect.gen(function* () {
+        const database = freshName("append_delete");
+
+        yield* connected(database, (connection) =>
+          Effect.gen(function* () {
+            const open = yield* connection.begin;
+
+            yield* open.claim("events");
+            yield* open.applySchemaChanges([{ kind: "create-table", table: events }]);
+            yield* open.insert(events, [{ id: 7 }]);
+
+            const failure = yield* Effect.flip(removal(open)(events, [{ id: 7 }]));
+
+            yield* open.commit;
+
+            expect(String(failure.cause)).toContain("not a merge table");
+            expect(
+              (yield* Effect.promise(() => readMysqlRows(admin, database, "events"))).map((row) =>
+                Number(row["id"]),
+              ),
+            ).toStrictEqual([7]);
+          }),
+        );
+      }),
+    );
+  });
 });

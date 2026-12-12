@@ -53,6 +53,31 @@ const scenarioFields = {
   failAt: intBetween(0, 5),
 };
 
+const Operation = Schema.Struct({ id: intBetween(0, 4), deleted: Schema.Boolean });
+
+export const DeleteScenario = Schema.Struct({
+  batchSize: intBetween(1, 3),
+  runs: Schema.Array(Schema.Array(Operation).check(Schema.isMaxLength(6))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(3),
+  ),
+});
+
+const SpelledOperation = Schema.Struct({
+  instant: intBetween(0, 1),
+  offsetMinutes: Schema.Literals([0, 60, -300, 330]),
+  deleted: Schema.Boolean,
+});
+
+export const SpelledKeyScenario = Schema.Struct({
+  batchSize: intBetween(1, 4),
+  textKey: Schema.Boolean,
+  runs: Schema.Array(Schema.Array(SpelledOperation).check(Schema.isMaxLength(6))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(2),
+  ),
+});
+
 export const MergeScenario = Schema.Struct({
   write: Schema.Literals(["append", "replace", "merge"]),
   ...scenarioFields,

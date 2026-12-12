@@ -3,6 +3,7 @@ import { createClient } from "redis";
 import { afterAll, beforeAll, inject } from "vite-plus/test";
 
 import type { RedisClient, RedisReply } from "./client.ts";
+import { TOMBSTONE } from "./scripts.ts";
 import { decodeRow } from "./values.ts";
 import type { CachedRow } from "./values.ts";
 
@@ -50,7 +51,7 @@ export interface Snapshot {
   readonly rows: Readonly<Record<string, CachedRow>>;
   readonly expiring: ReadonlyArray<string>;
   readonly tables: Readonly<Record<string, TableSnapshot>>;
-  readonly staged: ReadonlyArray<Readonly<Record<string, CachedRow>>>;
+  readonly staged: ReadonlyArray<Readonly<Record<string, CachedRow | null>>>;
 }
 
 const STATE = "_datatap:state:";
@@ -102,7 +103,7 @@ export const snapshot = async (client: RedisClient, keyPrefix: string): Promise<
       Object.fromEntries(
         (await hash(`${lead}${STAGE}${transaction}`)).map(([key, value]) => [
           local(key),
-          decodeRow(value),
+          value === TOMBSTONE ? null : decodeRow(value),
         ]),
       ),
     ),

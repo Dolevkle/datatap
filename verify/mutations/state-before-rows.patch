@@ -1,22 +1,24 @@
 description: Each batch writes and commits the state in its own transaction before its rows are written.
 --- a/packages/core/src/engine/client.ts
 +++ b/packages/core/src/engine/client.ts
-@@ -115,7 +115,11 @@ export class DestinationClient extends Context.Service<
-           upsert: (table, rows) =>
-             callDestination(destination, "upsert rows", () => transaction.upsert(table, rows)),
-           writeState: (table, state) =>
--            callDestination(destination, "write state", () => transaction.writeState(table, state)),
-+            callDestination(destination, "write state", async () => {
-+              await transaction.writeState(table, state);
-+              await transaction.commit(new AbortController().signal);
-+              await connection.begin();
-+            }),
-         });
+@@ -127,9 +127,11 @@ export class DestinationClient extends Context.Service<
+                 : (table, keys) =>
+                     callDestination(destination, "delete rows", () => remove(table, keys)),
+             writeState: (table, state) =>
+-              callDestination(destination, "write state", () =>
+-                transaction.writeState(table, state),
+-              ),
++              callDestination(destination, "write state", async () => {
++                await transaction.writeState(table, state);
++                await transaction.commit(new AbortController().signal);
++                await connection.begin();
++              }),
+           };
+         };
  
-         const transaction = <A, E, R>(
 --- a/packages/core/src/engine/load.ts
 +++ b/packages/core/src/engine/load.ts
-@@ -200,6 +200,10 @@ export const loadResource = Effect.fn("loadResource")(function* (
+@@ -251,6 +251,10 @@ export const loadResource = Effect.fn("loadResource")(function* (
  
        const open = yield* claim;
        const records = yield* admitBatch(resource, open.tracker, batch);

@@ -64,6 +64,7 @@ export const runResources = Effect.fn("runResources")(function* (
         resource: resource.name,
         table: resource.table,
         rowCount: 0,
+        deletedCount: 0,
         schemaChanges: [],
       });
 

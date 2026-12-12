@@ -3,13 +3,13 @@ EXTENDS Naturals
 
 CONSTANTS Runs, Choices, Existing, Variant
 
-VARIABLES cols, data, version, stateTable, expect, landed, lostUpdate,
+VARIABLES cols, data, version, stateTable, expect, deleted, landed, lostUpdate,
           holder, sess, waitFor, txn, pending, stage, net, reply, w
 
-vars == <<cols, data, version, stateTable, expect, landed, lostUpdate,
+vars == <<cols, data, version, stateTable, expect, deleted, landed, lostUpdate,
           holder, sess, waitFor, txn, pending, stage, net, reply, w>>
 
-stored == <<data, version, expect, landed, lostUpdate>>
+stored == <<data, version, expect, deleted, landed, lostUpdate>>
 
 Is(variant) == Variant = variant
 
@@ -19,25 +19,40 @@ OldTx == 9
 None == 0
 Locks == {"setup", "table"}
 Terminal == {"done", "killed"}
-NoEffect == [clear |-> FALSE, keys |-> {}, state |-> FALSE]
-NoStage == [exists |-> FALSE, cols |-> {}, keys |-> {}]
+NoEffect == [clear |-> FALSE, keys |-> {}, gone |-> {}, state |-> FALSE]
+NoStage == [exists |-> FALSE, cols |-> {}, keys |-> {}, gone |-> {}]
+
+Up(k) == [key |-> k, op |-> "up"]
+Del(k) == [key |-> k, op |-> "del"]
 
 Workloads ==
-  <<[replace |-> FALSE, keys |-> {"a"}, extraFor |-> {}],
-    [replace |-> FALSE, keys |-> {"b"}, extraFor |-> {}],
-    [replace |-> TRUE, keys |-> {}, extraFor |-> {}],
-    [replace |-> TRUE, keys |-> {"a", "b"}, extraFor |-> {"b"}]>>
+  <<[replace |-> FALSE, ops |-> <<Up("a")>>, extraFor |-> {}],
+    [replace |-> FALSE, ops |-> <<Up("b")>>, extraFor |-> {}],
+    [replace |-> TRUE, ops |-> <<>>, extraFor |-> {}],
+    [replace |-> TRUE, ops |-> <<Up("a"), Up("b")>>, extraFor |-> {"b"}],
+    [replace |-> FALSE, ops |-> <<Del("a")>>, extraFor |-> {}],
+    [replace |-> FALSE, ops |-> <<Up("a"), Del("a")>>, extraFor |-> {}],
+    [replace |-> FALSE, ops |-> <<Del("a"), Up("a")>>, extraFor |-> {}]>>
+
+LastOp(ops, k) ==
+  LET at == {i \in DOMAIN ops : ops[i].key = k}
+  IN IF at = {} THEN "none" ELSE ops[CHOOSE i \in at : \A j \in at : j <= i].op
+
+FinalKeys(ops) == {k \in Keys : LastOp(ops, k) = "up"}
+FinalGone(ops) == {k \in Keys : LastOp(ops, k) = "del"}
 
 Fresh(load) ==
-  [replace |-> load.replace, keys |-> load.keys, extraFor |-> load.extraFor,
+  [replace |-> load.replace, ops |-> load.ops, extraFor |-> load.extraFor,
+   keys |-> FinalKeys(load.ops), gone |-> FinalGone(load.ops),
    pc |-> "setupWait", claimedVersion |-> 0, changes |-> {}, ensured |-> {},
-   sent |-> {}, cancelled |-> FALSE, ambiguous |-> FALSE, reported |-> "none"]
+   n |-> 0, cancelled |-> FALSE, ambiguous |-> FALSE, reported |-> "none"]
 
 Init ==
   /\ \E existing \in Existing :
        /\ cols = IF existing THEN {"id"} ELSE {}
        /\ data = [k \in Keys |-> IF existing /\ k = "a" THEN OldTx ELSE NoTx]
        /\ expect = data
+       /\ deleted = {}
        /\ version = IF existing THEN 1 ELSE 0
        /\ stateTable = existing
   /\ landed = {}
@@ -60,20 +75,26 @@ Update(r, changes) == w' = [w EXCEPT ![r] = Merge(w[r], changes)]
 Release(r) == [l \in Locks |-> IF holder[l] = r THEN None ELSE holder[l]]
 
 Apply(r, eff) ==
-  /\ data' = [k \in Keys |-> IF k \in eff.keys THEN r ELSE IF eff.clear THEN NoTx ELSE data[k]]
+  /\ data' = [k \in Keys |-> IF k \in eff.keys THEN r
+                             ELSE IF k \in eff.gone \/ eff.clear THEN NoTx ELSE data[k]]
   /\ IF eff.state
        THEN /\ version' = version + 1
             /\ landed' = landed \cup {r}
             /\ lostUpdate' = (lostUpdate \/ w[r].claimedVersion # version)
             /\ expect' = [k \in Keys |-> IF k \in w[r].keys THEN r
-                                         ELSE IF w[r].replace THEN NoTx ELSE expect[k]]
-       ELSE UNCHANGED <<version, landed, lostUpdate, expect>>
+                                         ELSE IF k \in w[r].gone \/ w[r].replace THEN NoTx
+                                         ELSE expect[k]]
+            /\ deleted' = (deleted \ w[r].keys) \cup w[r].gone
+       ELSE UNCHANGED <<version, landed, lostUpdate, expect, deleted>>
 
 Exec(r, eff) ==
   IF txn[r]
     THEN /\ pending' = [pending EXCEPT ![r] =
                           [clear |-> @.clear \/ eff.clear,
-                           keys |-> IF eff.clear THEN eff.keys ELSE @.keys \cup eff.keys,
+                           keys |-> IF eff.clear THEN eff.keys
+                                    ELSE (@.keys \ eff.gone) \cup eff.keys,
+                           gone |-> IF eff.clear THEN eff.gone
+                                    ELSE (@.gone \ eff.keys) \cup eff.gone,
                            state |-> @.state \/ eff.state]]
          /\ UNCHANGED stored
     ELSE /\ Apply(r, eff)
@@ -147,21 +168,27 @@ RecordColumn(r) ==
 
 StageCols(r) == IF "extra" \in w[r].changes THEN {"id", "extra"} ELSE {"id"}
 
-StageBatch(r, k) ==
+StageNext(r) ==
   /\ w[r].pc = "staging"
-  /\ k \in w[r].keys \ w[r].sent
-  /\ k \in w[r].extraFor => "extra" \in w[r].changes
-  /\ (stage[r].exists /\ k \in w[r].extraFor) => "extra" \in stage[r].cols
-  /\ IF Is("no-stage")
-       THEN /\ cols # {}
-            /\ Apply(r, [clear |-> FALSE, keys |-> {k}, state |-> FALSE])
-            /\ UNCHANGED stage
-       ELSE /\ stage' = [stage EXCEPT ![r] =
-                           [exists |-> TRUE,
-                            cols |-> IF @.exists THEN @.cols ELSE StageCols(r),
-                            keys |-> @.keys \cup {k}]]
-            /\ UNCHANGED stored
-  /\ Update(r, [sent |-> w[r].sent \cup {k}])
+  /\ w[r].n + 1 \in DOMAIN w[r].ops
+  /\ LET o == w[r].ops[w[r].n + 1]
+         up == o.op = "up"
+     IN /\ o.key \in w[r].extraFor => "extra" \in w[r].changes
+        /\ (stage[r].exists /\ o.key \in w[r].extraFor) => "extra" \in stage[r].cols
+        /\ IF Is("no-stage")
+             THEN /\ cols # {}
+                  /\ Apply(r, [clear |-> FALSE, keys |-> IF up THEN {o.key} ELSE {},
+                               gone |-> IF up THEN {} ELSE {o.key}, state |-> FALSE])
+                  /\ UNCHANGED stage
+             ELSE /\ stage' = [stage EXCEPT ![r] =
+                                 [exists |-> TRUE,
+                                  cols |-> IF @.exists THEN @.cols ELSE StageCols(r),
+                                  keys |-> IF up THEN @.keys \cup {o.key}
+                                           ELSE IF Is("delete-keeps-staged-row") THEN @.keys
+                                           ELSE @.keys \ {o.key},
+                                  gone |-> IF up THEN @.gone \ {o.key} ELSE @.gone \cup {o.key}]]
+                  /\ UNCHANGED stored
+  /\ Update(r, [n |-> w[r].n + 1])
   /\ UNCHANGED <<cols, stateTable, holder, sess, waitFor, txn, pending, net, reply>>
 
 AlterStage(r) ==
@@ -169,24 +196,34 @@ AlterStage(r) ==
   /\ stage[r].exists
   /\ "extra" \in w[r].changes
   /\ "extra" \notin stage[r].cols
-  /\ w[r].extraFor \ w[r].sent # {}
+  /\ \E i \in DOMAIN w[r].ops : i > w[r].n /\ w[r].ops[i].key \in w[r].extraFor
   /\ stage' = [stage EXCEPT ![r].cols = @ \cup {"extra"}]
   /\ ImplicitCommit(r)
   /\ UNCHANGED <<cols, stateTable, holder, sess, waitFor, net, reply, w>>
 
-AfterEnsure(r) ==
-  IF ~Is("ddl-inside-move") THEN "start"
-  ELSE IF w[r].sent # {} THEN "move" ELSE "state"
+Staged(r) == w[r].n > 0
 
-AfterDelete(r) ==
-  IF Is("ddl-inside-move") THEN "ensure"
-  ELSE IF w[r].sent # {} THEN "move" ELSE "state"
+Tombstoned(r) == Staged(r) /\ ~w[r].replace
+
+ToMove(r) ==
+  IF ~Staged(r) THEN "state"
+  ELSE IF Tombstoned(r) /\ ~Is("delete-outside-move") THEN "tombstones"
+  ELSE "move"
+
+AfterEnsure(r) ==
+  IF Is("ddl-inside-move") THEN ToMove(r)
+  ELSE IF Is("delete-outside-move") /\ Tombstoned(r) THEN "tombstones"
+  ELSE "start"
+
+AfterDelete(r) == IF Is("ddl-inside-move") THEN "ensure" ELSE ToMove(r)
+
+AfterTombstones(r) == IF Is("delete-outside-move") THEN "start" ELSE "move"
 
 AfterState == IF Is("release-before-commit") THEN "earlyUnlock" ELSE "commit"
 
 BeginCommit(r) ==
   /\ w[r].pc = "staging"
-  /\ w[r].sent = w[r].keys
+  /\ w[r].n + 1 \notin DOMAIN w[r].ops
   /\ Update(r, [pc |-> IF Is("ddl-inside-move") THEN "start" ELSE "ensure"])
   /\ UNCHANGED <<cols, stored, stateTable, holder, sess, waitFor, txn, pending, stage, net, reply>>
 
@@ -213,22 +250,32 @@ Start(r) ==
 Delete(r) ==
   /\ w[r].pc = "delete"
   /\ cols # {}
-  /\ Exec(r, [clear |-> TRUE, keys |-> {}, state |-> FALSE])
+  /\ Exec(r, [clear |-> TRUE, keys |-> {}, gone |-> {}, state |-> FALSE])
   /\ Update(r, [pc |-> AfterDelete(r)])
+  /\ UNCHANGED <<cols, stateTable, holder, sess, waitFor, txn, stage, net, reply>>
+
+Tombstones(r) ==
+  /\ w[r].pc = "tombstones"
+  /\ cols # {}
+  /\ Exec(r, [clear |-> FALSE, keys |-> {}, gone |-> stage[r].gone, state |-> FALSE])
+  /\ Update(r, [pc |-> AfterTombstones(r)])
   /\ UNCHANGED <<cols, stateTable, holder, sess, waitFor, txn, stage, net, reply>>
 
 Move(r) ==
   /\ w[r].pc = "move"
   /\ cols # {}
   /\ stage[r].cols \subseteq cols
-  /\ Exec(r, [clear |-> FALSE, keys |-> stage[r].keys, state |-> FALSE])
+  /\ IF Is("move-keeps-tombstoned")
+       THEN Exec(r, [clear |-> FALSE, keys |-> stage[r].keys \cup stage[r].gone,
+                     gone |-> {}, state |-> FALSE])
+       ELSE Exec(r, [clear |-> FALSE, keys |-> stage[r].keys, gone |-> {}, state |-> FALSE])
   /\ Update(r, [pc |-> "state"])
   /\ UNCHANGED <<cols, stateTable, holder, sess, waitFor, txn, stage, net, reply>>
 
 WriteState(r) ==
   /\ w[r].pc = "state"
   /\ stateTable
-  /\ Exec(r, [clear |-> FALSE, keys |-> {}, state |-> TRUE])
+  /\ Exec(r, [clear |-> FALSE, keys |-> {}, gone |-> {}, state |-> TRUE])
   /\ Update(r, [pc |-> AfterState])
   /\ UNCHANGED <<cols, stateTable, holder, sess, waitFor, txn, stage, net, reply>>
 
@@ -271,7 +318,7 @@ Unlock(r) ==
   /\ Update(r, [pc |-> "done", reported |-> "ok"])
   /\ UNCHANGED <<cols, stored, stateTable, sess, waitFor, txn, pending, stage, net, reply>>
 
-FailPoints == {"staging", "ensure", "start", "delete", "move", "state"}
+FailPoints == {"staging", "ensure", "start", "delete", "tombstones", "move", "state"}
 
 Fail(r) ==
   /\ w[r].pc \in FailPoints
@@ -340,12 +387,13 @@ Next ==
   \/ \E r \in Runs : Cancel(r)
   \/ \E r \in Runs : Close(r)
   \/ \E r \in Runs : RecordColumn(r)
-  \/ \E r \in Runs, k \in Keys : StageBatch(r, k)
+  \/ \E r \in Runs : StageNext(r)
   \/ \E r \in Runs : AlterStage(r)
   \/ \E r \in Runs : BeginCommit(r)
   \/ \E r \in Runs : Ensure(r)
   \/ \E r \in Runs : Start(r)
   \/ \E r \in Runs : Delete(r)
+  \/ \E r \in Runs : Tombstones(r)
   \/ \E r \in Runs : Move(r)
   \/ \E r \in Runs : WriteState(r)
   \/ \E r \in Runs : EarlyUnlock(r)
@@ -362,6 +410,11 @@ Next ==
   \/ \E r \in Runs : ConnectionDrops(r)
   \/ \E r \in Runs : SessionEnds(r)
   \/ AllDone
+
+DeletionsWithState ==
+  \A k \in Keys :
+    /\ k \in deleted => data[k] = NoTx
+    /\ k \notin deleted => (data[k] = NoTx => expect[k] = NoTx)
 
 RowsAndStateTogether == data = expect
 

@@ -2,7 +2,7 @@ import type { Row } from "@datatap/core";
 import { describeDestinationContract } from "@datatap/testing";
 import { DuckDBInstance } from "@duckdb/node-api";
 import type { DuckDBConnection } from "@duckdb/node-api";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 
 import { duckdb } from "./duckdb.ts";
 import { select } from "./duckdb.test-utils.ts";
@@ -32,7 +32,16 @@ const readDuckDbRows = async (
 
   const rows = (await connection.runAndReadAll(`SELECT * FROM "${table}"`)).getRowObjects();
 
-  return rows.map((raw): Row => Schema.decodeUnknownSync(RawRow)(raw));
+  return rows.map((raw): Row =>
+    Schema.decodeUnknownSync(RawRow)(
+      Object.fromEntries(
+        Object.entries(raw).map(([key, value]) => [
+          key,
+          Predicate.isObject(value) ? String(value) : value,
+        ]),
+      ),
+    ),
+  );
 };
 
 const decodeNullableString = Schema.decodeUnknownSync(Schema.NullOr(Schema.String));
@@ -66,6 +75,7 @@ const readDuckDbTimestampColumn = async (
 describeDestinationContract({
   name: "duckdb",
   supportsMerge: true,
+  supportsDelete: true,
   runs: { differential: 20, text: 35, int64: 16, timestamp: 33 },
   create: async () => {
     const instance = await DuckDBInstance.create(":memory:");

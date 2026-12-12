@@ -1,3 +1,4 @@
+import { isVersionedEngine } from "./engine.ts";
 import { createClient } from "@clickhouse/client";
 import { datatap, resource, RunError } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
@@ -5,7 +6,12 @@ import { Effect } from "effect";
 
 import { clickhouse } from "./clickhouse.ts";
 import { closeDatabase, openDatabase, quietClient, serverUrl } from "./clickhouse.test-utils.ts";
-import { classifyClickhouseError, CommitNotApplied, StateConflict } from "./failures.ts";
+import {
+  classifyClickhouseError,
+  CommitNotApplied,
+  DeleteNeedsVersionedTable,
+  StateConflict,
+} from "./failures.ts";
 
 const rows = resource("rows", { load: () => [{ id: 1 }] });
 
@@ -103,5 +109,34 @@ describe("the failures clickhouse raises itself", () => {
   ])("tells the engine that $_tag is transient and says what to do next", (error) => {
     expect(error.kind).toBe("transient");
     expect(error.hint).toMatch(/run/i);
+  });
+});
+
+describe("a delete into a table that cannot hold one", () => {
+  it("is a data failure that says to rebuild the table", () => {
+    const error = new DeleteNeedsVersionedTable({ table: "orders", message: "no column" });
+
+    expect(error.kind).toBe("data");
+    expect(error.hint).toMatch(/_datatap_version/);
+  });
+});
+
+describe("the engine check for a table that holds deleted rows", () => {
+  it.each([
+    "ReplacingMergeTree(_datatap_version, _datatap_deleted) ORDER BY id SETTINGS index_granularity = 8192",
+    "SharedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', _datatap_version, _datatap_deleted) ORDER BY id",
+    "ReplicatedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', _datatap_version, _datatap_deleted) ORDER BY id",
+  ])("accepts %s", (engine) => {
+    expect(isVersionedEngine(engine)).toBe(true);
+  });
+
+  it.each([
+    "ReplacingMergeTree ORDER BY id",
+    "ReplacingMergeTree(_datatap_version) ORDER BY id",
+    "SharedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') ORDER BY id",
+    "MergeTree ORDER BY (_datatap_version, _datatap_deleted) ",
+    "SummingMergeTree(_datatap_version, _datatap_deleted) ORDER BY id",
+  ])("refuses %s", (engine) => {
+    expect(isVersionedEngine(engine)).toBe(false);
   });
 });
