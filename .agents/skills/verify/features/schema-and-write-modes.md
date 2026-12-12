@@ -5,7 +5,7 @@ datatap creates tables or data files from the records: nested objects become `pa
 ## Sub-features
 
 - `schema-flatten` `customers.address` becomes `address__city` and `address__zip`.
-- `schema-types` `id` bigint, `items` json, `updated_at` timestamp, `_datatap_load_id` text. `id` is the primary key in the stored schema (`id:bigint:pk`) of both tables, and `orders` uses `write: "merge"` on every destination (with a SQL `PRIMARY KEY` constraint in SQLite, Postgres, MySQL and DuckDB, and `ReplacingMergeTree ORDER BY (id)` on ClickHouse).
+- `schema-types` `id` bigint, `items` json, `updated_at` timestamp, `_datatap_load_id` text. `id` is the primary key in the stored schema (`id:bigint:pk`) of both tables, and `orders` uses `write: "merge"` on every destination (with a SQL `PRIMARY KEY` constraint in SQLite, Postgres, MySQL and DuckDB, and `ReplacingMergeTree(_datatap_version, _datatap_deleted) ORDER BY (id)` on ClickHouse).
 - `write-replace` `customers` has 5 rows from 1 load after any number of runs, and on filesystem and S3 obsolete `customers` files are removed (`no-stray-files`).
 - `full-refresh` `--full-refresh` requests `since=<start>`, reloads all 250 orders, and on filesystem and S3 removes obsolete files (`no-stray-files`).
 
@@ -29,4 +29,4 @@ Preconditions:
 
 - The fixture's record shape is fixed, so this map has no journey for adding a column or for variant columns (`<column>__v_<type>`). Add a `serve` option that changes the record shape before claiming schema evolution works.
 - DuckDB writes rows through its Appender: each batch goes into a temporary `_datatap_stage` table (timestamps as `VARCHAR`), then one `INSERT ... SELECT`, with `ON CONFLICT` for `merge` (`packages/duckdb/src/append.ts`). Every DuckDB journey loads through it, but the fixture never sends a non-UTC offset, an integer above 2^53 or a column the user added to a datatap table, and `merge` over existing keys is only the few orders the `touch` steps change. `packages/duckdb/src/append.property.test.ts` covers those cases against a real DuckDB; no journey does.
-- SQLite has no timestamp or JSON type. The engine's schema says `timestamp` and `json` while SQLite stores `TEXT`, which is why the checks read types from the stored schema. ClickHouse stores timestamps and JSON as `String` too, and the same timestamp-format check runs on it. Postgres, MySQL, DuckDB and Parquet have native timestamp types, and the check does not run on them or on JSONL.
+- SQLite has no timestamp or JSON type. The engine's schema says `timestamp` and `json` while SQLite stores `TEXT`, which is why the checks read types from the stored schema. ClickHouse stores timestamps and JSON as `String` too, and the same timestamp-format check runs on it. Postgres, MySQL, DuckDB and Parquet have native timestamp types, and the check does not run on them, on JSONL or on Redis.

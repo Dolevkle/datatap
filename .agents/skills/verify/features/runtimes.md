@@ -5,7 +5,7 @@ An app developer installs `datatap` from npm and runs it on Node, Bun or Cloudfl
 ## Sub-features
 
 - `runtime-packed-node`, `runtime-packed-bun`, `runtime-packed-workers` an app that installs the packed tarballs loads `customers` and `orders` from the fixture API into `memory()`: 5 and 250 rows on the first run, 0 new orders on the second, each order stored once, flattened columns, the same 250 orders through `graphql()` from `POST /graphql`, the key that `redis()` gives a row, and an aborted `signal` rejects with a `RunError` of kind `cancelled`.
-- `runtime-workers-no-node` the Workers run has `no_nodejs_compat` set, so a Node built-in imported by `datatap` or `datatap/rest` fails the load with `No such module "node:..."`, whether or not the app reaches the code that uses it. Without that flag a current `compatibility_date` provides Node built-ins and the import would pass.
+- `runtime-workers-no-node` the Workers run has `no_nodejs_compat` set, so a Node built-in imported by `datatap`, `datatap/rest`, `datatap/graphql` or `datatap/redis` (the entry points `verify/packed/smoke.ts` imports) fails the load with `No such module "node:..."`, whether or not the app reaches the code that uses it. Without that flag a current `compatibility_date` provides Node built-ins and the import would pass.
 - `runtime-bun-journeys` every journey of every destination passes with the pipeline process on Bun.
 
 ## How to get to it (user POV)
