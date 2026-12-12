@@ -1,6 +1,6 @@
 import type { Row } from "@datatap/core";
 import { describeDestinationContract } from "@datatap/testing";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { parquetMetadataAsync, parquetReadObjects } from "hyparquet";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -105,7 +105,16 @@ const readParquetRows = async (storage: Storage, table: string): Promise<Readonl
     const objects = await parquetReadObjects({ file: toArrayBuffer(file.body), utf8: true });
 
     for (const object of objects) {
-      rows.push(Schema.decodeSync(RawRow)(object));
+      rows.push(
+        Schema.decodeSync(RawRow)(
+          Object.fromEntries(
+            Object.entries(object).map(([name, value]) => [
+              name,
+              Predicate.isDate(value) ? value.toISOString() : value,
+            ]),
+          ),
+        ),
+      );
     }
   }
 
