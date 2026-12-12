@@ -1,11 +1,9 @@
 import { S3Client } from "@aws-sdk/client-s3";
-import { datatap, resource } from "datatap";
-import { committedFiles, filesystem, localDirectory } from "datatap/filesystem";
+import { datatap } from "datatap";
+import { committedFiles, filesystem, filesystemSource, localDirectory } from "datatap/filesystem";
 import { s3 } from "datatap/filesystem/s3";
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 
-const file = new URL("data/orders.csv", import.meta.url);
 const bucket = process.env["S3_BUCKET"];
 
 const storage =
@@ -13,30 +11,13 @@ const storage =
     ? localDirectory(process.argv[2] ?? "lake")
     : s3({ bucket, prefix: "datatap-example", client: new S3Client({}) });
 
-const orders = resource("orders", {
+const orders = filesystemSource({
+  storage: localDirectory(fileURLToPath(new URL("data", import.meta.url))),
+}).files("orders", {
+  prefix: "orders.csv",
   write: "merge",
   primaryKey: "order_id",
-  cursor: { field: "created_at" },
-  async *load() {
-    const lines = createInterface({ input: createReadStream(file), crlfDelay: Infinity });
-    let header: ReadonlyArray<string> | undefined;
-
-    for await (const line of lines) {
-      const cells = line.split(",");
-
-      if (header === undefined) {
-        header = cells;
-      } else if (line.trim() !== "") {
-        const record = new Map<string, string | number | null>(
-          header.map((column, index) => [column, cells[index] ?? null]),
-        );
-
-        record.set("total", Number(record.get("total")));
-
-        yield Object.fromEntries(record);
-      }
-    }
-  },
+  csv: { numbers: ["total"] },
 });
 
 const tap = datatap({ destination: filesystem({ storage, format: "parquet" }) });

@@ -1,36 +1,18 @@
-import { datatap, resource } from "datatap";
+import { datatap } from "datatap";
+import { filesystemSource, localDirectory } from "datatap/filesystem";
 import { sqlite } from "datatap/sqlite";
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 
-const file = new URL("data/orders.csv", import.meta.url);
 const database = new DatabaseSync(process.argv[2] ?? "orders.db");
 
-const orders = resource("orders", {
+const orders = filesystemSource({
+  storage: localDirectory(fileURLToPath(new URL("data", import.meta.url))),
+}).files("orders", {
+  prefix: "orders.csv",
   write: "merge",
   primaryKey: "order_id",
-  cursor: { field: "created_at" },
-  async *load() {
-    const lines = createInterface({ input: createReadStream(file), crlfDelay: Infinity });
-    let header: ReadonlyArray<string> | undefined;
-
-    for await (const line of lines) {
-      const cells = line.split(",");
-
-      if (header === undefined) {
-        header = cells;
-      } else if (line.trim() !== "") {
-        const record = new Map<string, string | number | null>(
-          header.map((column, index) => [column, cells[index] ?? null]),
-        );
-
-        record.set("total", Number(record.get("total")));
-
-        yield Object.fromEntries(record);
-      }
-    }
-  },
+  csv: { numbers: ["total"] },
 });
 
 const tap = datatap({ destination: sqlite({ database }) });

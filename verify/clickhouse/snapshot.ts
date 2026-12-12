@@ -194,8 +194,11 @@ export const snapshotClickhouse = async (target: ClickhouseTarget): Promise<Snap
         strays.push(`rows-without-state:${table}:${stats.rows}`);
       }
 
-      if (stored !== undefined && (await hasColumn(client, table, "updated_at"))) {
-        const ahead = await rowsAheadOfState(client, table, merges(table), stored.cursor?.value);
+      if (
+        stored?.cursor?.field === "updated_at" &&
+        (await hasColumn(client, table, "updated_at"))
+      ) {
+        const ahead = await rowsAheadOfState(client, table, merges(table), stored.cursor.value);
 
         if (ahead > 0) {
           strays.push(`rows-ahead-of-state:${table}:${ahead}`);

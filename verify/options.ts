@@ -50,6 +50,7 @@ export const { positionals, values: options } = parseArgs({
     "source-mysql": { type: "string" },
     "source-schema": { type: "string" },
     "source-duckdb": { type: "string" },
+    "source-files": { type: "string" },
     clickhouse: { type: "string" },
     database: { type: "string", default: "verify" },
     redis: { type: "string" },

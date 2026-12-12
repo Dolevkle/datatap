@@ -6,6 +6,7 @@ import { CLIENT_ID } from "./oauth.server.ts";
 import { fileFormat, integer, options, positionals } from "./options.ts";
 import { isNumber, isString, read } from "./read.ts";
 import { seedSource, sourceRowCounts, sourceTarget } from "./sql-source/database.ts";
+import { sqlSourceTables } from "./sql-source/tables.ts";
 import type { SourceTarget } from "./sql-source/database.ts";
 import { START } from "./shop.fixture.ts";
 
@@ -93,32 +94,10 @@ const destination = async (): Promise<Destination> => {
 };
 
 const sqlResources = async (target: SourceTarget): Promise<ReadonlyArray<Resource>> => {
-  const pageSize = integer("page-size", options["page-size"]);
-  const source =
-    target.kind === "sqlite"
-      ? (await import("datatap/sqlite")).sqliteSource({ path: target.path })
-      : target.kind === "duckdb"
-        ? (await import("datatap/duckdb")).duckdbSource({ path: target.path })
-        : target.kind === "mysql"
-          ? (await import("datatap/mysql")).mysqlSource({
-              uri: target.url,
-              database: target.database,
-            })
-          : (await import("datatap/postgres")).postgresSource({
-              connectionString: target.url,
-              schema: target.schema,
-            });
-  const customers = source.table("customers", {
-    write: "replace",
-    primaryKey: "id",
-    pageSize,
-  });
-  const orders = source.table("orders", {
-    write: "merge",
-    primaryKey: "id",
-    cursor: { field: "updated_at", start: new Date(START).toISOString() },
-    pageSize,
-  });
+  const { customers, orders } = await sqlSourceTables(
+    target,
+    integer("page-size", options["page-size"]),
+  );
 
   return [customers, options["no-checkpoints"] ? withoutCheckpoints(orders) : orders].filter(
     (resource) => options.only === undefined || resource.name === options.only,
@@ -130,7 +109,7 @@ const run = async () => {
 
   if (options.api === undefined && sqlSource === undefined) {
     console.error(
-      "Pass --api <url printed by serve>, or --source-sqlite <file>, --source-postgres <url>, --source-mysql <url> or --source-duckdb <file>",
+      "Pass --api <url printed by serve>, or --source-sqlite <file>, --source-postgres <url>, --source-mysql <url>, --source-duckdb <file> or --source-files <dir>",
     );
     process.exit(2);
   }
@@ -420,7 +399,7 @@ if (command === "serve") {
 
   if (target === undefined) {
     console.error(
-      "Usage: seed-source (--source-sqlite FILE | --source-postgres URL [--source-schema NAME] | --source-mysql URL [--source-schema NAME] | --source-duckdb FILE) [--orders N] [--touch K] [--grow K]",
+      "Usage: seed-source (--source-sqlite FILE | --source-postgres URL [--source-schema NAME] | --source-mysql URL [--source-schema NAME] | --source-duckdb FILE | --source-files DIR) [--orders N] [--touch K] [--grow K]",
     );
     process.exit(2);
   }

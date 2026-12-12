@@ -1,36 +1,17 @@
 import { createClient } from "@clickhouse/client";
-import { datatap, resource } from "datatap";
+import { datatap } from "datatap";
 import { clickhouse } from "datatap/clickhouse";
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
+import { filesystemSource, localDirectory } from "datatap/filesystem";
+import { fileURLToPath } from "node:url";
 
-const file = new URL("data/orders.csv", import.meta.url);
 const url = process.argv[2] ?? process.env["CLICKHOUSE_URL"] ?? "http://localhost:8123/default";
 
-const orders = resource("orders", {
+const orders = filesystemSource({
+  storage: localDirectory(fileURLToPath(new URL("data", import.meta.url))),
+}).files("orders", {
+  prefix: "orders.parquet",
   write: "merge",
   primaryKey: "order_id",
-  cursor: { field: "created_at" },
-  async *load() {
-    const lines = createInterface({ input: createReadStream(file), crlfDelay: Infinity });
-    let header: ReadonlyArray<string> | undefined;
-
-    for await (const line of lines) {
-      const cells = line.split(",");
-
-      if (header === undefined) {
-        header = cells;
-      } else if (line.trim() !== "") {
-        const record = new Map<string, string | number | null>(
-          header.map((column, index) => [column, cells[index] ?? null]),
-        );
-
-        record.set("total", Number(record.get("total")));
-
-        yield Object.fromEntries(record);
-      }
-    }
-  },
 });
 
 const tap = datatap({ destination: clickhouse({ url }) });
