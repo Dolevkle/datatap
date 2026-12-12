@@ -136,7 +136,7 @@ cd verify/formal/clickhouse-commit
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff 784332ddd4ed8b556fd5d2c00d94103cfcc9806c -- \
+   git diff "$(git log -1 --format=%H -- verify/formal/clickhouse-commit .agents/skills/clickhouse-commit-protocol/SKILL.md)" -- \
      packages/clickhouse/src/protocol.ts \
      packages/clickhouse/src/names.ts \
      packages/clickhouse/src/marker.ts \
@@ -154,11 +154,11 @@ cd verify/formal/clickhouse-commit
    1. Add an entry to `variants` in `model.json` with a one-line `description` and the `expected` invariant you predict.
    2. Branch on `Is("<name>")` in the one place the guard lives.
    3. Run `--variant <name>`. If it passes, the guard protects nothing the configurations reach: report that, or add a configuration or a fault that reaches it. Do not edit the invariant.
-6. Move the sync commit below forward only after you confirmed that the model describes the covered files at the new commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
+6. Any commit that changes the model or this file moves the sync commit below forward, so commit such a change only after you confirmed that the model describes the covered files at that commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
 
 ## Coverage record
 
-- **Sync commit:** `784332ddd4ed8b556fd5d2c00d94103cfcc9806c`
+- **Sync commit:** the last commit that changed `verify/formal/clickhouse-commit/` or this file, `git log -1 --format=%H -- verify/formal/clickhouse-commit .agents/skills/clickhouse-commit-protocol/SKILL.md`. It names no SHA, so it survives a squash merge: the merged commit becomes the sync commit.
 - **Covered files and functions:**
   - `packages/clickhouse/src/protocol.ts`: `listObjects`, `stillPending`, `apply`, `settle`, `columnsOf`, `transaction` (`stageFor`, `applyChange`, `write`, `remove`, `commit`, `claim`, `truncate`, `writeState`, `rollback`).
   - `packages/clickhouse/src/names.ts`: `markerName`, `stageName`, `parseObjectName`, `listPrefixes` (the version in a name).

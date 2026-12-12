@@ -78,7 +78,7 @@ Line numbers are for `packages/filesystem/src/filesystem.ts` unless another file
 | `RewriteLands`, `RewriteFails`, `MergeReadFails`                     | `:241-264`, `:273-281`                                       | A rewrite's upload completes, or fails and is aborted. A read of a previous file fails, for example because another writer removed it.                                                                                                      |
 | `MergeGivesUp`                                                       | `:302-309`, `:418-422`, `packages/core/src/internal.ts:91`   | After one file's merge fails, the rewrites in flight still run to their end, because `fromEffect` runs `commit` uninterruptibly. Only then does `commit` remove `completedKeys()`.                                                          |
 | `MergeEnds`                                                          | `:310-318`                                                   | Every previous file is merged, and the manifest and its obsolete files are known.                                                                                                                                                           |
-| `LockState`, `StateLocked`, `UnlockState`                            | `local-directory.ts:71-97`                                   | `storage.write` creates the `.lock` file with `open(lock, "wx")`, fails with `StateLocked` when it exists, and removes it in `finally`. A killed writer leaves it. S3's conditional `PutObject` (`s3.ts:134-157`) is these steps in a row. |
+| `LockState`, `StateLocked`, `UnlockState`                            | `local-directory.ts:73-99`                                   | `storage.write` creates the `.lock` file with `open(lock, "wx")`, fails with `StateLocked` when it exists, and removes it in `finally`. A killed writer leaves it. S3's conditional `PutObject` (`s3.ts:135-158`) is these steps in a row. |
 | `StoreState`, `WriteConflicts`                                       | `:358-372`                                                   | The conditional write lands, or the version changed. A `StateConflict` or `StateLocked` removes `runKeys()`.                                                                                                                                |
 | `WriteLandsButFails`, `WriteFailsUnknown`                            | `:363-371`                                                   | Any other error from `storage.write`: the write may or may not have landed.                                                                                                                                                                 |
 | `ConfirmWritten`, `ConfirmReadFails`                                 | `:321-350`                                                   | A separate step, so the other writer can commit between the write and the read. The write counts as landed when the state object lists one of `runKeys()`, or holds the same files and the same state. The files it does not list are removed. |
@@ -103,7 +103,7 @@ Line numbers are for `packages/filesystem/src/filesystem.ts` unless another file
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff cba4eb1c0843712e3ff1cb47105ac6a2d7f51008 -- \
+   git diff "$(git log -1 --format=%H -- verify/formal/filesystem-commit .agents/skills/filesystem-commit-protocol/SKILL.md)" -- \
      packages/filesystem/src/filesystem.ts \
      packages/filesystem/src/merge.ts \
      packages/filesystem/src/state.ts \
@@ -117,11 +117,11 @@ Line numbers are for `packages/filesystem/src/filesystem.ts` unless another file
 4. Tell a bug from a modeling error. Read the result with `/statechart`, then walk the shortest path against the real lines in the mapping.
    - If every step can happen, it is a bug in the code. Reproduce it as a test in `packages/filesystem/src/filesystem.test.ts` or `overlap.test.ts`, then fix the code. Never weaken an invariant to make it pass.
    - If a step cannot happen, the model is too loose. Tighten that step's guard and name the line that forbids it. Run the path against the code before you call it a bug: a first version of this model abandoned a merge rewrite in flight when another file failed, and a replay showed the code waits for it (`internal.ts:91`). That path is now the `interruptible-commit` variant.
-5. Move the sync commit below forward only after you confirmed that the model describes the covered files at the new commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
+5. Any commit that changes the model or this file moves the sync commit below forward, so commit such a change only after you confirmed that the model describes the covered files at that commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
 
 ## Coverage record
 
-- **Sync commit:** `cba4eb1c0843712e3ff1cb47105ac6a2d7f51008`
+- **Sync commit:** the last commit that changed `verify/formal/filesystem-commit/` or this file, `git log -1 --format=%H -- verify/formal/filesystem-commit .agents/skills/filesystem-commit-protocol/SKILL.md`. It names no SHA, so it survives a squash merge: the merged commit becomes the sync commit.
 - **Covered files and functions:**
   - `packages/filesystem/src/filesystem.ts`: `removeFiles`, `removeOrphans`, `conflictIfChanged`, `closeFile`, `openFile`, `write`, `mergeIndex`, `upsert`, `remove`, `completeFiles`, `storeRewrite`, `mergeFile`, `manifestOf`, `confirmWritten`, `writeManifest`, `completedKeys`, `claim`, `truncate`, `writeState`, `commit`, `rollback`.
   - `packages/filesystem/src/merge.ts`: `keyIndex` (`add`, `remove`, `lostRows`, `losers`, `rewrite`), at the level of keep, drop or rewrite per file and whether a file holds a deleted key.

@@ -85,7 +85,7 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff 40ec5490fbd75d8e49803379b7bbe4f6676c0ff1 -- \
+   git diff "$(git log -1 --format=%H -- verify/formal/rest-token-cache .agents/skills/rest-token-cache-protocol/SKILL.md)" -- \
      packages/rest/src/token-cache.ts \
      packages/rest/src/client.ts
    ```
@@ -94,11 +94,11 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 4. Tell a bug from a modeling error. Read the result with `/statechart`, then walk the shortest path against the real lines in the mapping.
    - If every step can happen, it is a bug in the code. Reproduce it as a test in `packages/rest/src/token-cache.property.test.ts`, `client.token-sharing.property.test.ts` or `client.oauth2.test.ts`, then fix the code. Never weaken an invariant to make it pass.
    - If a step cannot happen, the model is too loose. Tighten that step's guard and name the line that forbids it.
-5. Move the sync commit below forward only after you confirmed that the model describes the covered files at the new commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
+5. Any commit that changes the model or this file moves the sync commit below forward, so commit such a change only after you confirmed that the model describes the covered files at that commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
 
 ## Coverage record
 
-- **Sync commit:** `40ec5490fbd75d8e49803379b7bbe4f6676c0ff1`
+- **Sync commit:** the last commit that changed `verify/formal/rest-token-cache/` or this file, `git log -1 --format=%H -- verify/formal/rest-token-cache .agents/skills/rest-token-cache-protocol/SKILL.md`. It names no SHA, so it survives a squash merge: the merged commit becomes the sync commit.
 - **Covered files and functions:**
   - `packages/rest/src/token-cache.ts`: `TokenState` (`:8-11`), `Step` (`:13-16`), `expiryOf` (`:26-34`), `stepOf` (`:38-48`), `settle` (`:50-62`), `accessToken` (`:64-95`), `discardToken` (`:97-98`).
   - `packages/rest/src/client.ts`: `credentialsFor` (`:220-240`), `sendOnce` (`:247-280`), `send` (`:282-293`).

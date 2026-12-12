@@ -86,7 +86,7 @@ Line numbers are for `packages/redis/src/protocol.ts` unless another file is nam
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff 5ec5c3fe3d6df1e1d04b5d0330d6e00c5ca5fedf -- packages/redis/src/protocol.ts packages/redis/src/scripts.ts packages/redis/src/names.ts
+   git diff "$(git log -1 --format=%H -- verify/formal/redis-commit .agents/skills/redis-commit-protocol/SKILL.md)" -- packages/redis/src/protocol.ts packages/redis/src/scripts.ts packages/redis/src/names.ts
    ```
 2. If you changed the claim, the stage script, the order of the checks in the commit script, the resend, an error branch or `rollback`, change the actions in `RedisCommit.tla` to match. Keep one action for one indivisible step: one Redis command or one script. A broken variant is a branch on `Is("<name>")` in the spec plus an entry in `model.json`.
 3. Run both commands above. Both must exit `0`.
@@ -94,11 +94,11 @@ Line numbers are for `packages/redis/src/protocol.ts` unless another file is nam
    - If every step can happen, it is a bug. Reproduce it in `packages/redis/src/interleaving.property.test.ts` (the `intercepting` client holds or fails one command), then fix the code. Never weaken an invariant.
    - If a step cannot happen, tighten that action's guard and name the line that forbids it.
 5. Stryker does not mutate string literals, so it does not see the Lua text. `interleaving.property.test.ts`, `lifecycle.test.ts` and `protocol.property.test.ts` are the guard for each script branch: break the branch, see a test fail, restore.
-6. Move the sync commit below forward only after the model describes the covered files at the new commit and both commands exit `0`.
+6. Any commit that changes the model or this file moves the sync commit below forward, so commit such a change only after you confirmed that the model describes the covered files at that commit and both commands exit `0`.
 
 ## Coverage record
 
-- **Sync commit:** `5ec5c3fe3d6df1e1d04b5d0330d6e00c5ca5fedf`
+- **Sync commit:** the last commit that changed `verify/formal/redis-commit/` or this file, `git log -1 --format=%H -- verify/formal/redis-commit .agents/skills/redis-commit-protocol/SKILL.md`. It names no SHA, so it survives a squash merge: the merged commit becomes the sync commit.
 - **Covered files and functions:**
   - `packages/redis/src/protocol.ts`: `transaction` (`claim`, `truncate`, `write`, `remove`, `writeState`, `commit`, `rollback`), `keyColumnsOnly`, `connection`.
   - `packages/redis/src/scripts.ts`: `STAGE`, `COMMIT`, `TOMBSTONE`.

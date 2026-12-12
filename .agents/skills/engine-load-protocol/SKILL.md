@@ -91,7 +91,7 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff cc69423a056709e24915ddaab403b7a1825244e7 -- \
+   git diff "$(git log -1 --format=%H -- verify/formal/engine-load .agents/skills/engine-load-protocol/SKILL.md)" -- \
      packages/core/src/engine/load.ts \
      packages/core/src/engine/client.ts \
      packages/core/src/engine/incremental.ts
@@ -101,11 +101,11 @@ Read every result with the pstack `/statechart` skill. It shows each violated in
 4. Tell a bug from a modeling error. Read the result with `/statechart`, then walk the shortest path against the real lines in the mapping.
    - If every step can happen, it is a bug in the code. Reproduce it as a test in `packages/core/src/engine/load.ownership.property.test.ts`, `load.resume.property.test.ts` or `load.state.property.test.ts` (or `load.deletes.property.test.ts` for a deletion), then fix the code. Never weaken an invariant to make it pass.
    - If a step cannot happen, the model is too loose. Tighten that step's guard and name the line that forbids it.
-5. Move the sync commit below forward only after you confirmed that the model describes the covered files at the new commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
+5. Any commit that changes the model or this file moves the sync commit below forward, so commit such a change only after you confirmed that the model describes the covered files at that commit and both commands exit `0`. Use `/maintain-formal-verification-skill` after changes that skipped this check.
 
 ## Coverage record
 
-- **Sync commit:** `cc69423a056709e24915ddaab403b7a1825244e7`
+- **Sync commit:** the last commit that changed `verify/formal/engine-load/` or this file, `git log -1 --format=%H -- verify/formal/engine-load .agents/skills/engine-load-protocol/SKILL.md`. It names no SHA, so it survives a squash merge: the merged commit becomes the sync commit.
 - **Covered files and functions:**
   - `packages/core/src/engine/load.ts`: `sameProgress` (`:85-86`), the hint and `resumed` (`:167-175`), `loadTransaction` (`:177-384`) with `claimTable`, `flush`, `writeState` and `checkpoint`, `loadInTransactions` (`:395-442`), `carryAfter` (`:59-65`).
   - `packages/core/src/engine/client.ts`: `transaction` (`:136-167`).
