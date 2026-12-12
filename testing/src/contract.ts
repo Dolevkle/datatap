@@ -183,11 +183,15 @@ const checkSpelledKeys = async (
   supportsDelete: boolean,
 ) => {
   const tap = datatap({ destination: harness.destination, batchSize: scenario.batchSize });
-  const model = new Map<number, number>();
+  const model = new Map<number | string, number>();
   let version = 0;
 
-  for (const operations of scenario.runs) {
-    const records = operations.map(({ instant, offsetMinutes, deleted }) => ({
+  for (const [run, operations] of scenario.runs.entries()) {
+    const seed =
+      scenario.textKey && run === 0
+        ? [{ instant: -1, at: "not a timestamp", deleted: false, version: version++ }]
+        : [];
+    const spellings = operations.map(({ instant, offsetMinutes, deleted }) => ({
       instant,
       at: describeValidMoment({
         seconds: FIRST_INSTANT_SECONDS + instant,
@@ -201,6 +205,7 @@ const checkSpelledKeys = async (
       deleted: supportsDelete && deleted,
       version: version++,
     }));
+    const records = [...seed, ...spellings];
 
     const spelled = { write: "merge", primaryKey: "at", load: () => records } as const;
 
@@ -214,10 +219,12 @@ const checkSpelledKeys = async (
     );
 
     for (const record of records) {
+      const key = scenario.textKey ? record.at : record.instant;
+
       if (record.deleted) {
-        model.delete(record.instant);
+        model.delete(key);
       } else {
-        model.set(record.instant, record.version);
+        model.set(key, record.version);
       }
     }
   }
@@ -317,7 +324,7 @@ export const describeDestinationContract = (contract: DestinationContract) => {
 
     if (contract.supportsMerge) {
       it.effect.prop(
-        "treats two spellings of one instant in a timestamp primary key as one key",
+        "treats two spellings of one instant as one timestamp key and as two text keys",
         [SpelledKeyScenario],
         ([scenario]) =>
           withHarness(contract.create, async (harness) => {

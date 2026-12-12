@@ -71,6 +71,7 @@ const SpelledOperation = Schema.Struct({
 
 export const SpelledKeyScenario = Schema.Struct({
   batchSize: intBetween(1, 4),
+  textKey: Schema.Boolean,
   runs: Schema.Array(Schema.Array(SpelledOperation).check(Schema.isMaxLength(6))).check(
     Schema.isMinLength(1),
     Schema.isMaxLength(2),
