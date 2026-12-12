@@ -72,7 +72,7 @@ const rewriteJsonLines = (body: Uint8Array, losers: ReadonlySet<number>) => {
 export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
   const columns = table.columns.filter((column) => column.primaryKey);
   const names = new Set(columns.map((column) => column.name));
-  const latest = new Map<string, Occurrence | null>();
+  const latest = new Map<string, Occurrence | undefined>();
   const seen = columns.map((column) => ({ column, values: new Set<StoredValue>() }));
   const lost = new Map<string, Set<number>>();
 
@@ -159,7 +159,7 @@ export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
 
   const record = (
     rows: ReadonlyArray<Row>,
-    occurrenceOf: (offset: number) => Occurrence | null,
+    occurrenceOf: (offset: number) => Occurrence | undefined,
   ) => {
     rows.forEach((row, offset) => {
       const parts = seen.map(({ column, values }) => {
@@ -171,7 +171,7 @@ export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
       const key = parts.map(keyPart).join(",");
       const previous = latest.get(key);
 
-      if (Predicate.isNotNullish(previous)) {
+      if (previous !== undefined) {
         lostIn(previous.file).add(previous.row);
       }
 
@@ -182,7 +182,7 @@ export const keyIndex = (table: TableSchema, bloomFilter: boolean) => {
   return {
     add: (file: string, firstRow: number, rows: ReadonlyArray<Row>) =>
       record(rows, (offset) => ({ file, row: firstRow + offset })),
-    remove: (keys: ReadonlyArray<Row>) => record(keys, () => null),
+    remove: (keys: ReadonlyArray<Row>) => record(keys, () => undefined),
     lostRows: (file: string): ReadonlySet<number> => lost.get(file) ?? new Set(),
     losers: async (storage: Storage, file: StoredFile) =>
       file.key.endsWith(".parquet")
