@@ -130,6 +130,7 @@ describe("deleting rows", () => {
           values.map((_, index) => dialect.placeholder(index + 1)),
         );
         expect(tuples).toHaveLength(values.length / width);
+        expect(list.includes("(")).toBe(width > 1);
 
         for (const tuple of tuples) {
           expect(placeholdersIn(tuple)).toHaveLength(width);
