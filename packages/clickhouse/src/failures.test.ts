@@ -5,7 +5,12 @@ import { Effect } from "effect";
 
 import { clickhouse } from "./clickhouse.ts";
 import { closeDatabase, openDatabase, quietClient, serverUrl } from "./clickhouse.test-utils.ts";
-import { classifyClickhouseError, CommitNotApplied, StateConflict } from "./failures.ts";
+import {
+  classifyClickhouseError,
+  CommitNotApplied,
+  DeleteNeedsVersionedTable,
+  StateConflict,
+} from "./failures.ts";
 
 const rows = resource("rows", { load: () => [{ id: 1 }] });
 
@@ -103,5 +108,14 @@ describe("the failures clickhouse raises itself", () => {
   ])("tells the engine that $_tag is transient and says what to do next", (error) => {
     expect(error.kind).toBe("transient");
     expect(error.hint).toMatch(/run/i);
+  });
+});
+
+describe("a delete into a table that cannot hold one", () => {
+  it("is a data failure that says to rebuild the table", () => {
+    const error = new DeleteNeedsVersionedTable({ table: "orders", message: "no column" });
+
+    expect(error.kind).toBe("data");
+    expect(error.hint).toMatch(/_datatap_version/);
   });
 });
