@@ -99,7 +99,7 @@ Line numbers are for `packages/mysql/src/transaction.ts` unless another file is 
 
 1. See whether your change touches covered code, committed or not:
    ```sh
-   git diff SYNC -- packages/mysql/src/transaction.ts packages/mysql/src/statements.ts packages/mysql/src/lock-statements.ts packages/mysql/src/connection.ts
+   git diff 5b8145c40730c97d3288291181a561453d1a3146 -- packages/mysql/src/transaction.ts packages/mysql/src/statements.ts packages/mysql/src/lock-statements.ts packages/mysql/src/connection.ts
    ```
 2. If you changed the order of statements in `finish` or `abandon`, which statements run inside the transaction, where a wait is interruptible, what `destroy`, `destroyed` or `giveBack` do, or how the stage is shaped, change the actions in `MysqlCommit.tla` to match, and add each new action to `Next` and to `STEP` in `commit.view.mjs`. One action is one statement or one stretch of code that an interrupt or another session cannot split. A DDL step calls `ImplicitCommit`. A broken variant is a branch on `Is("<name>")` in the spec plus an entry in `model.json`.
 3. Run both commands above. Both must exit `0`.
@@ -110,7 +110,7 @@ Line numbers are for `packages/mysql/src/transaction.ts` unless another file is 
 
 ## Coverage record
 
-- **Sync commit:** `40ec5490fbd75d8e49803379b7bbe4f6676c0ff1`
+- **Sync commit:** `5b8145c40730c97d3288291181a561453d1a3146`
 - **Covered files and functions:**
   - `packages/mysql/src/transaction.ts`: `mysqlConnection` (`lock`, `unlock`, the setup lock `:113-122`, `storedState`, `ensureColumns`, `requireMergeKey`), `transaction` (`acquire`, `shapeStage`, `write`, `finish`, `abandon`, `claim`, `applySchemaChanges`, `truncate`, `delete`, `writeState`, `commit`, `rollback`).
   - `packages/mysql/src/statements.ts`: `stageOf`, `stagedRow`, `dropStage`, `deleteStaged`, `moveRows`; `packages/mysql/src/lock-statements.ts`: `acquireLock`, `releaseLock`.
