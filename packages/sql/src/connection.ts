@@ -6,6 +6,7 @@ import { SqlDriver } from "./driver.ts";
 import type { OpenTransaction } from "./driver.ts";
 import type { SqlStatement } from "./statement.ts";
 import { readState, writeState } from "./state.ts";
+import { deleteRows } from "./delete.ts";
 import { schemaChange, truncate } from "./tables.ts";
 
 type Phase =
@@ -69,6 +70,7 @@ export const sqlConnection = Effect.gen(function* () {
       truncate: (table) => driver.execute(truncate(dialect, table)),
       insert: (table, rows) => driver.write(table, rows, "insert"),
       upsert: (table, rows) => driver.write(table, rows, "upsert"),
+      delete: (table, keys) => executeAll(deleteRows(dialect, table, keys)),
       writeState: (table, state) =>
         Effect.flatMap(DateTime.now, (now) =>
           driver.execute(writeState(dialect, table, state, DateTime.formatIso(now))),
