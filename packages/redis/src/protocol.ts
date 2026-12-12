@@ -9,7 +9,7 @@ import { CommitOutcomeUnknown, StagedRowsExpired, StateConflict } from "./failur
 import { DeleteKeyNeedsNonKeyColumn, MissingKey } from "./key-failures.ts";
 import type { Keyspace } from "./names.ts";
 import { COMMIT, STAGE, TOMBSTONE } from "./scripts.ts";
-import { encodeRow } from "./values.ts";
+import { encodeRow, inUtc } from "./values.ts";
 
 export type Entries = Readonly<Record<string, Entry>>;
 
@@ -67,7 +67,7 @@ const keyParts = (entries: Entries, table: TableSchema, row: Row) => {
     });
   }
 
-  return [table.name, ...primaryKey.map((column) => row[column.name])];
+  return [table.name, ...primaryKey.map(({ name, type }) => inUtc(type, row[name]))];
 };
 
 const keyColumnsOnly = (table: TableSchema, key: Row): Row => {
