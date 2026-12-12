@@ -76,12 +76,15 @@ const withNumbers = ({ _datatap_load_id: _loadId, ...row }: StoredRow) =>
     ]),
   );
 
-export const readTable = async (storage: Storage, table: string, format: FileFormat) => {
+export const readFiles = async (storage: Storage, table: string, format: FileFormat) => {
   const files = (await manifestOf(storage, table))?.files ?? [];
   const rows = await Promise.all(files.map((key) => readRows(storage, key, format)));
 
-  return rows.flat().map(withNumbers);
+  return rows.map((file) => file.map(withNumbers));
 };
+
+export const readTable = async (storage: Storage, table: string, format: FileFormat) =>
+  (await readFiles(storage, table, format)).flat();
 
 export const readFirstFile = async (storage: Storage, table: string) => {
   const key = (await manifestOf(storage, table))?.files[0];

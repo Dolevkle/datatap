@@ -4,21 +4,22 @@
     "NoInvisibleManifest",
     "NoDanglingManifest",
     "NoLostCommittedWrite",
+    "DeletionAppliedWithState",
     "NoStrayAfterCleanAbortOrConflict"
   ],
   "configs": [
     {
-      "name": "two writers, every pair of six workloads, a new table or one with a committed file",
+      "name": "two writers, every pair of eight workloads, a new table or one with a committed file",
       "constants": {
         "Writers": "{1, 2}",
-        "Choices": "{1, 2, 3, 4, 5, 6}",
+        "Choices": "{1, 2, 3, 4, 5, 6, 7, 8}",
         "Existing": "{FALSE, TRUE}"
       }
     }
   ],
   "variants": {
     "baseline": {
-      "description": "Faithful model of packages/filesystem/src/filesystem.ts: claim, truncate, insert, completeFiles, concurrent merge rewrites, the conditional state write, the re-read after an ambiguous write, obsolete and orphan cleanup, rollback and SIGKILL.",
+      "description": "Faithful model of packages/filesystem/src/filesystem.ts: claim, truncate, insert, delete, completeFiles, concurrent merge rewrites that drop deleted rows, the conditional state write, the re-read after an ambiguous write, obsolete and orphan cleanup, rollback and SIGKILL.",
       "expected": null
     },
     "delete-on-ambiguous-write": {
@@ -68,6 +69,18 @@
     "interruptible-commit": {
       "description": "fromEffect runs commit interruptibly, so manifestOf abandons a rewrite whose upload is in flight when another file's merge fails, and its complete lands after commit removed completedKeys().",
       "expected": "NoStrayAfterCleanAbortOrConflict"
+    },
+    "keeps-tombstoned-rows": {
+      "description": "The merge keeps an older file that holds a deleted key instead of rewriting it, as when remove does not add the deleted keys to the key map.",
+      "expected": "DeletionAppliedWithState"
+    },
+    "rewrite-keeps-tombstoned-rows": {
+      "description": "The rewrite of an older file copies the rows of a deleted key into the new file.",
+      "expected": "DeletionAppliedWithState"
+    },
+    "delete-only-skips-rewrite": {
+      "description": "A commit that only deletes builds no key index, so manifestOf takes the branch for a transaction without upserts and lists every older file as it is.",
+      "expected": "DeletionAppliedWithState"
     }
   }
 }

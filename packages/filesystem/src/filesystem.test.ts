@@ -957,6 +957,122 @@ const bloomColumns = async () => {
   );
 };
 
+const ledgerTable: TableSchema = {
+  name: "ledger",
+  writeDisposition: "merge",
+  columns: [
+    { name: "_datatap_load_id", type: "text", primaryKey: false },
+    { name: "id", type: "bigint", primaryKey: true },
+    { name: "deleted", type: "bool", primaryKey: false },
+  ],
+};
+
+const ledgerResource = (ids: ReadonlyArray<number>, deleted: boolean) =>
+  resource("ledger", {
+    write: "merge",
+    primaryKey: "id",
+    deleted: (record: { readonly deleted: boolean }) => record.deleted,
+    load: () => ids.map((id) => ({ id, deleted })),
+  });
+
+const ledgerFiles = async () => ((await manifestOf(storage(), "ledger"))?.files ?? []).toSorted();
+
+describe.each(FORMATS)("filesystem destination deleting rows from %s files", (format) => {
+  const destination = () => filesystem({ storage: storage(), format });
+
+  const ledgerIds = async () =>
+    (await readTable(storage(), "ledger", format))
+      .map((row) => Number(row["id"]))
+      .toSorted((left, right) => left - right);
+
+  const seed = () => datatap({ destination: destination() }).run(ledgerResource([1, 2], false));
+
+  it("removes its rewritten copy and fails as transient when another run commits during a delete-only rewrite", async () => {
+    await seed();
+    const signal = new AbortController().signal;
+    const connection = await destination().connect();
+    const slow = await connection.begin();
+    const fast = await connection.begin();
+    await slow.claim("ledger", signal);
+    await fast.claim("ledger", signal);
+    await fast.upsert(ledgerTable, [{ _datatap_load_id: "fast", id: 3, deleted: false }]);
+    await fast.writeState("ledger", "{}");
+    await fast.commit(signal);
+    expect(slow.delete).toBeTypeOf("function");
+    await slow.delete?.(ledgerTable, [{ id: 1 }]);
+    await slow.writeState("ledger", "{}");
+
+    await expect(slow.commit(signal)).rejects.toMatchObject({
+      _tag: "StateConflict",
+      kind: "transient",
+    });
+    await connection.close();
+
+    expect({ ids: await ledgerIds(), onDisk: filesOnDisk("ledger") }).toStrictEqual({
+      ids: [1, 2, 3],
+      onDisk: await ledgerFiles(),
+    });
+  });
+
+  it("commits a delete-only run when the state write fails after the state was written", async () => {
+    await seed();
+
+    await datatap({
+      destination: filesystem({ storage: failingAfterStateWrite(storage()), format }),
+    }).run(ledgerResource([1], true));
+
+    expect({ ids: await ledgerIds(), onDisk: filesOnDisk("ledger") }).toStrictEqual({
+      ids: [2],
+      onDisk: await ledgerFiles(),
+    });
+  });
+
+  it("keeps the older files when the state write of a delete-only run fails before the state was written", async () => {
+    await seed();
+    const before = await ledgerFiles();
+
+    await expect(
+      datatap({
+        destination: filesystem({ storage: failingStateWrite(storage(), false), format }),
+      }).run(ledgerResource([1, 2], true)),
+    ).rejects.toMatchObject({ _tag: "RunError" });
+
+    expect({
+      ids: await ledgerIds(),
+      onDisk: filesOnDisk("ledger"),
+      files: await ledgerFiles(),
+    }).toStrictEqual({
+      ids: [1, 2],
+      onDisk: before,
+      files: before,
+    });
+  });
+
+  it.each([
+    { gone: [1], left: [2], files: 1 },
+    { gone: [1, 2], left: [], files: 0 },
+  ])(
+    "cleans up the older file of a delete-only run that removes $gone when its delete fails",
+    async ({ gone, left, files }) => {
+      await seed();
+      filesUnder("ledger").forEach((key) => {
+        const modified = new Date(Date.now() - 2 * 60 * MINUTE_MS);
+        utimesSync(join(directory, key), modified, modified);
+      });
+
+      await datatap({
+        destination: filesystem({ storage: failingFirstDelete(storage()), format }),
+      }).run(ledgerResource(gone, true));
+
+      expect({ ids: await ledgerIds(), onDisk: filesOnDisk("ledger") }).toStrictEqual({
+        ids: left,
+        onDisk: await ledgerFiles(),
+      });
+      expect(await ledgerFiles()).toHaveLength(files);
+    },
+  );
+});
+
 describe("filesystem destination cleaning up orphaned files", () => {
   const notesResource = resource("notes", { load: () => [{ id: 1 }] });
 
