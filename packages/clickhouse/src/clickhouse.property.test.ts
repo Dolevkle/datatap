@@ -5,7 +5,7 @@ import { Schema } from "effect";
 import { closeDatabase, openDatabase, select } from "./clickhouse.test-utils.ts";
 import type { TestDatabase } from "./clickhouse.test-utils.ts";
 import { MarkerJson } from "./marker.ts";
-import { DELETED_COLUMN, VERSION_COLUMN } from "./stamp.ts";
+import { DELETED_COLUMN, VERSION_COLUMN } from "@datatap/core/internal";
 
 const MARKER_TABLE = /^_datatap_state__(.+)__v[1-9]\d*$/;
 

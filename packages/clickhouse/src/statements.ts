@@ -1,7 +1,7 @@
 import type { ColumnSchema, ColumnType, TableSchema } from "@datatap/core";
 
 import { quoteIdentifier } from "./quoting.ts";
-import { DELETED_COLUMN, VERSION_COLUMN } from "./stamp.ts";
+import { DELETED_COLUMN, VERSION_COLUMN } from "@datatap/core/internal";
 
 const TYPES: Readonly<Record<ColumnType, string>> = {
   text: "String",

@@ -1,7 +1,7 @@
 import type { ColumnSchema, TableSchema } from "@datatap/core";
 
 import { quoteIdentifier, quoteString } from "./quoting.ts";
-import { DELETED_COLUMN, VERSION_COLUMN } from "./stamp.ts";
+import { DELETED_COLUMN, VERSION_COLUMN } from "@datatap/core/internal";
 
 interface Stamp {
   readonly version: number;

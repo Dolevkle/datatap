@@ -105,7 +105,7 @@ A run reports `rowCount` for the live records it admitted and `deletedCount` for
 - New fields become `add-columns` changes. Columns are never dropped or narrowed.
 - An integer value fits a `double` column. Any other type mismatch goes into a _variant column_, `<column>__v_<type>`, so no data is lost and no existing column changes type.
 - Primary key columns cannot get variants. A mismatched or missing primary key value fails the run with a `DataError`.
-- Two fields of one record that normalize to the same column (`fooBar` and `foo_bar`, or a field named `_datatap_load_id`) fail the run with a `DataError` naming both fields and the column, instead of one silently overwriting the other.
+- Two fields of one record that normalize to the same column (`fooBar` and `foo_bar`) fail the run with a `DataError` naming both fields and the column, instead of one silently overwriting the other. A field that normalizes to a column datatap writes itself fails the same way: `_datatap_load_id` on every destination, and `_datatap_deleted`, `_datatap_version` and `_datatap_stage_row`, which the MySQL stage and the ClickHouse `merge` tables add next to the user's columns.
 - A `merge` table keeps the primary key it was created with. If `primaryKey` changes to a different set of columns, the run fails with a `DataError`; drop the table to change the key.
 
 ### State lives in your database

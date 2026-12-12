@@ -4,7 +4,12 @@ import type { Destination, Row, SchemaChange } from "./destination.ts";
 import type { FailureClassification } from "./failure.ts";
 import type { TableSchema } from "./schema/types.ts";
 
-export { LOAD_ID_COLUMN } from "./schema/naming.ts";
+export {
+  DELETED_COLUMN,
+  LOAD_ID_COLUMN,
+  STAGE_ROW_COLUMN,
+  VERSION_COLUMN,
+} from "./schema/reserved.ts";
 export { toUtcTimestamp } from "./schema/timestamp.ts";
 
 export class DriverError extends Schema.TaggedError<

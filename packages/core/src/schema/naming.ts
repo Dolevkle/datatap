@@ -7,8 +7,6 @@ const LEADING_DIGIT = /^\d/;
 
 const NESTING_SEPARATOR = "__";
 
-export const LOAD_ID_COLUMN = "_datatap_load_id";
-
 export const normalizeIdentifier = (identifier: string) => {
   const snake = identifier
     .normalize("NFC")

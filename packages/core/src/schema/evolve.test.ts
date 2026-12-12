@@ -188,13 +188,26 @@ describe("evolveTable", () => {
     }),
   );
 
-  it.effect("refuses a field that maps to the load id column", () =>
+  it.effect("refuses a field that maps to a column datatap reserves", () =>
     Effect.gen(function* () {
-      const error = yield* Effect.flip(
-        evolveTable(undefined, issues, records({ id: 1, _datatap_load_id: "x" }), "l"),
+      const reserved = [
+        "_datatap_load_id",
+        "_datatap_deleted",
+        "_datatap_version",
+        "_datatap_stage_row",
+      ];
+      const messages = yield* Effect.forEach(reserved, (column) =>
+        Effect.flip(evolveTable(undefined, issues, records({ id: 1, [column]: "x" }), "l")).pipe(
+          Effect.map(({ message }) => message),
+        ),
       );
 
-      expect(error.message).toContain("reserves for the load id");
+      expect(messages).toStrictEqual(
+        reserved.map(
+          (column) =>
+            `Field "${column}" maps to column "${column}", which datatap reserves for its own use. Rename it in the resource's load function.`,
+        ),
+      );
     }),
   );
 

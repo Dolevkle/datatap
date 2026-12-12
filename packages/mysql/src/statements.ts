@@ -1,12 +1,11 @@
 import type { Row, TableSchema } from "@datatap/core";
+import { DELETED_COLUMN as DELETED, STAGE_ROW_COLUMN as STAGE_ROW } from "@datatap/core/internal";
 import { createTable, plain } from "@datatap/sql";
 import type { SqlDialect, SqlStatement } from "@datatap/sql";
 
 import { duplicateUpdate } from "./dialect.ts";
 
 const STAGE = "_datatap_stage";
-
-const DELETED = "_datatap_deleted";
 
 const merges = (table: TableSchema) => table.writeDisposition === "merge";
 
@@ -20,8 +19,6 @@ export const stageOf = (table: TableSchema): TableSchema => ({
 
 export const stagedRow = (table: TableSchema, row: Row, deleted: boolean): Row =>
   merges(table) ? { ...row, [DELETED]: deleted } : row;
-
-const STAGE_ROW = "_datatap_stage_row";
 
 export const createStage = (dialect: SqlDialect, table: TableSchema): SqlStatement =>
   createTable(dialect, stageOf(table), {

@@ -1,5 +1,5 @@
 import type { Row, SchemaChange, TableSchema } from "@datatap/core";
-import { DriverError } from "@datatap/core/internal";
+import { DriverError, VERSION_COLUMN } from "@datatap/core/internal";
 import type { EffectConnection, EffectTransaction } from "@datatap/core/internal";
 import { Effect, Predicate, Random, Schedule, Schema } from "effect";
 
@@ -17,7 +17,6 @@ import {
   createLikeIfAbsent,
   createTable,
 } from "./statements.ts";
-import { VERSION_COLUMN } from "./stamp.ts";
 import { insertRows, insertTombstones, keyColumns } from "./insert.ts";
 import { encodeRows } from "./values.ts";
 

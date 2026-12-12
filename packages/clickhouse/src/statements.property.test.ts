@@ -13,7 +13,7 @@ import { ClickhouseClient } from "./client.ts";
 import { freshName, select, useDatabase } from "./clickhouse.test-utils.ts";
 import { dropTable } from "./stage.ts";
 import { insertRows } from "./insert.ts";
-import { DELETED_COLUMN, VERSION_COLUMN } from "./stamp.ts";
+import { DELETED_COLUMN, VERSION_COLUMN } from "@datatap/core/internal";
 import { addColumn, createTable } from "./statements.ts";
 import { encodeRows } from "./values.ts";
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
 import { freshName, select, useDatabase } from "./clickhouse.test-utils.ts";
-import { DELETED_COLUMN, VERSION_COLUMN } from "./stamp.ts";
+import { DELETED_COLUMN, VERSION_COLUMN } from "@datatap/core/internal";
 import { signal, tableOf } from "./transactions.test-utils.ts";
 
 const VALUES: Readonly<
