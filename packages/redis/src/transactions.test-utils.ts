@@ -24,6 +24,8 @@ const Items = Schema.Array(
 
 export const Batches = Schema.Array(Items).check(Schema.isMaxLength(3));
 
+export const Gone = Schema.Array(Schema.Literals([0, 1, 2, 3, 4])).check(Schema.isMaxLength(4));
+
 export const signal: AbortSignal = new AbortController().signal;
 
 export const tableOf = (name: string, write: Write): TableSchema => ({
@@ -40,13 +42,31 @@ export const cached = (
   write: Write,
   current: Readonly<Record<string, Item>>,
   batches: ReadonlyArray<ReadonlyArray<Item>>,
+  gone: ReadonlyArray<number> = [],
 ): Readonly<Record<string, Item>> =>
   Object.fromEntries(
     [
       ...(write === "replace" ? [] : Object.entries(current)),
       ...batches.flat().map(({ id, v }) => [`${table}:${id}`, { id, v }] as const),
-    ].toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+    ]
+      .filter(([key]) => !gone.some((id) => key === `${table}:${id}`))
+      .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
   );
+
+export const deleteIds = async (
+  transaction: DestinationTransaction,
+  table: TableSchema,
+  ids: ReadonlyArray<number>,
+) => {
+  if (transaction.delete === undefined) {
+    throw new Error("The redis destination has no delete.");
+  }
+
+  await transaction.delete(
+    table,
+    ids.map((id) => ({ id })),
+  );
+};
 
 export const stageWrites = async (
   connection: DestinationConnection,
@@ -54,6 +74,7 @@ export const stageWrites = async (
   existing: boolean,
   batches: ReadonlyArray<ReadonlyArray<Item>>,
   state: string,
+  gone: ReadonlyArray<number> = [],
 ): Promise<DestinationTransaction> => {
   const transaction = await connection.begin();
 
@@ -67,6 +88,10 @@ export const stageWrites = async (
     await (table.writeDisposition === "merge"
       ? transaction.upsert(table, batch)
       : transaction.insert(table, batch));
+  }
+
+  if (gone.length > 0) {
+    await deleteIds(transaction, table, gone);
   }
 
   await transaction.writeState(table.name, state);

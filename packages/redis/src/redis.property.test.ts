@@ -66,6 +66,7 @@ const byId = (table: string) => entry({ key: (row) => [table, row["id"]] });
 describeDestinationContract({
   name: "redis",
   supportsMerge: true,
+  supportsDelete: true,
   rowIdentity: "key",
   runs: { differential: 12, text: 12, int64: 8, timestamp: 12 },
   create: async () => {
@@ -75,7 +76,12 @@ describeDestinationContract({
       destination: redis({
         client,
         keyPrefix,
-        entries: { notes: byId("notes"), marker: byId("marker"), events: byId("events") },
+        entries: {
+          notes: byId("notes"),
+          marker: byId("marker"),
+          events: byId("events"),
+          items: byId("items"),
+        },
       }),
       readRows: (table) => readRows(client, keyPrefix, table),
       readStateTables: async () =>

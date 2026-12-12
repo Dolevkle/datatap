@@ -3,13 +3,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { entry } from "./entry.ts";
-import {
-  CommitOutcomeUnknown,
-  InvalidKey,
-  MissingKey,
-  StagedRowsExpired,
-  StateConflict,
-} from "./failures.ts";
+import { CommitOutcomeUnknown, StagedRowsExpired, StateConflict } from "./failures.ts";
+import { DeleteKeyNeedsNonKeyColumn, InvalidKey, MissingKey } from "./key-failures.ts";
 import { redis } from "./redis.ts";
 import {
   freshPrefix,
@@ -139,6 +134,57 @@ describe("redis() as the cache of a database", () => {
             cause,
           }),
           message: `redis failed to insert rows: ${cause.message}`,
+          stored: { rows: {}, expiring: [], tables: {}, staged: [] },
+        });
+      }),
+  );
+
+  it.effect(
+    "fails the run as data, with the key rule as the hint, when a key function reads a column a delete does not have",
+    () =>
+      Effect.promise(async () => {
+        const keyPrefix = freshPrefix("deletekey");
+        const cache = redis({
+          client,
+          keyPrefix,
+          entries: { orders: entry({ key: (row) => ["order", row["id"], row["note"]] }) },
+        });
+        const failure = await datatap({ destination: cache })
+          .run(
+            resource("orders", {
+              write: "merge",
+              primaryKey: "id",
+              deleted: (record: { readonly gone: boolean }) => record.gone,
+              load: () => [
+                { id: 1, gone: false, note: "a" },
+                { id: 2, gone: true, note: "b" },
+              ],
+            }),
+          )
+          .then(
+            () => undefined,
+            (error: unknown) => (error instanceof Error ? error.cause : error),
+          );
+        const cause = new DeleteKeyNeedsNonKeyColumn({
+          table: "orders",
+          message:
+            "The key function of orders reads note, which is not a primary-key column, so a delete cannot tell which key the row was written under.",
+        });
+
+        expect({
+          failure,
+          message: messageOf(failure),
+          stored: await snapshot(client, keyPrefix),
+        }).toStrictEqual({
+          failure: new DestinationError({
+            destination: "redis",
+            operation: "delete rows",
+            message: `redis failed to delete rows: ${cause.message}`,
+            kind: "data",
+            hint: "A delete knows only the primary-key columns of the row. Make the key function of this table's entry read only the primary-key columns, or stop marking records as deleted.",
+            cause,
+          }),
+          message: `redis failed to delete rows: ${cause.message}`,
           stored: { rows: {}, expiring: [], tables: {}, staged: [] },
         });
       }),

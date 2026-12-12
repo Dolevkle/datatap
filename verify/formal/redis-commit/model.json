@@ -1,19 +1,25 @@
 {
   "module": "RedisCommit",
-  "invariants": ["RowsAndStateTogether", "CompletePromote", "NoLostUpdate", "HonestOutcome"],
+  "invariants": [
+    "RowsAndStateTogether",
+    "CompletePromote",
+    "DeletionsWithState",
+    "NoLostUpdate",
+    "HonestOutcome"
+  ],
   "configs": [
     {
-      "name": "two writers, every pair of four workloads, a new table or one with a committed row",
+      "name": "two writers, every pair of eight workloads, a new table or one with a committed row",
       "constants": {
         "Writers": "{1, 2}",
-        "Choices": "{1, 2, 3, 4}",
+        "Choices": "{1, 2, 3, 4, 5, 6, 7, 8}",
         "Existing": "{FALSE, TRUE}"
       }
     }
   ],
   "variants": {
     "baseline": {
-      "description": "Faithful model of packages/redis/src/protocol.ts: claim in one read, staged batches, the stage TTL, the commit script (transaction check, version check, count check, promote, state), the lost reply and its one resend, rollback and SIGKILL.",
+      "description": "Faithful model of packages/redis/src/protocol.ts: claim in one read, staged batches with rows and tombstones, the stage TTL, the commit script (transaction check, version check, count check, promote, state), the lost reply and its one resend, rollback and SIGKILL.",
       "expected": null
     },
     "promote-outside-script": {
@@ -27,6 +33,14 @@
     "replace-keeps-old": {
       "description": "The commit script of a replace run does not remove the index members that the run did not stage.",
       "expected": "CompletePromote"
+    },
+    "delete-outside-script": {
+      "description": "delete removes the key and its index entry at once, and the commit script never sees a tombstone, so a deletion lands whether or not the run commits.",
+      "expected": "DeletionsWithState"
+    },
+    "script-skips-tombstones": {
+      "description": "The commit script promotes the rows of the stage and ignores its tombstones, so a committed deletion leaves the row and its index entry in place.",
+      "expected": "DeletionsWithState"
     },
     "no-version-check": {
       "description": "The commit script does not compare the stored version with the version the run claimed.",
