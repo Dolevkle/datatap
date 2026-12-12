@@ -9,12 +9,15 @@ import {
   DeleteScenario,
   Int64,
   MergeScenario,
+  SpelledKeyScenario,
   toInt64,
 } from "./arbitraries.test-utils.ts";
 import { runDifferential } from "./differential.ts";
 import type { RowIdentity } from "./differential.ts";
 import { readDecodedState } from "./state.ts";
 import { describeEdgeMoment, describeValidMoment, EdgeMoment, ValidMoment } from "./timestamps.ts";
+
+const FIRST_INSTANT_SECONDS = 1_767_276_002;
 
 export interface TimestampColumnReading {
   readonly isTimestamp: boolean;
@@ -174,6 +177,60 @@ const checkDeletes = async (harness: DestinationHarness, scenario: typeof Delete
   };
 };
 
+const checkSpelledKeys = async (
+  harness: DestinationHarness,
+  scenario: typeof SpelledKeyScenario.Type,
+  supportsDelete: boolean,
+) => {
+  const tap = datatap({ destination: harness.destination, batchSize: scenario.batchSize });
+  const model = new Map<number, number>();
+  let version = 0;
+
+  for (const operations of scenario.runs) {
+    const records = operations.map(({ instant, offsetMinutes, deleted }) => ({
+      instant,
+      at: describeValidMoment({
+        seconds: FIRST_INSTANT_SECONDS + instant,
+        micros: 1,
+        nanos: 0,
+        offsetMinutes,
+        digits: 6,
+        separator: "T",
+        zulu: "Z",
+      }).text,
+      deleted: supportsDelete && deleted,
+      version: version++,
+    }));
+
+    const spelled = { write: "merge", primaryKey: "at", load: () => records } as const;
+
+    await tap.run(
+      supportsDelete
+        ? resource("spelled", {
+            ...spelled,
+            deleted: (record: { readonly deleted: boolean }) => record.deleted,
+          })
+        : resource("spelled", spelled),
+    );
+
+    for (const record of records) {
+      if (record.deleted) {
+        model.delete(record.instant);
+      } else {
+        model.set(record.instant, record.version);
+      }
+    }
+  }
+
+  const state = await readDecodedState(harness.destination, "spelled");
+  const stored = state?.schema === undefined ? [] : await harness.readRows("spelled");
+
+  return {
+    actual: stored.map((row) => Number(row["version"])).toSorted((left, right) => left - right),
+    expected: [...model.values()].toSorted((left, right) => left - right),
+  };
+};
+
 const checkAppendInt64 = async (harness: DestinationHarness, ids: ReadonlyArray<bigint>) => {
   const tap = datatap({ destination: harness.destination });
   const accounts = resource("accounts", {
@@ -251,6 +308,24 @@ export const describeDestinationContract = (contract: DestinationContract) => {
         ([scenario]) =>
           withHarness(contract.create, async (harness) => {
             const result = await checkDeletes(harness, scenario);
+
+            expect(result.actual).toStrictEqual(result.expected);
+          }),
+        { arbitrary: { runs: differentialRuns, size: 30 } },
+      );
+    }
+
+    if (contract.supportsMerge) {
+      it.effect.prop(
+        "treats two spellings of one instant in a timestamp primary key as one key",
+        [SpelledKeyScenario],
+        ([scenario]) =>
+          withHarness(contract.create, async (harness) => {
+            const result = await checkSpelledKeys(
+              harness,
+              scenario,
+              contract.supportsDelete === true,
+            );
 
             expect(result.actual).toStrictEqual(result.expected);
           }),

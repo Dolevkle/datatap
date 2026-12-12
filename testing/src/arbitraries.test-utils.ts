@@ -63,6 +63,20 @@ export const DeleteScenario = Schema.Struct({
   ),
 });
 
+const SpelledOperation = Schema.Struct({
+  instant: intBetween(0, 1),
+  offsetMinutes: Schema.Literals([0, 60, -300, 330]),
+  deleted: Schema.Boolean,
+});
+
+export const SpelledKeyScenario = Schema.Struct({
+  batchSize: intBetween(1, 4),
+  runs: Schema.Array(Schema.Array(SpelledOperation).check(Schema.isMaxLength(6))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(2),
+  ),
+});
+
 export const MergeScenario = Schema.Struct({
   write: Schema.Literals(["append", "replace", "merge"]),
   ...scenarioFields,
