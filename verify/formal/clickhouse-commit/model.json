@@ -203,15 +203,18 @@
     },
     "tombstone-not-staged": {
       "description": "A delete run records its commit but writes no tombstone into its stage, so the deleted key stays visible.",
-      "expected": "QuiescentKeyEqualsChain"
+      "expected": "QuiescentKeyEqualsChain",
+      "config": "w1 upsert,delete; w2 delete; w3 upsert; a commit may be ambiguous and a writer may crash"
     },
     "tombstone-written-to-target": {
       "description": "A delete run writes its tombstone straight into the target before its commit is recorded (data first, then state), so a delete that loses or never records its commit is already visible.",
-      "expected": "NoUncommittedRowInTarget"
+      "expected": "NoUncommittedRowInTarget",
+      "config": "w1 upsert,delete; w2 delete; w3 upsert; a commit may be ambiguous and a writer may crash"
     },
     "version-from-marker": {
       "description": "A claim that finds no marker numbers the next commit 1, as if the table were empty, instead of reading the highest version in the target, so after the marker tables are dropped the next upsert or delete ranks below the rows already there.",
-      "expected": "QuiescentKeyEqualsChain"
+      "expected": "QuiescentKeyEqualsChain",
+      "config": "w1 upsert,delete; w2 upsert; w3 delete; the marker tables may be dropped between runs"
     },
     "rebuild-empties-then-replaces": {
       "description": "A replace that rebuilds the target takes two statements: CREATE OR REPLACE TABLE target AS stage, which leaves it empty, then REPLACE PARTITION. An applier that empties the target after another applied the same commit, and finds the stage dropped before its REPLACE, leaves the recorded commit without rows.",

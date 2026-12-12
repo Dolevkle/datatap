@@ -193,19 +193,23 @@
     },
     "cursor-is-last-value": {
       "description": "The cursor tracker stores the last record's value as the cursor instead of the highest value.",
-      "expected": "NoRowLoadedTwice"
+      "expected": "NoRowLoadedTwice",
+      "config": "records share the cursor value"
     },
     "resume-forgets-high": {
       "description": "A resumed run starts its high-water mark at the stored cursor instead of progress.high.",
-      "expected": "NoRowLoadedTwice"
+      "expected": "NoRowLoadedTwice",
+      "config": "records share the cursor value"
     },
     "drop-deletes": {
       "description": "flush never calls delete, so a deletion record advances the cursor and the table keeps its row.",
-      "expected": "DeletionApplied"
+      "expected": "DeletionApplied",
+      "config": "a record is deleted by a later one"
     },
     "deletes-after-upserts": {
       "description": "flush does not keep the last operation per key: it upserts every live row, then deletes every deleted key, so a key created again after its deletion in one transaction is lost.",
-      "expected": "NoRowMissing"
+      "expected": "NoRowMissing",
+      "config": "a deleted key is created again"
     }
   }
 }

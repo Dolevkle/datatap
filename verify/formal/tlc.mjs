@@ -240,9 +240,16 @@ const main = async () => {
   const scenarios = model.variants;
   const check = async (variant) => {
     const results = [];
-    const workers = scenarios[variant].expected === null ? "auto" : "1";
+    const { expected, config: first } = scenarios[variant];
+    const workers = expected === null ? "auto" : "1";
+    const configs = model.configs.filter(({ deep }) => !deep || args.includes("--deep"));
 
-    for (const config of model.configs.filter(({ deep }) => !deep || args.includes("--deep"))) {
+    if (first !== undefined && !configs.some(({ name }) => name === first)) {
+      throw new Error(`Variant "${variant}" names config "${first}", which ${model.module} does not run.`);
+    }
+
+    // A broken variant runs on one worker, so trying the config that catches it first saves running the others in full.
+    for (const config of configs.toSorted((left, right) => Number(right.name === first) - Number(left.name === first))) {
       const result = await tlc(tools, dir, model, config, variant, workers);
 
       results.push(result);
