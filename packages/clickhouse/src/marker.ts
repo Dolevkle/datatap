@@ -4,7 +4,13 @@ import { quoteIdentifier, quoteString } from "./quoting.ts";
 
 export const Marker = Schema.Struct({
   state: Schema.String,
-  pending: Schema.optionalKey(Schema.Struct({ stage: Schema.String, truncate: Schema.Boolean })),
+  pending: Schema.optionalKey(
+    Schema.Struct({
+      stage: Schema.String,
+      truncate: Schema.Boolean,
+      rebuild: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
 });
 
 export type Marker = typeof Marker.Type;

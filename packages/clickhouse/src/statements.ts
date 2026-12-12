@@ -1,5 +1,6 @@
 import type { ColumnSchema, ColumnType, TableSchema } from "@datatap/core";
 
+import { VERSIONED_ENGINE } from "./engine.ts";
 import { quoteIdentifier } from "./quoting.ts";
 import { DELETED_COLUMN, VERSION_COLUMN } from "@datatap/core/internal";
 
@@ -38,7 +39,7 @@ export const createTable = (
     .join(", ");
 
   return merges
-    ? `${verb} ${quoteIdentifier(name)} (${columns}) ENGINE = ReplacingMergeTree(${quoteIdentifier(VERSION_COLUMN)}, ${quoteIdentifier(DELETED_COLUMN)}) ORDER BY (${keys})`
+    ? `${verb} ${quoteIdentifier(name)} (${columns}) ENGINE = ${VERSIONED_ENGINE} ORDER BY (${keys})`
     : `${verb} ${quoteIdentifier(name)} (${columns}) ENGINE = MergeTree ORDER BY tuple()`;
 };
 

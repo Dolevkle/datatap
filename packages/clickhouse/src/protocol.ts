@@ -1,5 +1,5 @@
 import type { Row, SchemaChange, TableSchema } from "@datatap/core";
-import { DriverError, VERSION_COLUMN } from "@datatap/core/internal";
+import { DELETED_COLUMN, DriverError, VERSION_COLUMN } from "@datatap/core/internal";
 import type { EffectConnection, EffectTransaction } from "@datatap/core/internal";
 import { Effect, Predicate, Random, Schedule, Schema } from "effect";
 
@@ -18,6 +18,7 @@ import {
   createLikeIfAbsent,
   createTable,
 } from "./statements.ts";
+import { isVersionedEngine } from "./engine.ts";
 import { insertRows, insertTombstones, keyColumns } from "./insert.ts";
 import { encodeRows } from "./values.ts";
 
@@ -31,6 +32,7 @@ interface Staged {
   readonly version: number;
   readonly stage: string;
   readonly truncate: boolean;
+  readonly rebuild: boolean;
   readonly versioned: boolean;
 }
 
@@ -48,10 +50,15 @@ const LIST_OBJECTS =
 const LIST_COLUMNS =
   "SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = {name:String} ORDER BY position";
 
+const LIST_ENGINES =
+  "SELECT engine_full FROM system.tables WHERE database = currentDatabase() AND name IN ({stage:String}, {table:String})";
+
 const FIND_TABLE =
   "SELECT 1 AS present FROM system.tables WHERE database = currentDatabase() AND name = {name:String}";
 
 const Objects = Schema.Array(Schema.Struct({ name: Schema.String, comment: Schema.String }));
+
+const Engines = Schema.Array(Schema.Struct({ engine_full: Schema.String }));
 
 const Columns = Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String }));
 
@@ -67,6 +74,8 @@ const decodeOrFail = <A, I>(schema: Schema.Codec<A, I>) => {
 const decodeObjects = decodeOrFail(Objects);
 
 const decodeColumns = decodeOrFail(Columns);
+
+const decodeEngines = decodeOrFail(Engines);
 
 const decodeMarker = decodeOrFail(MarkerJson);
 
@@ -134,18 +143,28 @@ const versionFloor = Effect.fnUntraced(function* (client: Client, table: string)
   return version;
 });
 
+const versionedEngines = Effect.fnUntraced(function* (
+  client: Client,
+  stage: string,
+  table: string,
+) {
+  const engines = yield* decodeEngines(yield* client.query(LIST_ENGINES, { stage, table }));
+
+  return engines.every(({ engine_full }) => isVersionedEngine(engine_full));
+});
+
 const apply = Effect.fnUntraced(function* (client: Client, table: string, pending: Pending) {
   yield* Effect.gen(function* () {
+    if (pending.rebuild === true) {
+      return yield* client.command(cloneTable(table, pending.stage));
+    }
+
     yield* client.command(createLikeIfAbsent(table, pending.stage));
 
     const [staged, stored] = yield* Effect.all([
       columnsOf(client, pending.stage),
       columnsOf(client, table),
     ]);
-
-    if (pending.truncate && hasVersion(staged) && !hasVersion(stored)) {
-      return yield* client.command(cloneTable(table, pending.stage));
-    }
 
     const present = new Set(stored.map(({ name }) => name));
 
@@ -230,6 +249,7 @@ const transaction = (client: Client): EffectTransaction => {
       version,
       stage,
       truncate: false,
+      rebuild: false,
       versioned: false,
     };
 
@@ -240,7 +260,7 @@ const transaction = (client: Client): EffectTransaction => {
 
     const staged: Staged = {
       ...begun,
-      versioned: hasVersion(yield* columnsOf(client, stage)),
+      versioned: yield* versionedEngines(client, stage, table),
     };
 
     phase = staged;
@@ -274,7 +294,7 @@ const transaction = (client: Client): EffectTransaction => {
       return yield* new DriverError({
         cause: new DeleteNeedsVersionedTable({
           table: table.name,
-          message: `The table ${table.name} has no ${VERSION_COLUMN} column, so it cannot hold deleted rows.`,
+          message: `The table ${table.name} is not a ReplacingMergeTree on ${VERSION_COLUMN} and ${DELETED_COLUMN}, so it cannot hold deleted rows.`,
         }),
       });
     }
@@ -311,7 +331,9 @@ const transaction = (client: Client): EffectTransaction => {
 
     const next = current.version + 1;
     const pending: Pending | undefined =
-      staged === undefined ? undefined : { stage: staged.stage, truncate: staged.truncate };
+      staged === undefined
+        ? undefined
+        : { stage: staged.stage, truncate: staged.truncate, rebuild: staged.rebuild };
     const lost = new DriverError({
       cause: new StateConflict({
         table: current.table,
@@ -388,7 +410,12 @@ const transaction = (client: Client): EffectTransaction => {
           ? createTable(staged.stage, table, "CREATE OR REPLACE TABLE")
           : truncateTable(staged.stage),
       );
-      phase = { ...staged, truncate: true, versioned: staged.versioned || rebuilds };
+      phase = {
+        ...staged,
+        truncate: true,
+        rebuild: rebuilds,
+        versioned: staged.versioned || rebuilds,
+      };
     }),
     insert: write,
     upsert: write,
