@@ -103,6 +103,51 @@ describe("duckdb destination", () => {
     }),
   );
 
+  it.effect("deletes marked rows by a composite key, keeping a re-created key", () =>
+    Effect.gen(function* () {
+      const { instance, connection } = yield* memoryDatabase;
+      const tap = datatap({ destination: duckdb({ instance }) });
+      let run = 0;
+      const pages = resource("pages", {
+        write: "merge",
+        primaryKey: ["tenant", "slug"],
+        deleted: (record: { readonly gone: boolean }) => record.gone,
+        load: () => {
+          run += 1;
+
+          return run === 1
+            ? [
+                { tenant: 9_007_199_254_740_993n, slug: "a", gone: false },
+                { tenant: 9_007_199_254_740_993n, slug: "b", gone: false },
+                { tenant: 9_007_199_254_740_994n, slug: "a", gone: false },
+              ]
+            : [
+                { tenant: 9_007_199_254_740_993n, slug: "a", gone: true },
+                { tenant: 9_007_199_254_740_994n, slug: "b", gone: true },
+                { tenant: 9_007_199_254_740_994n, slug: "a", gone: true },
+                { tenant: 9_007_199_254_740_994n, slug: "a", gone: false },
+              ];
+        },
+      });
+
+      yield* Effect.promise(() => tap.run(pages));
+      const second = yield* Effect.promise(() => tap.run(pages));
+
+      expect(second.resources[0]?.deletedCount).toBe(3);
+      expect(
+        yield* Effect.promise(() =>
+          select(
+            connection,
+            "SELECT CAST(tenant AS VARCHAR) AS tenant, slug FROM pages ORDER BY tenant, slug",
+          ),
+        ),
+      ).toStrictEqual([
+        { tenant: "9007199254740993", slug: "b" },
+        { tenant: "9007199254740994", slug: "a" },
+      ]);
+    }),
+  );
+
   it.effect("rejects a NULL primary key in merge tables", () =>
     Effect.gen(function* () {
       const { instance, connection } = yield* memoryDatabase;

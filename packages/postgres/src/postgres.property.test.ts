@@ -123,6 +123,7 @@ describe("postgres conformance", () => {
   describeDestinationContract({
     name: "postgres",
     supportsMerge: true,
+    supportsDelete: true,
     runs: { differential: 15, text: 20, int64: 20, timestamp: 40 },
     create: async () => {
       const shared = requirePool();

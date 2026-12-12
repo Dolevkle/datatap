@@ -1,11 +1,12 @@
 import type { CursorValue, Resource, Writes } from "@datatap/core";
 import { sqlSource } from "@datatap/sql";
+import type { SourceRow } from "@datatap/sql";
 
 import { classifyPostgresError } from "./failures.ts";
 import type { PostgresOptions } from "./postgres.ts";
 import { postgresReader } from "./reader.ts";
 
-export type PostgresTableOptions = Writes & {
+export type PostgresTableOptions = Writes<SourceRow> & {
   readonly table?: string | undefined;
   readonly cursor?:
     | { readonly field: string; readonly start?: CursorValue | undefined }
