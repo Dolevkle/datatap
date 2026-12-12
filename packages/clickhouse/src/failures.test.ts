@@ -1,3 +1,4 @@
+import { isVersionedEngine } from "./engine.ts";
 import { createClient } from "@clickhouse/client";
 import { datatap, resource, RunError } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
@@ -117,5 +118,25 @@ describe("a delete into a table that cannot hold one", () => {
 
     expect(error.kind).toBe("data");
     expect(error.hint).toMatch(/_datatap_version/);
+  });
+});
+
+describe("the engine check for a table that holds deleted rows", () => {
+  it.each([
+    "ReplacingMergeTree(_datatap_version, _datatap_deleted) ORDER BY id SETTINGS index_granularity = 8192",
+    "SharedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', _datatap_version, _datatap_deleted) ORDER BY id",
+    "ReplicatedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', _datatap_version, _datatap_deleted) ORDER BY id",
+  ])("accepts %s", (engine) => {
+    expect(isVersionedEngine(engine)).toBe(true);
+  });
+
+  it.each([
+    "ReplacingMergeTree ORDER BY id",
+    "ReplacingMergeTree(_datatap_version) ORDER BY id",
+    "SharedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') ORDER BY id",
+    "MergeTree ORDER BY (_datatap_version, _datatap_deleted) ",
+    "SummingMergeTree(_datatap_version, _datatap_deleted) ORDER BY id",
+  ])("refuses %s", (engine) => {
+    expect(isVersionedEngine(engine)).toBe(false);
   });
 });

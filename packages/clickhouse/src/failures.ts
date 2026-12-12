@@ -36,7 +36,7 @@ export class DeleteNeedsVersionedTable extends Schema.TaggedError<
   }
 
   get hint() {
-    return "datatap created this table before it could hold deleted rows, and ClickHouse cannot change an engine in place. Run this resource once with fullRefresh: true, which reloads it into a rebuilt ReplacingMergeTree(_datatap_version, _datatap_deleted) table, and deletes work from then on.";
+    return "datatap created this table before it could hold deleted rows, and ClickHouse cannot change an engine in place. Run this resource once with fullRefresh: true, which reloads it into a rebuilt ReplacingMergeTree(_datatap_version, _datatap_deleted) table, and deletes work from then on. If that run is refused the same way, datatap holds no state for this table yet: drop the table and run again.";
   }
 }
 
