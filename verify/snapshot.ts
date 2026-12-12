@@ -18,6 +18,8 @@ const statsSql = (table: string, cursor: string) =>
 const loadIdsSql = (table: string) =>
   `SELECT _datatap_load_id AS load_id, count(*) AS load_rows FROM ${table} GROUP BY _datatap_load_id ORDER BY load_id`;
 
+const idsSql = (table: string) => `SELECT id FROM ${table} ORDER BY id`;
+
 const refundedSql = (table: string) =>
   `SELECT id FROM ${table} WHERE status = 'refunded' ORDER BY id`;
 
@@ -84,6 +86,7 @@ const snapshotSqlite = (path: string): Snapshot => {
     return {
       tables: Object.fromEntries(TABLES.map((table) => [table, "missing" as const])),
       refunded: [],
+      orderIds: [],
       sample: [],
       misparented: 0,
       state: "missing",
@@ -114,6 +117,7 @@ const snapshotSqlite = (path: string): Snapshot => {
     refunded: present.has("orders")
       ? all(refundedSql("orders")).map((row) => Number(row["id"]))
       : [],
+    orderIds: present.has("orders") ? all(idsSql("orders")).map((row) => Number(row["id"])) : [],
     sample: present.has("orders") ? lines(all(sampleSql("orders"))) : [],
     misparented: present.has("notes")
       ? Number(
@@ -173,6 +177,9 @@ const snapshotPostgres = async (connectionString: string, schema: string): Promi
     refunded: present.has("orders")
       ? (await all(refundedSql(orders))).map((row) => Number(row["id"]))
       : [],
+    orderIds: present.has("orders")
+      ? (await all(idsSql(orders))).map((row) => Number(row["id"]))
+      : [],
     sample: present.has("orders") ? lines(await all(sampleSql(orders))) : [],
     misparented: present.has("notes")
       ? Number(
@@ -220,6 +227,7 @@ const snapshotDuckdb = async (path: string): Promise<Snapshot> => {
     return {
       tables: Object.fromEntries(TABLES.map((table) => [table, "missing" as const])),
       refunded: [],
+      orderIds: [],
       sample: [],
       misparented: 0,
       state: "missing",
@@ -266,6 +274,9 @@ const snapshotDuckdb = async (path: string): Promise<Snapshot> => {
     tables,
     refunded: present.has("orders")
       ? (await all(refundedSql('"orders"'))).map((row) => Number(row["id"]))
+      : [],
+    orderIds: present.has("orders")
+      ? (await all(idsSql('"orders"'))).map((row) => Number(row["id"]))
       : [],
     sample: present.has("orders") ? lines(await all(sampleSql('"orders"'))) : [],
     misparented: present.has("notes")
@@ -356,6 +367,9 @@ const snapshotMysql = (url: string, database: string): Promise<Snapshot> =>
         ? (await all(`SELECT id FROM ${orders} WHERE status = 'refunded' ORDER BY id`)).map((row) =>
             Number(row["id"]),
           )
+        : [],
+      orderIds: present.has("orders")
+        ? (await all(idsSql(orders))).map((row) => Number(row["id"]))
         : [],
       sample: present.has("orders")
         ? lines(

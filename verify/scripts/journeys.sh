@@ -11,14 +11,26 @@ usage() {
   exit 2
 }
 
-ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
-FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
-DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
-CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
+ALL_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-lock cancel-commit destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested deletes sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
+FILE_JOURNEYS="crash resume deadline incremental failure schema overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested deletes sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
+DUCKDB_JOURNEYS="windows crash resume deadline incremental failure schema overlap-locked cancel cancel-lock destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested deletes sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
+CLICKHOUSE_JOURNEYS="windows crash resume deadline incremental failure schema overlap-subset overlap-locked overlap-concurrent cancel cancel-commit destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested deletes sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql pending-apply pending-final crash-open-stage"
 CLICKHOUSE_ONLY_JOURNEYS="pending-apply pending-final crash-open-stage"
-REDIS_JOURNEYS="crash-open-stage windows crash resume deadline incremental failure schema overlap-subset overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
+REDIS_JOURNEYS="crash-open-stage windows crash resume deadline incremental failure schema overlap-subset overlap-concurrent cancel destination-failure dependent dependent-drop dependent-concurrent search graphql graphql-resume graphql-throttled graphql-dependent graphql-nested deletes sql-source-sqlite sql-source-duckdb sql-source-postgres sql-source-mysql"
+DELETE_DESTINATIONS="sqlite postgres duckdb"
 SERIAL_JOURNEYS="deadline"
 PG_SERIAL_JOURNEYS="overlap-locked cancel-lock cancel-commit destination-failure"
+destination_name() {
+  if [ -n "$sqlite_base" ]; then echo sqlite
+  elif [ -n "$postgres_url" ]; then echo postgres
+  elif [ -n "$mysql_url" ]; then echo mysql
+  elif [ -n "$duckdb_base" ]; then echo duckdb
+  elif [ -n "$clickhouse_url" ]; then echo clickhouse
+  elif [ -n "$redis_url" ]; then echo redis
+  elif [ -n "$filesystem_base" ]; then echo filesystem
+  else echo s3
+  fi
+}
 duckdb_skip_reason() {
   case "$1" in
     cancel-commit) echo "a DuckDB COMMIT never waits for another transaction, so no commit can be held and cancelled" ;;
@@ -690,6 +702,13 @@ journey_dependent_concurrent() {
   plain_step dependent-concurrent run --gate-notes 3 -- --notes --concurrency 3
 }
 
+journey_deletes() {
+  plain_step deletes seed -- --deletes
+  plain_step deletes retire --retire 5 -- --deletes
+  plain_step deletes revive --retire 5 --revive 2 -- --deletes
+  plain_step deletes repeat --retire 5 --revive 2 -- --deletes
+}
+
 journey_search() {
   plain_step search seed --oauth2 --revoke-after 3 -- --search --oauth2
   plain_step search touch --oauth2 --touch 3 -- --search --oauth2
@@ -898,6 +917,15 @@ for journey in $journeys; do
   if [ "$journey" = sql-source-mysql ] && [ -z "$source_mysql_url" ]; then
     echo "== $journey (skipped: it reads a MySQL source; pass --source-mysql URL, or run against --mysql)"
     continue
+  fi
+  if [ "$journey" = deletes ]; then
+    case " $DELETE_DESTINATIONS " in
+      *" $(destination_name) "*) ;;
+      *)
+        echo "== $journey (skipped: the $(destination_name) destination does not implement delete yet)"
+        continue
+        ;;
+    esac
   fi
   if [ -z "$clickhouse_url" ]; then
     case " $CLICKHOUSE_ONLY_JOURNEYS " in

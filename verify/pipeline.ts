@@ -173,6 +173,7 @@ const run = async () => {
       write: "merge",
       primaryKey: "id",
       cursor,
+      deleted: options.deletes ? (row) => row["deleted"] === true : undefined,
     });
     const backfill = shop.resource("orders", {
       write: "merge",
