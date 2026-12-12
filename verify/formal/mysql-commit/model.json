@@ -1,6 +1,7 @@
 {
   "module": "MysqlCommit",
   "invariants": [
+    "DeletionsWithState",
     "RowsAndStateTogether",
     "NoLostUpdate",
     "CancelledWaiterNeverHolds",
@@ -8,17 +9,17 @@
   ],
   "configs": [
     {
-      "name": "two runs of one table, every pair of four workloads, a new table or one with a committed row",
+      "name": "two runs of one table, every pair of seven workloads, a new table or one with a committed row",
       "constants": {
         "Runs": "{1, 2}",
-        "Choices": "{1, 2, 3, 4}",
+        "Choices": "{1, 2, 3, 4, 5, 6, 7}",
         "Existing": "{FALSE, TRUE}"
       }
     }
   ],
   "variants": {
     "baseline": {
-      "description": "Faithful model of packages/mysql/src/transaction.ts: the setup lock, GET_LOCK per table with the wait ended by destroying the connection on interrupt, rows staged in a TEMPORARY table, the idempotent DDL of ensureColumns before START TRANSACTION, then DELETE, INSERT ... SELECT, the state write and COMMIT, cleanup, rollback, a lost COMMIT reply, SIGKILL and the end of a dropped session.",
+      "description": "Faithful model of packages/mysql/src/transaction.ts: the setup lock, GET_LOCK per table with the wait ended by destroying the connection on interrupt, rows and tombstones staged in a TEMPORARY table, the idempotent DDL of ensureColumns before START TRANSACTION, then DELETE (replace), the DELETE of the tombstoned keys, INSERT ... SELECT of the live rows, the state write and COMMIT, cleanup, rollback, a lost COMMIT reply, SIGKILL and the end of a dropped session.",
       "expected": null
     },
     "ddl-inside-move": {
@@ -44,6 +45,18 @@
     "commit-error-ignored": {
       "description": "finish ignores an error of COMMIT, as it ignores errors of the cleanup after it, so a lost reply is reported as success.",
       "expected": "HonestOutcome"
+    },
+    "move-keeps-tombstoned": {
+      "description": "The move copies every staged row, tombstoned or not, so a key that was deleted comes back with the state that covers its deletion.",
+      "expected": "DeletionsWithState"
+    },
+    "delete-outside-move": {
+      "description": "finish deletes the tombstoned keys before START TRANSACTION, under autocommit, so the deletion lands without the state row of its run.",
+      "expected": "DeletionsWithState"
+    },
+    "delete-keeps-staged-row": {
+      "description": "A delete stages its tombstone but leaves the live row the same key already has in the stage, so the move deletes the key and then copies the row back.",
+      "expected": "DeletionsWithState"
     }
   }
 }
