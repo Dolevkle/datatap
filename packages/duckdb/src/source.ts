@@ -1,6 +1,5 @@
-import type { CursorValue, Resource, Writes } from "@datatap/core";
+import type { CursorValue, Resource, SourceRow, Writes } from "@datatap/core";
 import { sqlSource } from "@datatap/sql";
-import type { SourceRow } from "@datatap/sql";
 
 import type { DuckdbOptions } from "./duckdb.ts";
 import { classifyDuckdbError } from "./failures.ts";
