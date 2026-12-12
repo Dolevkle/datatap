@@ -1,3 +1,4 @@
+import { datatap, resource } from "@datatap/core";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
@@ -60,6 +61,58 @@ describe("a merge table created before it could hold deleted rows", () => {
         expect(
           (await tableNames(client)).filter((name) => name.startsWith("_datatap_stage__")),
         ).toStrictEqual([]);
+      }),
+  );
+
+  it.effect(
+    "refuses a delete with a hint to run once with fullRefresh, and after that run deletes reach the table",
+    () =>
+      Effect.promise(async () => {
+        const { client, destination } = database();
+        const table = tableOf(freshName("rebuilt"), "merge");
+        const tap = datatap({ destination: destination() });
+        const items = (records: ReadonlyArray<{ id: number; v: string; gone: boolean }>) =>
+          resource(table.name, {
+            write: "merge",
+            primaryKey: "id",
+            deleted: (record: { readonly gone: boolean }) => record.gone,
+            load: () => records,
+          });
+
+        await tap.run(
+          items([
+            { id: 1, v: "a", gone: false },
+            { id: 2, v: "a", gone: false },
+          ]),
+        );
+        await client.command({
+          query: `CREATE OR REPLACE TABLE \`${table.name}\` ENGINE = ReplacingMergeTree ORDER BY (id) AS SELECT * EXCEPT (_datatap_version, _datatap_deleted) FROM \`${table.name}\``,
+        });
+
+        const refused = await tap.run(items([{ id: 2, v: "a", gone: true }])).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+
+        expect(refused).toMatchObject({
+          kind: "data",
+          hint: expect.stringContaining("fullRefresh: true"),
+        });
+
+        await tap.run(
+          items([
+            { id: 1, v: "b", gone: false },
+            { id: 2, v: "b", gone: false },
+            { id: 3, v: "b", gone: false },
+          ]),
+          { fullRefresh: true },
+        );
+        await tap.run(items([{ id: 2, v: "b", gone: true }]));
+
+        expect(await readItems(client, table)).toStrictEqual([
+          { id: 1, v: "b" },
+          { id: 3, v: "b" },
+        ]);
       }),
   );
 });
