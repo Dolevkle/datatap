@@ -1,12 +1,12 @@
 # Incremental merge
 
-A resource with `cursor: { field, param, start }` sends its stored cursor as `cursor.param`, in the query string for a GET resource and as a top-level JSON body key for a POST resource. It drops records it already loaded at the boundary timestamp. With `write: "merge"`, updated records are upserted by primary key so one row remains per key on SQL, filesystem and S3 destinations (on filesystem and S3, overlapping data files are rewritten and the replaced files are removed after the manifest commits). The `incremental` journey drives the GET form, and the `search` journey ([POST endpoints and OAuth2](./post-and-oauth2.md)) drives the POST form.
+A resource with `cursor: { field, param, start }` sends its stored cursor as `cursor.param`, in the query string for a GET resource and as a top-level JSON body key for a POST resource. It drops records it already loaded at the boundary timestamp. With `write: "merge"`, updated records are upserted by primary key so one row remains per key on every destination: SQL, ClickHouse (read with `FINAL`), Redis, filesystem and S3 (on filesystem and S3, overlapping data files are rewritten and the replaced files are removed after the manifest commits). The `incremental` journey drives the GET form, and the `search` journey ([POST endpoints and OAuth2](./post-and-oauth2.md)) drives the POST form.
 
 ## Sub-features
 
 - `incr-since` the second run requests `since=<stored cursor value>`, not the start value.
 - `incr-boundary` records sharing the boundary timestamp (ids 249 and 250) are not loaded twice.
-- `incr-upsert` updated records replace their old rows by primary key on SQL, filesystem and S3 destinations, so both total rows and distinct ids stay 250 (and `no-stray-files` confirms replaced files are removed on files destinations).
+- `incr-upsert` updated records replace their old rows by primary key on every destination, so both total rows and distinct ids stay 250 (and `no-stray-files` confirms replaced files are removed on files destinations).
 - `incr-cursor` the stored cursor `value` and `boundary` move to the newest record.
 
 ## How to get to it (user POV)
