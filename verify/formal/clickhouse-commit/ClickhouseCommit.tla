@@ -2,13 +2,13 @@
 EXTENDS Naturals
 
 CONSTANTS Writers, Pick1, Pick2, Pick3, Retries, Crashes, AmbiguousWrites, FailedMoves,
-          FailedDrops, Variant
+          FailedDrops, Resets, Variant
 
-VARIABLES mk, stg, tx, tgt, chain, limbo, fl, res, w
+VARIABLES mk, stg, tx, tgt, rv, chain, limbo, fl, res, w
 
-world == <<mk, stg, tx, tgt, chain, limbo>>
+world == <<mk, stg, tx, tgt, rv, chain, limbo>>
 
-vars == <<mk, stg, tx, tgt, chain, limbo, fl, res, w>>
+vars == <<mk, stg, tx, tgt, rv, chain, limbo, fl, res, w>>
 
 Is(variant) == Variant = variant
 
@@ -59,10 +59,11 @@ Init ==
   /\ stg = [r \in Runs |-> Absent]
   /\ tx = FALSE
   /\ tgt = [r \in Runs |-> 0]
-  /\ chain = [v \in Versions |-> NoRun]
+  /\ rv = [r \in Runs |-> 0]
+  /\ chain = [n \in Versions |-> NoRun]
   /\ limbo = {}
   /\ fl = [crash |-> Crashes, ambiguous |-> AmbiguousWrites, move |-> FailedMoves,
-           drop |-> FailedDrops]
+           drop |-> FailedDrops, reset |-> Resets]
   /\ res = [r \in Runs |-> "none"]
   /\ w = [f \in Writers |-> Blank]
 
@@ -85,7 +86,14 @@ DropsStageThen(f, kind) == [In(f, "dropThen") EXCEPT !.thn = kind]
 
 MarkerLands(v, run) == mk' = [mk EXCEPT ![v] = run]
 
-ChainGrows(v, run) == chain' = IF v > Latest THEN [chain EXCEPT ![v] = run] ELSE chain
+ChainLen ==
+  IF \A n \in Versions : chain[n] = NoRun THEN 0
+  ELSE CHOOSE n \in Versions : chain[n] # NoRun /\ \A m \in Versions : m > n => chain[m] = NoRun
+
+ChainGrows(v, run) == chain' = IF v > Latest THEN [chain EXCEPT ![ChainLen + 1] = run] ELSE chain
+
+TopRv == LET keyed == {r \in Runs : tgt[r] > 0 /\ Keyed(r)} IN
+         IF keyed = {} THEN 0 ELSE CHOOSE x \in {rv[r] : r \in keyed} : \A r \in keyed : rv[r] <= x
 
 Crash(f) ==
   /\ fl.crash > 0
@@ -94,22 +102,56 @@ Crash(f) ==
   /\ w' = [w EXCEPT ![f] = Dead]
   /\ UNCHANGED <<world, res>>
 
+Settle(f, base) ==
+  LET latest == Latest
+      newest == IF latest = 0 THEN NoRun ELSE mk[latest]
+      stages == IF latest = 0 THEN {}
+                ELSE {r \in Runs : Stage(r)
+                                   /\ (Is("settle-drops-stages-above-latest")
+                                       \/ stg[r].v <= latest)}
+      older == {v \in Versions : mk[v] # NoRun /\ v < latest}
+      applies == newest # NoRun /\ Stageful(newest) /\ Stage(newest)
+  IN Moves(f, [w[f] EXCEPT !.base = IF latest = 0 THEN base ELSE latest, !.ds = stages,
+                           !.dm = older,
+                           !.pc = IF applies THEN "apCreate" ELSE AfterSettle(f, stages, older),
+                           !.ap = IF applies THEN newest ELSE NoRun,
+                           !.ctx = IF applies THEN "settle" ELSE "none",
+                           !.left = IF applies THEN Retries ELSE 0])
+
 Claim(f) ==
   /\ w[f].pc = "claim"
-  /\ LET latest == Latest
-         newest == IF latest = 0 THEN NoRun ELSE mk[latest]
-         stages == IF latest = 0 THEN {}
-                   ELSE {r \in Runs : Stage(r)
-                                      /\ (Is("settle-drops-stages-above-latest")
-                                          \/ stg[r].v <= latest)}
-         older == {v \in Versions : mk[v] # NoRun /\ v < latest}
-         applies == newest # NoRun /\ Stageful(newest) /\ Stage(newest)
-     IN Moves(f, [w[f] EXCEPT !.base = latest, !.ds = stages, !.dm = older,
-                              !.pc = IF applies THEN "apCreate" ELSE AfterSettle(f, stages, older),
-                              !.ap = IF applies THEN newest ELSE NoRun,
-                              !.ctx = IF applies THEN "settle" ELSE "none",
-                              !.left = IF applies THEN Retries ELSE 0])
+  /\ IF Latest = 0 /\ ~Is("version-from-marker")
+       THEN Moves(f, [w[f] EXCEPT !.pc = "floor"])
+       ELSE Settle(f, 0)
   /\ UNCHANGED <<world, fl>>
+
+ReadFloor(f) ==
+  /\ w[f].pc = "floor"
+  /\ Moves(f, [w[f] EXCEPT !.pc = "relist", !.base = TopRv])
+  /\ UNCHANGED <<world, fl>>
+
+Relist(f) ==
+  /\ w[f].pc = "relist"
+  /\ Settle(f, w[f].base)
+  /\ UNCHANGED <<world, fl>>
+
+Healed ==
+  LET newest == IF Latest = 0 THEN NoRun ELSE mk[Latest] IN
+  IF Latest = 0 THEN tgt
+  ELSE IF Stageful(newest) /\ Stage(newest)
+    THEN IF Replaces(newest)
+           THEN [r \in Runs |-> IF r = newest /\ stg[newest].full THEN 1 ELSE 0]
+           ELSE [tgt EXCEPT ![newest] = @ + (IF stg[newest].full THEN 1 ELSE 0)]
+    ELSE tgt
+
+Reset ==
+  /\ fl.reset > 0
+  /\ limbo = {}
+  /\ \A f \in Writers : w[f].pc \in {"claim", "done", "dead"}
+  /\ \A r \in Runs : Healed[r] = tgt[r]
+  /\ fl' = [fl EXCEPT !.reset = @ - 1]
+  /\ mk' = [v \in Versions |-> NoRun]
+  /\ UNCHANGED <<stg, tx, tgt, rv, chain, limbo, res, w>>
 
 DropListedStage(f) ==
   /\ w[f].pc = "settle"
@@ -117,7 +159,7 @@ DropListedStage(f) ==
        LET rest == w[f].ds \ {r} IN
        /\ stg' = [stg EXCEPT ![r] = Absent]
        /\ Moves(f, [w[f] EXCEPT !.ds = rest, !.pc = AfterSettle(f, rest, w[f].dm)])
-  /\ UNCHANGED <<mk, tx, tgt, chain, limbo, fl>>
+  /\ UNCHANGED <<mk, tx, tgt, rv, chain, limbo, fl>>
 
 DropOlderMarker(f) ==
   /\ w[f].pc = "settle"
@@ -126,14 +168,15 @@ DropOlderMarker(f) ==
        LET rest == w[f].dm \ {v} IN
        /\ mk' = [mk EXCEPT ![v] = NoRun]
        /\ Moves(f, [w[f] EXCEPT !.dm = rest, !.pc = AfterSettle(f, {}, rest)])
-  /\ UNCHANGED <<stg, tx, tgt, chain, limbo, fl>>
+  /\ UNCHANGED <<stg, tx, tgt, rv, chain, limbo, fl>>
 
 CreateStage(f) ==
   /\ w[f].pc = "stage"
   /\ IF w[f].base = 0 \/ tx
        THEN /\ stg' = [stg EXCEPT ![Me(f)] = [v |-> w[f].base + 1, full |-> FALSE]]
+            /\ rv' = [rv EXCEPT ![Me(f)] = IF Keyed(Me(f)) THEN w[f].base + 1 ELSE 0]
             /\ Moves(f, [w[f] EXCEPT !.pc = IF Kind(f) = "replace" THEN "trunc" ELSE "ins"])
-       ELSE /\ UNCHANGED stg
+       ELSE /\ UNCHANGED <<stg, rv>>
             /\ Ends(f, "none")
   /\ UNCHANGED <<mk, tx, tgt, chain, limbo, fl>>
 
@@ -141,6 +184,12 @@ TruncateStage(f) ==
   /\ w[f].pc = "trunc"
   /\ Moves(f, [w[f] EXCEPT !.pc = IF Stage(Me(f)) THEN "ins" ELSE "rollback"])
   /\ UNCHANGED <<world, fl>>
+
+RecreateStage(f) ==
+  /\ w[f].pc = "trunc"
+  /\ stg' = [stg EXCEPT ![Me(f)] = [v |-> w[f].base + 1, full |-> FALSE]]
+  /\ Moves(f, [w[f] EXCEPT !.pc = "ins"])
+  /\ UNCHANGED <<mk, tx, tgt, rv, chain, limbo, fl>>
 
 InsertRow(f) ==
   /\ w[f].pc = "ins"
@@ -159,13 +208,13 @@ InsertRow(f) ==
                           ELSE [w[f] EXCEPT !.pc = "cas"])
        ELSE /\ UNCHANGED <<stg, tx, tgt>>
             /\ Moves(f, [w[f] EXCEPT !.pc = "rollback"])
-  /\ UNCHANGED <<mk, chain, limbo, fl>>
+  /\ UNCHANGED <<mk, rv, chain, limbo, fl>>
 
 DropOwnStage(f) ==
   /\ w[f].pc = "rollback"
   /\ stg' = [stg EXCEPT ![Me(f)] = Absent]
   /\ Ends(f, "none")
-  /\ UNCHANGED <<mk, tx, tgt, chain, limbo, fl>>
+  /\ UNCHANGED <<mk, tx, tgt, rv, chain, limbo, fl>>
 
 AmbiguousEnd(f) ==
   IF Is("ambiguous-reported-as-success") THEN Ends(f, "success")
@@ -188,7 +237,7 @@ CreateMarker(f) ==
        ELSE /\ UNCHANGED <<mk, chain>>
             /\ IF HasStage(f) THEN Moves(f, DropsStageThen(f, "conflict"))
                ELSE Ends(f, "conflict")
-  /\ UNCHANGED <<stg, tx, tgt, limbo, fl>>
+  /\ UNCHANGED <<stg, tx, tgt, rv, limbo, fl>>
 
 AmbiguousMarkerLandsNow(f) ==
   /\ w[f].pc = "cas"
@@ -200,7 +249,7 @@ AmbiguousMarkerLandsNow(f) ==
             /\ ChainGrows(v, Me(f))
        ELSE UNCHANGED <<mk, chain>>
   /\ AmbiguousEnd(f)
-  /\ UNCHANGED <<stg, tx, tgt, limbo>>
+  /\ UNCHANGED <<stg, tx, tgt, rv, limbo>>
 
 AmbiguousMarkerLandsLater(f) ==
   /\ w[f].pc = "cas"
@@ -208,7 +257,7 @@ AmbiguousMarkerLandsLater(f) ==
   /\ fl' = [fl EXCEPT !.ambiguous = @ - 1]
   /\ limbo' = limbo \cup {[v |-> w[f].base + 1, run |-> Me(f)]}
   /\ AmbiguousEnd(f)
-  /\ UNCHANGED <<mk, stg, tx, tgt, chain>>
+  /\ UNCHANGED <<mk, stg, tx, tgt, rv, chain>>
 
 AmbiguousMarkerNeverLands(f) ==
   /\ w[f].pc = "cas"
@@ -239,7 +288,7 @@ SweepStage(f) ==
   /\ \E r \in w[f].sw :
        /\ stg' = [stg EXCEPT ![r] = Absent]
        /\ Moves(f, [w[f] EXCEPT !.sw = @ \ {r}])
-  /\ UNCHANGED <<mk, tx, tgt, chain, limbo, fl>>
+  /\ UNCHANGED <<mk, tx, tgt, rv, chain, limbo, fl>>
 
 ReportsSuccess(f) ==
   /\ w[f].pc = "sweep"
@@ -251,7 +300,7 @@ DropOwnStageThen(f) ==
   /\ w[f].pc = "dropThen"
   /\ stg' = [stg EXCEPT ![Me(f)] = Absent]
   /\ Ends(f, w[f].thn)
-  /\ UNCHANGED <<mk, tx, tgt, chain, limbo, fl>>
+  /\ UNCHANGED <<mk, tx, tgt, rv, chain, limbo, fl>>
 
 Applied(f) ==
   IF w[f].ctx = "early"
@@ -262,10 +311,21 @@ CreateTarget(f) ==
   /\ w[f].pc = "apCreate"
   /\ IF Stage(w[f].ap)
        THEN /\ tx' = TRUE
-            /\ Moves(f, [w[f] EXCEPT !.pc = "apMove"])
+            /\ Moves(f, [w[f] EXCEPT !.pc = IF Is("rebuild-empties-then-replaces")
+                                                /\ Replaces(w[f].ap)
+                                             THEN "apEmpty" ELSE "apMove"])
        ELSE /\ UNCHANGED tx
             /\ Moves(f, [w[f] EXCEPT !.pc = "apErr"])
-  /\ UNCHANGED <<mk, stg, tgt, chain, limbo, fl>>
+  /\ UNCHANGED <<mk, stg, tgt, rv, chain, limbo, fl>>
+
+EmptyTarget(f) ==
+  /\ w[f].pc = "apEmpty"
+  /\ IF Stage(w[f].ap)
+       THEN /\ tgt' = [r \in Runs |-> 0]
+            /\ Moves(f, [w[f] EXCEPT !.pc = "apMove"])
+       ELSE /\ UNCHANGED tgt
+            /\ Moves(f, [w[f] EXCEPT !.pc = "apErr"])
+  /\ UNCHANGED <<mk, stg, tx, rv, chain, limbo, fl>>
 
 MoveStage(f) ==
   /\ w[f].pc = "apMove"
@@ -280,7 +340,7 @@ MoveStage(f) ==
             /\ Moves(f, Applied(f))
        ELSE /\ UNCHANGED <<stg, tgt>>
             /\ Moves(f, [w[f] EXCEPT !.pc = "apErr"])
-  /\ UNCHANGED <<mk, tx, chain, limbo, fl>>
+  /\ UNCHANGED <<mk, tx, rv, chain, limbo, fl>>
 
 MoveStageFails(f) ==
   /\ w[f].pc = "apMove"
@@ -315,7 +375,7 @@ DropAppliedStage(f) ==
   /\ w[f].pc = "apDrop"
   /\ stg' = [stg EXCEPT ![w[f].ap] = Absent]
   /\ Moves(f, Finished(f))
-  /\ UNCHANGED <<mk, tx, tgt, chain, limbo, fl>>
+  /\ UNCHANGED <<mk, tx, tgt, rv, chain, limbo, fl>>
 
 DropAppliedStageFails(f) ==
   /\ w[f].pc = "apDrop"
@@ -332,12 +392,12 @@ LimboLands ==
          THEN /\ MarkerLands(q.v, q.run)
               /\ ChainGrows(q.v, q.run)
          ELSE UNCHANGED <<mk, chain>>
-    /\ UNCHANGED <<stg, tx, tgt, fl, res, w>>
+    /\ UNCHANGED <<stg, tx, tgt, rv, fl, res, w>>
 
 LimboNeverLands ==
   \E q \in limbo :
     /\ limbo' = limbo \ {q}
-    /\ UNCHANGED <<mk, stg, tx, tgt, chain, fl, res, w>>
+    /\ UNCHANGED <<mk, stg, tx, tgt, rv, chain, fl, res, w>>
 
 AllDone ==
   /\ \A f \in Writers : w[f].pc \in {"done", "dead"}
@@ -347,10 +407,14 @@ AllDone ==
 Next ==
   \/ \E f \in Writers : Crash(f)
   \/ \E f \in Writers : Claim(f)
+  \/ \E f \in Writers : ReadFloor(f)
+  \/ \E f \in Writers : Relist(f)
+  \/ Reset
   \/ \E f \in Writers : DropListedStage(f)
   \/ \E f \in Writers : DropOlderMarker(f)
   \/ \E f \in Writers : CreateStage(f)
   \/ \E f \in Writers : TruncateStage(f)
+  \/ \E f \in Writers : RecreateStage(f)
   \/ \E f \in Writers : InsertRow(f)
   \/ \E f \in Writers : DropOwnStage(f)
   \/ \E f \in Writers : CreateMarker(f)
@@ -362,6 +426,7 @@ Next ==
   \/ \E f \in Writers : ReportsSuccess(f)
   \/ \E f \in Writers : DropOwnStageThen(f)
   \/ \E f \in Writers : CreateTarget(f)
+  \/ \E f \in Writers : EmptyTarget(f)
   \/ \E f \in Writers : MoveStage(f)
   \/ \E f \in Writers : MoveStageFails(f)
   \/ \E f \in Writers : CheckPending(f)
@@ -371,32 +436,30 @@ Next ==
   \/ LimboNeverLands
   \/ AllDone
 
-Committed == {chain[v] : v \in {u \in Versions : chain[u] # NoRun}}
+Committed == {chain[n] : n \in {m \in Versions : chain[m] # NoRun}}
 
 CommittedRows == UNION {RowsOf(r) : r \in Committed}
 
 SinceReplace ==
-  LET swaps == {v \in Versions : chain[v] # NoRun /\ Replaces(chain[v])} IN
-  IF swaps = {} THEN 1 ELSE CHOOSE v \in swaps : \A u \in swaps : u <= v
+  LET swaps == {n \in Versions : chain[n] # NoRun /\ Replaces(chain[n])} IN
+  IF swaps = {} THEN 1 ELSE CHOOSE n \in swaps : \A m \in swaps : m <= n
 
 Folded ==
-  UNION {RowsOf(chain[v]) : v \in {u \in Versions : u >= SinceReplace /\ chain[u] # NoRun}}
+  UNION {RowsOf(chain[n]) : n \in {m \in Versions : m >= SinceReplace /\ chain[m] # NoRun}}
 
-VerOf(r) == IF \E v \in Versions : chain[v] = r THEN CHOOSE v \in Versions : chain[v] = r ELSE 0
+PosOf(r) == IF \E n \in Versions : chain[n] = r THEN CHOOSE n \in Versions : chain[n] = r ELSE 0
 
-KeyedLive(S) ==
-  LET keyed == {r \in S : Keyed(r)}
-      top == CHOOSE r \in keyed : \A u \in keyed : VerOf(u) <= VerOf(r)
+Outranks(r, u) == rv[r] > rv[u] \/ (rv[r] = rv[u] /\ PosOf(r) >= PosOf(u))
+
+LiveTop(keyed, Above(_, _)) ==
+  LET top == CHOOSE r \in keyed : \A u \in keyed : Above(r, u)
   IN IF keyed = {} THEN {} ELSE IF Erases(top) THEN {} ELSE {top}
 
-Healed ==
-  LET newest == IF Latest = 0 THEN NoRun ELSE mk[Latest] IN
-  IF Latest = 0 THEN [r \in Runs |-> 0]
-  ELSE IF Stageful(newest) /\ Stage(newest)
-    THEN IF Replaces(newest)
-           THEN [r \in Runs |-> IF r = newest /\ stg[newest].full THEN 1 ELSE 0]
-           ELSE [tgt EXCEPT ![newest] = @ + (IF stg[newest].full THEN 1 ELSE 0)]
-    ELSE tgt
+ChainNewer(r, u) == PosOf(r) >= PosOf(u)
+
+KeyedLive(S) == LiveTop({r \in S : Keyed(r)}, ChainNewer)
+
+TargetLive(S) == LiveTop({r \in S : Keyed(r)}, Outranks)
 
 Quiescent == limbo = {} /\ \A f \in Writers : w[f].pc \in {"done", "dead"}
 
@@ -412,7 +475,7 @@ QuiescentTargetEqualsChain ==
   Quiescent => \A r \in Runs : ~Keyed(r) => Healed[r] = IF r \in Folded THEN 1 ELSE 0
 
 QuiescentKeyEqualsChain ==
-  Quiescent => KeyedLive({r \in Runs : Healed[r] > 0}) = KeyedLive(Folded)
+  Quiescent => TargetLive({r \in Runs : Healed[r] > 0}) = KeyedLive(Folded)
 
 NoSupersededReportOfCommit == \A r \in Runs : res[r] = "superseded" => r \notin Committed
 
